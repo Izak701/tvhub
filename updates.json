@@ -1,6 +1,6 @@
 {"apps":[
  {"pkg":"com.example.tvlauncher","code":58,"name":"14.3-ffmpeg","url":"https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk","notes":"Спектрометр слышит микрофон телефона по Wi‑Fi"},
- {"pkg":"com.example.pult","code":21,"name":"2.9","url":"https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk","notes":"Голосовой ввод на ТВ, раздача микрофона для проектора"},
+ {"pkg":"com.example.pult","code":22,"name":"3.0","url":"https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk","notes":"Кнопки в шторке: «Микрофон» и «Мой экран»; голосовой ввод; раздача микрофона"},
  {"pkg":"com.example.peredacha","code":17,"name":"3.3","url":"https://github.com/Izak701/tvhub/releases/latest/download/Peredacha.apk","notes":"Шкала передачи, передача в фоне, уведомление «завершено/прервано»"},
  {"pkg":"com.kino.app","code":6,"name":"3.3","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","notes":""},
  {"pkg":"com.example.spectrum","code":4,"name":"1.3","url":"https://github.com/Izak701/tvhub/releases/latest/download/Spectrum.apk","notes":"Микрофон телефона по Wi‑Fi, выбор приложений, свои стили"}
