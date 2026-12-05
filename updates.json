@@ -1,7 +1,7 @@
 {"apps":[
  {"pkg":"com.example.tvlauncher","code":58,"name":"14.3-ffmpeg","url":"https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk","notes":"Спектрометр слышит микрофон телефона по Wi‑Fi"},
  {"pkg":"com.example.pult","code":22,"name":"3.0","url":"https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk","notes":"Кнопки в шторке: «Микрофон» и «Мой экран»; голосовой ввод; раздача микрофона"},
- {"pkg":"com.example.peredacha","code":17,"name":"3.3","url":"https://github.com/Izak701/tvhub/releases/latest/download/Peredacha.apk","notes":"Шкала передачи, передача в фоне, уведомление «завершено/прервано»"},
- {"pkg":"com.kino.app","code":6,"name":"3.3","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","notes":""},
- {"pkg":"com.example.spectrum","code":4,"name":"1.3","url":"https://github.com/Izak701/tvhub/releases/latest/download/Spectrum.apk","notes":"Микрофон телефона по Wi‑Fi, выбор приложений, свои стили"}
+ {"pkg":"com.example.peredacha","code":18,"name":"3.4","url":"https://github.com/Izak701/tvhub/releases/latest/download/Peredacha.apk","notes":"Докачка: при обрыве связи передача продолжается с места обрыва"},
+ {"pkg":"com.kino.app","code":7,"name":"3.4","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","notes":"Синхронизация между устройствами и «Продолжить на другом устройстве»"},
+ {"pkg":"com.example.spectrum","code":5,"name":"1.4","url":"https://github.com/Izak701/tvhub/releases/latest/download/Spectrum.apk","notes":"Управление цветомузыкой на ESP32 по Wi‑Fi"}
 ]}
