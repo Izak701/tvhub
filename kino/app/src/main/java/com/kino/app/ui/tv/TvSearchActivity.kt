@@ -37,6 +37,10 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setSearchResultProvider(this)
+        // голосовой поиск лаунчера: сразу ищем сказанное
+        activity?.intent?.getStringExtra("query")?.takeIf { it.isNotBlank() }?.let { q ->
+            view?.post { setSearchQuery(q, true) } ?: android.os.Handler(android.os.Looper.getMainLooper()).post { setSearchQuery(q, true) }
+        }
         setOnItemViewClickedListener(OnItemViewClickedListener { _, item, _, _ ->
             if (item is Title) startActivity(Intent(requireContext(), TvDetailsActivity::class.java).putExtra("id", item.id))
         })

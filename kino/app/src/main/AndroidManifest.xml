@@ -54,7 +54,12 @@
             </intent-filter>
         </activity>
         <activity android:name=".ui.tv.TvDetailsActivity" android:theme="@style/Theme.Kino.TvDetails" />
-        <activity android:name=".ui.tv.TvSearchActivity" android:theme="@style/Theme.Kino.Tv" />
+        <activity android:name=".ui.tv.TvSearchActivity" android:theme="@style/Theme.Kino.Tv" android:exported="true">
+            <intent-filter>
+                <action android:name="com.kino.app.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity android:name=".ui.tv.TvGridActivity" android:theme="@style/Theme.Kino.TvGrid" />
 
         <activity android:name=".ui.TitleActivity" />
