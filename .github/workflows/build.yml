@@ -88,6 +88,15 @@ jobs:
         if: steps.has.outputs.ok
         run: gradle -p "${{ matrix.dir }}" :app:assembleRelease --stacktrace
 
+      - name: Проверка совместимости со старыми Android
+        if: steps.has.outputs.ok
+        run: gradle -p "${{ matrix.dir }}" :app:lintRelease
+
+      - name: Отчёт проверки
+        if: failure() && steps.has.outputs.ok
+        uses: actions/upload-artifact@v5
+        with: { name: "lint-${{ matrix.dir }}", path: "${{ matrix.dir }}/app/build/reports/lint-results-release.*" }
+
       - name: APK
         if: steps.has.outputs.ok
         run: |

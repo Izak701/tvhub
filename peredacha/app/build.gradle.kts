@@ -12,6 +12,12 @@ plugins {
 }
 
 android {
+    // CI: «Проверка совместимости» — сборка падает, если код зовёт то, чего нет на minSdk (как вылет на Android 11)
+    lint {
+        checkOnly.add("NewApi")
+        abortOnError = true
+        ignoreWarnings = true
+    }
     namespace = "com.example.peredacha"
     compileSdk = 34
 
