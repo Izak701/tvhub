@@ -353,6 +353,7 @@ class MainActivity : Activity() {
 
         Anim.load(prefs)
         Theme.load(prefs)
+        applyChips()
         applyBackground()
         applyEqLook()
         handler.postDelayed({ checkAutostart() }, 1500)
@@ -390,6 +391,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         CloudLite.autoUpload(this)
+        if (!UiDialogs.isShowing()) UiDialogs.resetNav()
         resumed = false
         handler.removeCallbacks(tick)
         handler.removeCallbacks(saverRunnable)
@@ -689,6 +691,7 @@ class MainActivity : Activity() {
     }
 
     private fun showParentalMenu() {
+        UiDialogs.screen { showParentalMenu() }
         val entries = listOf(
             MenuEntry(L.t("PIN-код"), if (Parental.hasPin(this)) L.t("задан · изменить или выключить") else L.t("не задан")),
             MenuEntry(L.t("Какие приложения закрыть"), L.f("выбрано: {}", Parental.locked(this).size))
@@ -774,6 +777,7 @@ class MainActivity : Activity() {
         (data?.lines ?: prefs.getInt("lines_${type}", 1)).coerceIn(1, 4)
 
     private fun showLinesPicker(type: Int, data: RowData?) {
+        UiDialogs.screen { showLinesPicker(type, data) }
         val cur = linesOf(type, data)
         val names = listOf(L.t("Один ряд"), L.t("Два ряда"), L.t("Три ряда"), L.t("Четыре ряда"))
         UiDialogs.pick(this, L.t("Сколько рядов в строке"), names, cur - 1) { i ->
@@ -837,6 +841,7 @@ class MainActivity : Activity() {
     // ---------- Настройки строки (влево на первой плитке) ----------
 
     private fun showRowSettings(type: Int, data: RowData?) {
+        UiDialogs.screen { showRowSettings(type, data) }
         val title = data?.name ?: when (type) { TYPE_RECENT -> L.t("Недавние"); TYPE_KINO -> L.t("Продолжить в Kino"); else -> L.t("Все приложения") }
         val labels = mutableListOf<String>()
         val actions = mutableListOf<() -> Unit>()
@@ -1071,6 +1076,7 @@ class MainActivity : Activity() {
     }
 
     private fun showTuneMenu() {
+        UiDialogs.screen { showTuneMenu() }
         val gNames = ArrayList<String>()
         val gEntries = ArrayList<List<MenuEntry>>()
         val gActions = ArrayList<ArrayList<() -> Unit>>()
@@ -1166,6 +1172,7 @@ class MainActivity : Activity() {
     }
 
     private fun showBackgroundMenu() {
+        UiDialogs.screen { showBackgroundMenu() }
         val tw = dp(110f).toFloat()
         val items = ArrayList<GridItem>()
         for (i in 0 until bgCount()) items.add(GridItem(bgLabel(i), bgDrawable(i, tw)))
@@ -1185,12 +1192,23 @@ class MainActivity : Activity() {
         UiDialogs.pick(this, L.t("Приложения"), allApps.map { it.label }, -1) { i -> launch(allApps[i]) }
     }
 
+    /** Верхняя строка в акцентном цвете. */
+    private fun applyChips() {
+        val dn = resources.displayMetrics.density
+        for ((id, oval) in listOf(R.id.statusPill to false, R.id.btnIptv to false, R.id.btIcon to true,
+            R.id.btnSettings to true, R.id.btnClean to true, R.id.btnTune to true)) {
+            findViewById<View>(id)?.background = Theme.chip(dn, oval)
+        }
+    }
+
     private fun showAccentMenu() {
+        UiDialogs.screen { showAccentMenu() }
         UiDialogs.menu(
             this, L.t("Акцентный цвет"), Theme.names,
             Theme.colors.map { intArrayOf(it) as IntArray? }, Theme.index
         ) { i ->
             Theme.set(prefs, i)
+            applyChips()
             fillRows()
             refocusIfLost()
         }
@@ -1517,6 +1535,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSaverMenu() {
+        UiDialogs.screen { showSaverMenu() }
         val min = prefs.getInt("saver_min", 0)
         var mode = prefs.getInt("saver_mode", 0)
         if (mode == 2 && !SpectrumSaver.installed(this)) mode = 0 // «Спектр» удалили
@@ -1543,6 +1562,7 @@ class MainActivity : Activity() {
     }
 
     private fun pickSaverTime() {
+        UiDialogs.screen { pickSaverTime() }
         val cur = prefs.getInt("saver_min", 0)
         UiDialogs.menu(
             this, L.t("Включать через"),
@@ -1557,6 +1577,7 @@ class MainActivity : Activity() {
     }
 
     private fun pickSpectrumEffect() {
+        UiDialogs.screen { pickSpectrumEffect() }
         val names = listOf(L.t("Как в «Спектре» (последний)")) + SpectrumSaver.NAMES.map { L.t(it) }
         UiDialogs.menu(this, L.t("Эффект «Спектра»"), names, null, SpectrumSaver.mode(this) + 1) { i ->
             prefs.edit().putInt("saver_spec_mode", i - 1).apply()
@@ -1574,6 +1595,7 @@ class MainActivity : Activity() {
     }
 
     private fun pickSaverMode() {
+        UiDialogs.screen { pickSaverMode() }
         val mode = prefs.getInt("saver_mode", 0)
         val names = mutableListOf(L.t("Чёрный экран"), L.t("Полное выключение экрана"))
         val ids = mutableListOf(0, 1)
@@ -1716,6 +1738,7 @@ class MainActivity : Activity() {
     }
 
     private fun showEqMenu() {
+        UiDialogs.screen { showEqMenu() }
         val on = eqEnabled()
         val palName = eqPalettes[prefs.getInt("eq_colors", 0).coerceIn(0, eqPalettes.size - 1)].name
         val entries = listOf(
@@ -1839,7 +1862,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, samplingRate: Int) {
-                    if (fft != null) spectro.feedFft(fft)
+                    if (fft != null) spectro.feedFft(fft, samplingRate)
                 }
             }, rate, wave, !wave)
             v.enabled = true
@@ -1905,6 +1928,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAnimMenu() {
+        UiDialogs.screen { showAnimMenu() }
         val entries = listOf(
             MenuEntry(L.t("Скорость"), Anim.speedNames[Anim.speed]),
             MenuEntry(L.t("Вид анимации"), Anim.styleNames[Anim.style]),
@@ -2075,6 +2099,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSleepMenu() {
+        UiDialogs.screen { showSleepMenu() }
         val times = listOf(15, 30, 45, 60, 90, 120)
         val labels = listOf(L.t("15 минут"), L.t("30 минут"), L.t("45 минут"), L.t("1 час"), L.t("1,5 часа"), L.t("2 часа"))
         val entries = ArrayList<MenuEntry>()
@@ -2130,6 +2155,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAutostartMenu() {
+        UiDialogs.screen { showAutostartMenu() }
         val names = ArrayList<String>()
         names.add(L.t("Не запускать"))
         names.addAll(fullApps.map { it.label })
@@ -2185,6 +2211,7 @@ class MainActivity : Activity() {
     // ---------- Резервная копия настроек ----------
 
     private fun showBackupMenu() {
+        UiDialogs.screen { showBackupMenu() }
         val entries = listOf(
             MenuEntry(L.t("Сохранить настройки в файл"), L.t("строки, цвета, фон, заставка, спектрометр")),
             MenuEntry(L.t("Восстановить из файла"), L.t("заменит текущие настройки")),
@@ -2484,6 +2511,7 @@ class MainActivity : Activity() {
         if (!a11yEnabled()) L.t("служба выключена") else if (prefs.getBoolean("home_override", true)) L.t("включена") else L.t("служба на паузе")
 
     private fun showHomeKeyMenu() {
+        UiDialogs.screen { showHomeKeyMenu() }
         val items = listOf(
             L.t("Открыть «Специальные возможности»"),
             if (prefs.getBoolean("home_override", true)) L.t("Пауза службы") else L.t("Включить службу")

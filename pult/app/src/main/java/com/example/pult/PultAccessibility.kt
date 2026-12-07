@@ -665,6 +665,7 @@ class PultAccessibility : AccessibilityService() {
             "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
             "quick" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
             "lock" -> if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            "power_off" -> powerOff()
             "backspace" -> backspace()
             "enter", "ok" -> {
                 val n = focusedInput()
@@ -689,6 +690,48 @@ class PultAccessibility : AccessibilityService() {
             "nav_right" -> navigate("right")
         }
         if (!name.startsWith("nav_") && name != "ok") showCursor()
+    }
+
+    /**
+     * Настоящий сон приставки: только он шлёт по HDMI‑CEC «выключись» проектору/телевизору.
+     * Блокировка экрана гасит лишь картинку. Открываем системное меню питания и жмём «Спящий режим»
+     * (или «Выключить»), не нашли — хотя бы гасим экран.
+     */
+    private fun powerOff() {
+        performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+        val h = android.os.Handler(mainLooper)
+        val words = listOf("спящий", "режим сна", "сон", "ожидани", "standby", "sleep", "выключить", "выключение", "отключить", "power off", "shut down")
+        var tries = 0
+        lateinit var step: Runnable
+        step = Runnable {
+            val roots = buildList {
+                rootInActiveWindow?.let { add(it) }
+                runCatching { windows.mapNotNull { it.root } }.getOrNull()?.let { addAll(it) }
+            }
+            var hit: AccessibilityNodeInfo? = null
+            for (w in words) {
+                for (r in roots) {
+                    hit = r.findAccessibilityNodeInfosByText(w).firstOrNull { n ->
+                        val t = (n.text ?: n.contentDescription)?.toString()?.lowercase() ?: ""
+                        t.contains(w) && !t.contains("перезагруз") && !t.contains("restart") && !t.contains("reboot")
+                    }
+                    if (hit != null) break
+                }
+                if (hit != null) break
+            }
+            var n = hit
+            while (n != null && !n.isClickable) n = n.parent
+            if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                Dbg.log("питание: нажал «${hit?.text ?: hit?.contentDescription}»")
+            } else if (++tries < 6) {
+                h.postDelayed(step, 400)
+            } else {
+                Dbg.log("питание: в меню нет пункта сна/выключения — гашу экран")
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                if (Build.VERSION.SDK_INT >= 28) h.postDelayed({ performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) }, 300)
+            }
+        }
+        h.postDelayed(step, 600)
     }
 
     /** Встроенная оболочка устройства (родной лаунчер), а не наш лаунчер. */

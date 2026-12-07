@@ -55,6 +55,57 @@ object UiDialogs {
     private val ACCENT: Int get() = Theme.accent
     private var current: Dialog? = null
 
+    // ---------- навигация «Назад» по шагам ----------
+    // Каждый экран настроек регистрирует, как его открыть заново (screen { … }).
+    // Выбрали пункт — если он открыл следующее окно, «Назад» вернёт сюда; если просто что-то изменил —
+    // остаёмся на этом же экране (с новыми значениями). «Назад» всегда уходит ровно на один шаг.
+    private val stack = ArrayList<() -> Unit>()
+    private val builders = java.util.WeakHashMap<Dialog, () -> Unit>()
+    private var pending: (() -> Unit)? = null
+    private var inPick = 0
+    private var reopening = false
+    private var shown = 0
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Вызывать первой строкой функции, которая показывает экран настроек. */
+    fun screen(builder: () -> Unit) { pending = builder }
+
+    private fun reopen(b: () -> Unit) {
+        reopening = true
+        try { b() } finally { reopening = false }
+    }
+
+    /** Нажали пункт/кнопку в окне d. */
+    private fun nav(act: Activity, d: Dialog, action: () -> Unit) {
+        val b = builders[d]
+        val before = shown
+        try { d.dismiss() } catch (e: Throwable) {}
+        inPick++
+        try { action() } finally { inPick-- }
+        if (shown != before) {
+            // открылось следующее окно — «Назад» вернёт сюда (если это не тот же экран, обновлённый заново)
+            val nb = current?.let { builders[it] }
+            if (b != null && (nb == null || nb.javaClass != b.javaClass)) stack.add(b)
+        } else {
+            pending = null
+            ui.postDelayed({
+            // ничего не открылось: остаёмся на этом экране (или возвращаемся на предыдущий)
+            if (act.isFinishing || current != null || !act.hasWindowFocus()) return@postDelayed
+            val back = b ?: stack.removeLastOrNull()
+            back?.let { reopen(it) }
+            }, 220)
+        }
+    }
+
+    /** «Назад» (или касание вне окна): на один шаг. */
+    private fun back(act: Activity) {
+        val prev = stack.removeLastOrNull() ?: return
+        ui.post { if (!act.isFinishing && current == null) reopen(prev) }
+    }
+
+    /** Закрыть всё (например, ушли с экрана). */
+    fun resetNav() { stack.clear(); pending = null }
+
     fun isShowing(): Boolean = current?.isShowing == true
 
     fun dismissCurrent() {
@@ -70,6 +121,7 @@ object UiDialogs {
     private class Parts(val dialog: Dialog, val card: LinearLayout, val list: LinearLayout)
 
     private fun base(act: Activity, title: String, wide: Boolean = false): Parts {
+        if (inPick == 0 && !reopening) stack.clear()  // открыли настройки заново с главного экрана
         dismissCurrent()
         val dm = act.resources.displayMetrics
         val d = Dialog(act)
@@ -120,6 +172,10 @@ object UiDialogs {
         }
         d.setCanceledOnTouchOutside(true)
         d.setOnDismissListener { if (current === d) current = null }
+        d.setOnCancelListener { back(act) }
+        pending?.let { builders[d] = it }
+        pending = null
+        shown++
         current = d
         return Parts(d, card, list)
     }
@@ -259,8 +315,7 @@ object UiDialogs {
             tv.setCompoundDrawablesRelativeWithIntrinsicBounds(startD, null, endD, null)
             tv.compoundDrawablePadding = dp(act, 12f)
             tv.setOnClickListener {
-                p.dialog.dismiss()
-                onPick(i)
+                nav(act, p.dialog) { onPick(i) }
             }
             p.list.addView(tv)
         }
@@ -311,8 +366,7 @@ object UiDialogs {
                 }
                 tv.text = sb
                 tv.setOnClickListener {
-                    p.dialog.dismiss()
-                    onPick(g, ei)
+                    nav(act, p.dialog) { onPick(g, ei) }
                 }
                 right.addView(tv)
             }
@@ -361,8 +415,7 @@ object UiDialogs {
                 }
                 tv.text = sb
                 tv.setOnClickListener {
-                    p.dialog.dismiss()
-                    onPick(i)
+                    nav(act, p.dialog) { onPick(i) }
                 }
                 p.list.addView(tv)
                 if (first == null) first = tv
@@ -423,8 +476,7 @@ object UiDialogs {
             cell.addView(lb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
             cell.setOnClickListener {
-                p.dialog.dismiss()
-                onPick(i)
+                nav(act, p.dialog) { onPick(i) }
             }
             row!!.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             cells.add(cell)
@@ -446,8 +498,7 @@ object UiDialogs {
             tv.compoundDrawablePadding = dp(act, 12f)
             tv.setCompoundDrawablesRelativeWithIntrinsicBounds(dot(act, i == marked, 20f), null, null, null)
             tv.setOnClickListener {
-                p.dialog.dismiss()
-                onPick(i)
+                nav(act, p.dialog) { onPick(i) }
             }
             p.list.addView(tv)
             views.add(tv)
@@ -486,10 +537,7 @@ object UiDialogs {
         if (names.size > 20) attachSearch(act, p, names, views)
         addButtons(act, p,
             L.t("Отмена") to { p.dialog.cancel() },
-            L.t("Готово") to {
-                p.dialog.dismiss()
-                onDone()
-            })
+            L.t("Готово") to { nav(act, p.dialog) { onDone() } })
         p.dialog.show()
         p.list.post { views.firstOrNull { it.visibility == View.VISIBLE }?.requestFocus() }
     }
@@ -514,8 +562,7 @@ object UiDialogs {
             L.t("Отмена") to { p.dialog.cancel() },
             "OK" to {
                 val t = et.text.toString().trim()
-                p.dialog.dismiss()
-                if (t.isNotEmpty() || allowEmpty) onOk(t)
+                nav(act, p.dialog) { if (t.isNotEmpty() || allowEmpty) onOk(t) }
             })
         p.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         p.dialog.show()
@@ -571,10 +618,9 @@ object UiDialogs {
             L.t("Отмена") to { p.dialog.cancel() },
             L.t("Готово") to {
                 val v = cur()
-                p.dialog.dismiss()
-                onDone(v)
+                nav(act, p.dialog) { onDone(v) }
             })
-        p.dialog.setOnCancelListener { onLive(orig) }
+        p.dialog.setOnCancelListener { onLive(orig); back(act) }
         p.dialog.show()
         sb.requestFocus()
     }

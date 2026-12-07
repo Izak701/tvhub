@@ -21,6 +21,7 @@ class MainActivity : AppCompatActivity() {
         val launched = savedInstanceState == null && intent.action == Intent.ACTION_MAIN && !intent.hasExtra("tab")
         if (launched && UiMode.chosen(this) && isTv(this)) { openTvHome(); return }
         if (launched && !UiMode.chosen(this)) UiMode.askFirstRun(this) { tv -> if (tv) openTvHome() else if (autoTv(this)) recreate() }
+        onBackPressedDispatcher.addCallback(this, backStep)
         val bottom = findViewById<BottomNavigationView>(R.id.bottomNav)
         // на ТВ — меню сбоку (слева или справа), на телефоне — снизу
         val nav: com.google.android.material.navigation.NavigationBarView = if (isTv(this)) buildRail(bottom) else bottom
@@ -62,6 +63,20 @@ class MainActivity : AppCompatActivity() {
 
     private var navView: com.google.android.material.navigation.NavigationBarView? = null
 
+    /** «Назад» — на один шаг: из любой вкладки на главную (на ТВ — в ТВ-меню), и только потом выход. */
+    private val backStep = object : androidx.activity.OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            val a = this@MainActivity
+            val homeId = if (isTv(a)) R.id.nav_files else R.id.nav_main
+            val homeTag = if (isTv(a)) "files" else "main"
+            when {
+                isTv(a) && UiMode.chosen(a) -> openTvHome()
+                curTab.isNotEmpty() && curTab != homeTag -> { if (navView?.selectedItemId != homeId) navView?.selectedItemId = homeId else show(homeTag) }
+                else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+            }
+        }
+    }
+
     private fun openTvHome() {
         startActivity(Intent(this, com.kino.app.ui.tv.TvMainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
@@ -88,7 +103,10 @@ class MainActivity : AppCompatActivity() {
         return rail
     }
 
+    private var curTab = ""
+
     private fun show(tag: String) {
+        curTab = tag
         val fm = supportFragmentManager
         val tx = fm.beginTransaction()
         fm.fragments.forEach { tx.hide(it) }

@@ -15,6 +15,8 @@ import java.util.Random
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -82,6 +84,8 @@ class SpectrometerView @JvmOverloads constructor(
     private var peakEnv = 0f
     private val bandT = FloatArray(BN)
     private val bandC = FloatArray(BN)
+    private val peak = FloatArray(BN)
+    private val peakHold = FloatArray(BN)
 
     @Volatile private var levelT = 0f
     private var levelC = 0f
@@ -240,31 +244,59 @@ class SpectrometerView @JvmOverloads constructor(
         touch()
     }
 
-    /** Спектр: пары (re, im) после двух служебных байт. */
-    fun feedFft(f: ByteArray) {
+    // ---- спектр как в приложении «Спектр»: логарифмические полосы, дБ, автоусиление ----
+    private var agcRef = 30f
+    private var lastFft = 0L
+    private var bassAvg = 0f
+    @Volatile private var kick = 0f
+
+    /**
+     * Спектр от Visualizer: пары (re, im). Полосы 40 Гц – 16 кГц по логарифму, громкость в дБ,
+     * автоусиление (быстро догоняет громкое, медленно отпускает) — тихая музыка тоже видна, громкая не «зашкаливает».
+     */
+    fun feedFft(f: ByteArray, samplingRateMilliHz: Int = 44_100_000) {
         val bins = f.size / 2
         if (bins < 8) return
-        val maxK = bins - 1
+        val now = SystemClock.uptimeMillis()
+        val dt = ((now - lastFft).coerceIn(5, 200)) / 1000f
+        lastFft = now
+        val sr = (samplingRateMilliHz / 1000f).takeIf { it > 8000f } ?: 44100f
+        val binHz = sr / 2f / bins
+        val f0 = 40f; val f1 = min(16000f, sr / 2f * 0.95f)
+        val ratio = f1 / f0
+        var frameMax = -100f
+        for (b in 0 until BN) {
+            val lo = f0 * Math.pow(ratio.toDouble(), b.toDouble() / BN).toFloat()
+            val hi = f0 * Math.pow(ratio.toDouble(), (b + 1.0) / BN).toFloat()
+            val k0 = (lo / binHz).toInt().coerceIn(1, bins - 1)
+            val k1 = (hi / binHz).toInt().coerceIn(k0, bins - 1)
+            var m = 0f
+            for (k in k0..k1) {
+                val re = f[2 * k].toFloat(); val im = f[2 * k + 1].toFloat()
+                val a = sqrt(re * re + im * im)
+                if (a > m) m = a
+            }
+            // компенсация спада громкости к высоким частотам (+3 дБ на октаву)
+            val fc = sqrt(lo * hi)
+            val db = 20f * log10(m + 0.5f) + 3f * (ln(fc / 1000f) / ln(2f))
+            tmp[b] = db
+            if (db > frameMax) frameMax = db
+        }
+        if (frameMax > agcRef) agcRef += (frameMax - agcRef) * min(1f, dt * 12f) else agcRef -= 5f * dt
+        agcRef = max(agcRef, 26f)  // тишину не раздуваем
+        val top = agcRef + 1f
+        val range = 34f
         var low = 0f
         for (b in 0 until BN) {
-            val lo = 1 + ((maxK - 1) * Math.pow(b.toDouble() / BN, 2.0)).toInt()
-            val hi = max(lo + 1, 1 + ((maxK - 1) * Math.pow((b + 1.0) / BN, 2.0)).toInt())
-            var s = 0f
-            var cnt = 0
-            var k = lo
-            while (k < hi && k < bins) {
-                val re = f[2 * k].toInt()
-                val im = f[2 * k + 1].toInt()
-                s += sqrt((re * re + im * im).toFloat())
-                cnt++
-                k++
-            }
-            val avg = if (cnt > 0) s / cnt else 0f
-            val v = sqrt(avg / 90f).coerceIn(0f, 1f)
-            bandT[b] = v
-            if (b < 8) low += v
+            val v = ((tmp[b] - (top - range)) / range).coerceIn(0f, 1f)
+            bandT[b] = v * v * (3f - 2f * v)  // мягкий «S»: тихое тише, громкое ярче
+            if (b < 8) low += bandT[b]
         }
-        levelT = (low / 8f * 1.15f).coerceIn(0f, 1f)
+        val bass = low / 8f
+        // удар баса: заметный всплеск относительно среднего
+        if (bass > bassAvg * 1.35f + 0.08f) kick = 1f
+        bassAvg += (bass - bassAvg) * min(1f, dt * 3f)
+        levelT = (bass * 1.2f).coerceIn(0f, 1f)
         touch()
     }
 
@@ -296,9 +328,19 @@ class SpectrometerView @JvmOverloads constructor(
         // сглаживание не зависит от частоты кадров
         val kw = 1f - exp(-dt * (30f - 20f * smooth))
         val kb = 1f - exp(-dt * 15f)
+        val up = 1f - exp(-dt * 40f)    // подъём — мгновенно, чтобы чувствовался ритм
+        val down = 1f - exp(-dt * 7f)   // спад — плавно
         for (i in 0 until WN) waveC[i] += (waveT[i] - waveC[i]) * kw
-        for (i in 0 until BN) bandC[i] += (bandT[i] - bandC[i]) * kb
-        levelC += (levelT - levelC) * kb
+        for (i in 0 until BN) {
+            val t = bandT[i]
+            bandC[i] += (t - bandC[i]) * if (t > bandC[i]) up else down
+            // пики: держатся 0.3 с и медленно падают
+            if (bandC[i] >= peak[i]) { peak[i] = bandC[i]; peakHold[i] = 0.3f }
+            else if (peakHold[i] > 0f) peakHold[i] -= dt
+            else peak[i] = max(bandC[i], peak[i] - dt * 0.9f)
+        }
+        levelC += (levelT - levelC) * if (levelT > levelC) up else down
+        kick *= exp(-dt * 6f)
     }
 
     // ----- рисование -----
@@ -370,11 +412,20 @@ class SpectrometerView @JvmOverloads constructor(
         val cy = h / 2f
         val mh = minHalf()
         fill.shader = palShader
+        val boost = 1f + 0.12f * kick  // удар баса — короткий «вдох» всей полосы
         for (i in 0 until BN) {
-            val half = mh + bandC[i] * (h / 2f - mh)
+            val half = mh + (bandC[i] * boost).coerceAtMost(1f) * (h / 2f - mh)
             val x = m + i * (colW + gap)
             rect.set(x, cy - half, x + colW, cy + half)
             c.drawRoundRect(rect, colW / 2f, colW / 2f, fill)
+            // пик над столбиком
+            val ph = mh + peak[i] * (h / 2f - mh) + d * 3f
+            if (peak[i] > 0.05f) {
+                rect.set(x, cy - ph - d * 1.5f, x + colW, cy - ph)
+                c.drawRoundRect(rect, colW / 2f, colW / 2f, fill)
+                rect.set(x, cy + ph, x + colW, cy + ph + d * 1.5f)
+                c.drawRoundRect(rect, colW / 2f, colW / 2f, fill)
+            }
         }
     }
 
