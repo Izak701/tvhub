@@ -21,7 +21,19 @@ object Repo {
      * (одноразовый токен), поэтому «одно и то же» определяем по странице сайта, а без неё — по ссылке без параметров.
      */
     fun recentKey(uri: String, page: String): String =
-        if (page.startsWith("http")) "p:" + page.substringBefore('#').trimEnd('/') else "u:" + uri.substringBefore('?').substringBefore('#')
+        if (page.startsWith("http")) "p:" + page.substringBefore('#').trimEnd('/') else "u:" + bare(uri)
+
+    /**
+     * Ссылка без одноразовых параметров. У YouTube видео задаётся параметром (watch?v=…),
+     * его оставляем — иначе все ролики считались бы одним и в истории оставался только последний.
+     */
+    fun bare(uri: String): String {
+        if (com.kino.app.player.YouTube.isYoutube(uri)) {
+            val id = Regex("""(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{6,})""").find(uri)?.groupValues?.get(1)
+            if (id != null) return "youtube:$id"
+        }
+        return uri.substringBefore('?').substringBefore('#')
+    }
 
     fun touchRecent(uri: String, name: String, page: String = "") {
         val old = recent.firstOrNull { it.uri == uri }
@@ -36,7 +48,7 @@ object Repo {
     /** Сохранённая позиция видео — самая свежая среди всех ключей (ссылка, ссылка без токена, страница+название). */
     fun savedPosition(uri: String, name: String, page: String): Progress? {
         val keys = mutableListOf(uri)
-        if (uri.startsWith("http")) keys += "url:" + uri.substringBefore('?').substringBefore('#')
+        if (uri.startsWith("http")) keys += "url:" + bare(uri)
         if (page.startsWith("http")) keys += "page:" + page.substringBefore('#') + "|" + name
         return keys.mapNotNull { progress[it] }.maxByOrNull { it.time }
     }

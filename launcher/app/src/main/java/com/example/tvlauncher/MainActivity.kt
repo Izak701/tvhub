@@ -414,6 +414,7 @@ class MainActivity : Activity() {
         when (intent?.getStringExtra("keys_action")) {
             "apps" -> handler.postDelayed({ showAllApps() }, 300)
             "tune" -> handler.postDelayed({ showTuneMenu() }, 300)
+            "iptv" -> handler.postDelayed({ openIptv() }, 300)
         }
         handleImport(intent)
         setHeaderHidden(false)

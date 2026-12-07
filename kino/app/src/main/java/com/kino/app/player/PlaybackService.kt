@@ -399,7 +399,7 @@ class PlaybackService : Service() {
      */
     private fun progressKeys(it: Item): List<String> {
         val keys = mutableListOf(it.uri)
-        if (it.uri.startsWith("http")) keys += "url:" + it.uri.substringBefore('?').substringBefore('#')
+        if (it.uri.startsWith("http")) keys += "url:" + Repo.bare(it.uri)
         if (referer.startsWith("http")) keys += "page:" + referer.substringBefore('#') + "|" + it.name
         return keys
     }

@@ -65,12 +65,10 @@ class PultAccessibility : AccessibilityService() {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         cx = screenW() / 2f
         cy = screenH() / 2f
-        AliceLink.start(this)  // Алиса как пульт (если включено)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         inst = null
-        AliceLink.stop()
         removeCursor()
         removeSel()
         viewerStop()

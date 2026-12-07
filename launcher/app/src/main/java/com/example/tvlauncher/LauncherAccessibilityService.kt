@@ -154,6 +154,21 @@ class LauncherAccessibilityService : AccessibilityService() {
     // ---------- заставка «Спектр» в любом приложении ----------
     @Volatile private var lastKey = SystemClock.uptimeMillis()
     private var fgPkg = ""
+    private var fgCls = ""
+
+    /** Заставка на экране, а видео снова играет (кнопка гарнитуры, «Продолжить» с телефона) — убираем заставку. */
+    private val wakeCheck = object : Runnable {
+        override fun run() {
+            val onTop = fgPkg == SpectrumSaver.PKG || (fgPkg == packageName && fgCls.contains("Saver"))
+            if (!onTop) return
+            if (SpectrumSaver.mediaPlaying(this@LauncherAccessibilityService)) {
+                lastKey = SystemClock.uptimeMillis()
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                return
+            }
+            h.postDelayed(this, 1000)
+        }
+    }
     private var lastSaver = 0L
 
     private val saverCheck = object : Runnable {
@@ -170,6 +185,8 @@ class LauncherAccessibilityService : AccessibilityService() {
             if (SpectrumSaver.mediaPlaying(this@LauncherAccessibilityService)) { lastKey = now; return }
             lastSaver = now
             if (ClockSaver.active(ctx)) ClockSaver.launch(ctx) else SpectrumSaver.launch(ctx)
+            h.removeCallbacks(wakeCheck)
+            h.postDelayed(wakeCheck, 3000)
         }
     }
 
@@ -195,6 +212,7 @@ class LauncherAccessibilityService : AccessibilityService() {
         if (pkg != "android" && pkg != "com.android.systemui") {
             if (pkg != fgPkg) lastKey = now // сменилось приложение — это действие пользователя
             fgPkg = pkg
+            fgCls = cls
         }
         if (pkg == packageName) {
             lastOurs = now
