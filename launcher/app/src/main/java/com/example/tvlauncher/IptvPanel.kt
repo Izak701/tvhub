@@ -184,6 +184,9 @@ class IptvPanel(
     private var fullscreen = false
     private var touchMode = false
     private var retries = 0
+    /** Канал уже показывал картинку — обрыв лечим переподключением, а не «не работает». */
+    private var chPlayed = false
+    private var loopedAlts = false
     private var loadToken = 0
     private var loadMsg = ""
     private var nowTitle = ""
@@ -772,7 +775,8 @@ class IptvPanel(
             } catch (e: Throwable) {
                 err = e.message ?: L.t("ошибка сети")
             }
-            val list = if (text != null) parse(text) else emptyList()
+            var list = if (text != null) parse(text) else emptyList()
+            if (list.isNotEmpty() && borrowAlts()) list = withBorrowed(list, pl, a)
             ui.post {
                 if (token != loadToken) return@post
                 all = list
@@ -787,6 +791,23 @@ class IptvPanel(
             }
         }.start()
     }
+
+    /** Тот же канал из других плейлистов (их сохранённых копий, без сети) — запасными источниками. */
+    private fun withBorrowed(list: List<IptvChannel>, pl: List<Pair<String, String>>, active: Int): List<IptvChannel> = try {
+        val extra = HashMap<String, LinkedHashSet<String>>()
+        for ((i, p) in pl.withIndex()) {
+            if (i == active) continue
+            for (u in p.second.removePrefix("multi:").split("|").map { it.trim() }) {
+                val f = if (u.startsWith("local:")) File(act.filesDir, u.removePrefix("local:")) else File(act.filesDir, cacheName(u))
+                if (!f.exists() || f.length() > 30_000_000) continue
+                for (c in parse(f.readText())) extra.getOrPut(c.name.lowercase()) { LinkedHashSet() }.addAll(c.urls)
+            }
+        }
+        if (extra.isEmpty()) list else list.map { c ->
+            val more = extra[c.name.lowercase()]?.filter { it !in c.urls }.orEmpty()
+            if (more.isEmpty()) c else IptvChannel(c.name, c.url, c.group, c.quality, c.alts + more.take(8))
+        }
+    } catch (e: Throwable) { list }
 
     private fun multiRu() = listOf(
         "https://iptv-org.github.io/iptv/languages/rus.m3u",
@@ -1189,7 +1210,8 @@ class IptvPanel(
             h.row.setOnClickListener {
                 val p = h.bindingAdapterPosition
                 if (p < 0) return@setOnClickListener
-                if (curCh?.url == shown[p].url && player != null) setFullscreen(true) else play(p)
+                if (curCh?.url == shown[p].url && player != null) setFullscreen(true)
+                else { play(p); if (instantFull()) setFullscreen(true) }
             }
             h.row.setOnLongClickListener {
                 val p = h.bindingAdapterPosition
@@ -1308,6 +1330,8 @@ class IptvPanel(
                     Player.STATE_READY -> {
                         cancelWatchdog()
                         everReady = true
+                        chPlayed = true
+                        loopedAlts = false
                         retries = 0
                         curCh?.let { clearDead(it) }
                         status.visibility = View.GONE
@@ -1402,16 +1426,24 @@ class IptvPanel(
     private fun failOver(reason: String) {
         val c = curCh ?: return
         cancelWatchdog()
-        if (retries < 1) {
+        val maxR = if (chPlayed) 6 else 1
+        if (retries < maxR) {
             retries++
-            osd(L.t("Нет сигнала, повтор…"), 0)
-            ui.postDelayed({ if (curCh === c && player != null) startCurrent() }, 1200)
+            val wait = if (chPlayed) minOf(1500L shl (retries - 1), 20_000L) else 1200L
+            osd(if (chPlayed) L.f("Связь пропала, переподключаюсь… ({} из {})", retries, maxR) else L.t("Нет сигнала, повтор…"), 0)
+            ui.postDelayed({ if (curCh === c && player != null) startCurrent() }, wait)
         } else if (altIdx + 1 < c.urls.size) {
             altIdx++
             audioProf = baseProf(c)
             retries = 0
             osd(L.f("Другой источник {} из {}…", altIdx + 1, c.urls.size), 0)
             ui.postDelayed({ if (curCh === c && player != null) startCurrent() }, 600)
+        } else if (chPlayed && c.urls.size > 1 && !loopedAlts) {
+            loopedAlts = true
+            altIdx = 0
+            retries = 0
+            osd(L.t("Пробую источники заново…"), 0)
+            ui.postDelayed({ if (curCh === c && player != null) startCurrent() }, 2000)
         } else {
             markDead(c)
             osd(L.f("Не работает: {}.\nПереключите канал ▲ ▼", reason), 8000)
@@ -1489,6 +1521,8 @@ class IptvPanel(
     }
 
     private fun hideDead() = prefs.getBoolean("iptv_hidedead", true)
+    private fun instantFull() = prefs.getBoolean("iptv_instant_full", true)
+    private fun borrowAlts() = prefs.getBoolean("iptv_borrow", true)
 
     private fun showDead() {
         val items = listOf(L.t("Скрывать неработающие"), L.t("Показывать все каналы"), L.t("Сбросить отметки (проверить заново)"))
@@ -1632,6 +1666,8 @@ class IptvPanel(
         altIdx = 0
         audioProf = baseProf(shown[i])
         retries = 0
+        chPlayed = false
+        loopedAlts = false
         prefs.edit().putString("iptv_last", shown[i].url).apply()
         if (!fullscreen) adapter.notifyDataSetChanged()
         startCurrent()
@@ -1932,6 +1968,13 @@ class IptvPanel(
                     prefs.edit().putBoolean("iptv_noadult", !noAdult()).apply()
                     applyFilter()
                     Toast.makeText(act, if (noAdult()) L.t("Каналы 18+ скрыты") else L.t("Каналы 18+ показаны"), Toast.LENGTH_LONG).show()
+                },
+                L.t("Выбор канала: ") + (if (instantFull()) L.t("сразу на весь экран") else L.t("в окне")) to {
+                    prefs.edit().putBoolean("iptv_instant_full", !instantFull()).apply()
+                },
+                L.t("Запасные источники из других плейлистов: ") + (if (borrowAlts()) L.t("да") else L.t("нет")) to {
+                    prefs.edit().putBoolean("iptv_borrow", !borrowAlts()).apply()
+                    loadActive(false)
                 },
                 L.t("Обновить плейлист") to { loadActive(true) }
             )
