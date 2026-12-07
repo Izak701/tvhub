@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- голосовой поиск на ТВ (необязательно) -->
@@ -171,6 +172,15 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation"
             android:windowSoftInputMode="adjustResize" />
         <receiver android:name=".data.NewEpisodes$Receiver" android:exported="false" />
+        <!-- Kino в фоне: ждёт видео с телефона (включение устройства, сигнал лаунчера) -->
+        <service android:name=".data.Background$Keeper" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver android:name=".data.Background$Receiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.kino.app.BACKGROUND" />
+            </intent-filter>
+        </receiver>
         <!-- ссылка с другого устройства/приложения (Передача: «Поделиться → на ТВ») -->
         <activity android:name=".ui.OpenLinkActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true" android:noHistory="true">

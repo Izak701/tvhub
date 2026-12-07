@@ -299,6 +299,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KinoRelay.wakeKino(this) // Kino в фоне ждёт видео с телефона
         CrashLog.install(this)
         setContentView(R.layout.activity_main)
         CrashLog.offer(this)

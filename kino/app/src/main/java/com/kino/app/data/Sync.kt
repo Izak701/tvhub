@@ -562,6 +562,8 @@ object Sync {
         val what = names.getOrNull(index) ?: "видео"
         if (started > 0) {
             runCatching { app.startActivity(i) }.onFailure { remember(i, what, from) }
+        } else if (Background.enabled(app) && Background.launch(app, i)) {
+            pending = i to System.currentTimeMillis() // если окно всё же не открылось — включится при запуске Kino
         } else remember(i, what, from)
     }
 
