@@ -17,6 +17,7 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         CrashLog.offer(this)
+        WhatsNew.check(this)
         if (intent?.getBooleanExtra("tile_hint", false) == true)
             Ui.toast(this, L.t("Сначала подключитесь к устройству — потом кнопка «Мой экран» в шторке включит показ экрана"))
         langStamp = L.stamp

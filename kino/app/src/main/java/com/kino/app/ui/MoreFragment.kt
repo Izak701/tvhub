@@ -40,6 +40,7 @@ import java.io.File
 class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
 
     private var root: LinearLayout? = null
+    private var showMore = false
     private var taps = 0
     private var lastTap = 0L
     private var toast: Toast? = null
@@ -49,7 +50,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
     private fun dev() = prefs.getBoolean("dev_mode", false)
 
     // цвета иконок
-    private val cRed = Color.parseColor("#E5395A")
+    private val cRed = Color.parseColor("#FF1744")
     private val cOrange = Color.parseColor("#FF8A3D")
     private val cPurple = Color.parseColor("#8E7CFF")
     private val cBlue = Color.parseColor("#3DA5FF")
@@ -127,25 +128,6 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                         prefs.edit().putString("webMode", modes[w].first).apply(); m.sub.text = modes[w].second; d.dismiss()
                     }.show()
             }
-        }
-
-        // ---------- каталог ----------
-        section(r, "Каталог")
-        group(r).apply {
-            val k = row(this, R.drawable.ic_image, cGreen, "Постеры и описания",
-                if (Tmdb.hasKey(ctx)) "TMDB подключён" else "Добавьте бесплатный ключ TMDB")
-            k.view.setOnClickListener { tmdbKeyDialog() }
-            switchRow(this, R.drawable.ic_movie, cGreen, "Дополнять новые тайтлы", "Постер, жанры и рейтинг подтянутся сами",
-                Tmdb.autoOnSave(ctx)) { prefs.edit().putBoolean("tmdb_auto", it).apply() }
-            row(this, R.drawable.ic_download, cGreen, "Заполнить весь каталог", "Найти данные для всех тайтлов").view.setOnClickListener {
-                MaterialAlertDialogBuilder(ctx).setTitle("Заполнить из TMDB")
-                    .setItems(arrayOf("Только незаполненные", "Все заново")) { _, w ->
-                        TmdbUi.fillAll(requireActivity(), overwrite = w == 1) { build() }
-                    }.show()
-            }
-            val n = Catalogs.urls(ctx).size
-            row(this, R.drawable.ic_link, cCyan, "Каталоги по ссылке", if (n == 0) "Не добавлены" else "Ссылок: $n")
-                .view.setOnClickListener { catalogsDialog() }
         }
 
         // ---------- домашний кинотеатр ----------
@@ -310,34 +292,6 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             }
         }
 
-        // ---------- аккаунты ----------
-        section(r, "Аккаунты")
-        group(r).apply {
-            val T = com.kino.app.data.TmdbAccount
-            when {
-                !com.kino.app.data.Tmdb.hasKey(ctx) -> row(this, R.drawable.ic_movie, cBlue, "TMDB",
-                    "Сначала добавьте ключ TMDB: «Каталог» → «Постеры и описания»", clickable = false)
-                !T.signedIn(ctx) -> row(this, R.drawable.ic_movie, cBlue, "TMDB — войти",
-                    "«Буду смотреть» и избранное на главной").view.setOnClickListener { tmdbLogin() }
-                else -> row(this, R.drawable.ic_check, cGreen, "TMDB: ${T.user(ctx)}", "Нажмите, чтобы выйти").view.setOnClickListener {
-                    confirm("Выйти из TMDB?") { T.signOut(ctx); build() }
-                }
-            }
-            val K = com.kino.app.data.Trakt
-            when {
-                K.clientId(ctx).isBlank() -> row(this, R.drawable.ic_history, cBlue, "Trakt — подключить",
-                    "История со всех площадок; Kino сам отмечает просмотренное").view.setOnClickListener { traktSetup() }
-                !K.signedIn(ctx) -> row(this, R.drawable.ic_history, cBlue, "Trakt — войти", "Код на экране → trakt.tv/activate").view.setOnClickListener { traktLogin() }
-                else -> {
-                    row(this, R.drawable.ic_check, cGreen, "Trakt: ${K.user(ctx).ifBlank { "вход выполнен" }}", "Нажмите, чтобы выйти").view.setOnClickListener {
-                        confirm("Выйти из Trakt?") { K.signOut(ctx); build() }
-                    }
-                    switchRow(this, R.drawable.ic_history, cBlue, "Отмечать просмотренное в Trakt", "Досмотрели больше 80 %",
-                        K.scrobble(ctx)) { K.setScrobble(ctx, it) }
-                }
-            }
-        }
-
         // ---------- синхронизация и резервная копия ----------
         section(r, "Синхронизация и резервная копия")
         group(r).apply {
@@ -422,11 +376,68 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 com.kino.app.data.Updater.auto(ctx)) { prefs.edit().putBoolean("upd_auto", it).apply() }
         }
 
-        // ---------- справка ----------
-        section(r, "Справка")
-        group(r).apply {
-            row(this, R.drawable.ic_info, cGray, "Как добавлять ссылки", null).view.setOnClickListener { info("Как добавлять ссылки", HELP) }
-            row(this, R.drawable.ic_list, cGray, "Форматы и кодеки", null).view.setOnClickListener { info("Форматы", formats()) }
+        // ---------- дополнительно: редко нужное (каталог, аккаунты TMDB/Trakt, справка) ----------
+        r.addView(TextView(ctx).apply {
+            text = if (showMore) "▾  Дополнительно" else "▸  Дополнительно — каталог, TMDB и Trakt, справка"
+            textSize = 15f; setTextColor(color(R.color.text2)); setPadding(dp(8), dp(26), dp(8), dp(10))
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_row); isFocusable = true; isClickable = true
+            setOnClickListener { showMore = !showMore; build() }
+        })
+        if (showMore) {
+            // ---------- каталог ----------
+            section(r, "Каталог")
+            group(r).apply {
+                val k = row(this, R.drawable.ic_image, cGreen, "Постеры и описания",
+                    if (Tmdb.hasKey(ctx)) "TMDB подключён" else "Добавьте бесплатный ключ TMDB")
+                k.view.setOnClickListener { tmdbKeyDialog() }
+                switchRow(this, R.drawable.ic_movie, cGreen, "Дополнять новые тайтлы", "Постер, жанры и рейтинг подтянутся сами",
+                    Tmdb.autoOnSave(ctx)) { prefs.edit().putBoolean("tmdb_auto", it).apply() }
+                row(this, R.drawable.ic_download, cGreen, "Заполнить весь каталог", "Найти данные для всех тайтлов").view.setOnClickListener {
+                    MaterialAlertDialogBuilder(ctx).setTitle("Заполнить из TMDB")
+                        .setItems(arrayOf("Только незаполненные", "Все заново")) { _, w ->
+                            TmdbUi.fillAll(requireActivity(), overwrite = w == 1) { build() }
+                        }.show()
+                }
+                val n = Catalogs.urls(ctx).size
+                row(this, R.drawable.ic_link, cCyan, "Каталоги по ссылке", if (n == 0) "Не добавлены" else "Ссылок: $n")
+                    .view.setOnClickListener { catalogsDialog() }
+            }
+
+            // ---------- аккаунты ----------
+            section(r, "Аккаунты")
+            group(r).apply {
+                val T = com.kino.app.data.TmdbAccount
+                when {
+                    !com.kino.app.data.Tmdb.hasKey(ctx) -> row(this, R.drawable.ic_movie, cBlue, "TMDB",
+                        "Сначала добавьте ключ TMDB: «Каталог» → «Постеры и описания»", clickable = false)
+                    !T.signedIn(ctx) -> row(this, R.drawable.ic_movie, cBlue, "TMDB — войти",
+                        "«Буду смотреть» и избранное на главной").view.setOnClickListener { tmdbLogin() }
+                    else -> row(this, R.drawable.ic_check, cGreen, "TMDB: ${T.user(ctx)}", "Нажмите, чтобы выйти").view.setOnClickListener {
+                        confirm("Выйти из TMDB?") { T.signOut(ctx); build() }
+                    }
+                }
+                val K = com.kino.app.data.Trakt
+                when {
+                    K.clientId(ctx).isBlank() -> row(this, R.drawable.ic_history, cBlue, "Trakt — подключить",
+                        "История со всех площадок; Kino сам отмечает просмотренное").view.setOnClickListener { traktSetup() }
+                    !K.signedIn(ctx) -> row(this, R.drawable.ic_history, cBlue, "Trakt — войти", "Код на экране → trakt.tv/activate").view.setOnClickListener { traktLogin() }
+                    else -> {
+                        row(this, R.drawable.ic_check, cGreen, "Trakt: ${K.user(ctx).ifBlank { "вход выполнен" }}", "Нажмите, чтобы выйти").view.setOnClickListener {
+                            confirm("Выйти из Trakt?") { K.signOut(ctx); build() }
+                        }
+                        switchRow(this, R.drawable.ic_history, cBlue, "Отмечать просмотренное в Trakt", "Досмотрели больше 80 %",
+                            K.scrobble(ctx)) { K.setScrobble(ctx, it) }
+                    }
+                }
+            }
+
+            // ---------- справка ----------
+            section(r, "Справка")
+            group(r).apply {
+                row(this, R.drawable.ic_info, cGray, "Как добавлять ссылки", null).view.setOnClickListener { info("Как добавлять ссылки", HELP) }
+                row(this, R.drawable.ic_list, cGray, "Форматы и кодеки", null).view.setOnClickListener { info("Форматы", formats()) }
+            }
+
         }
 
         if (dev()) devSection(r)

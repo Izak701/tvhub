@@ -43,7 +43,7 @@ class SettingsPanel(
 
     private val d = act.resources.displayMetrics.density
     private val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(24)) }
-    private val accent = Color.parseColor("#4FC3F7")
+    private val accent = Family.accent(act)
     private val textCol = Color.parseColor("#F2F2F5")
     private val text2 = Color.parseColor("#9A9AA8")
 

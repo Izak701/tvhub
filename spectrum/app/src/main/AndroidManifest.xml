@@ -25,6 +25,7 @@
         <package android:name="com.example.peredacha" />
         <package android:name="com.kino.app" />
         <provider android:authorities="com.kino.app.cloud" />
+        <provider android:authorities="com.example.tvlauncher.theme" />
     </queries>
 
     <application
@@ -32,6 +33,7 @@
         android:banner="@drawable/tv_banner"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:theme="@style/Theme.Spectrum">
 

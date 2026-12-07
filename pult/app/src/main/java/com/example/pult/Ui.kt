@@ -18,7 +18,7 @@ import android.widget.Toast
 
 /** Единый стиль с лаунчером и «Передачей»: тёмный градиент, стекло, акцентный цвет лаунчера. */
 object Ui {
-    val DEFAULT_ACCENT = Color.parseColor("#00E676")
+    val DEFAULT_ACCENT = Color.parseColor("#FF1744")
     var accent = DEFAULT_ACCENT
 
     /** Масштаб кнопок и подписей (настройка «Размер кнопок»). */

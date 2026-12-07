@@ -18,10 +18,18 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 34
-        versionName = "3.31"
-        // телефоны (64-бит) и большинство ТВ-приставок (32-бит)
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 35
+        versionName = "3.32"
+    }
+
+    // Отдельные APK для телефонов (64-бит) и ТВ-приставок (32-бит) — каждый вдвое меньше; плюс общий
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
+        }
     }
 
     signingConfigs {
