@@ -1,7 +1,7 @@
 # Сборка всех приложений и выпуск обновления (GitHub Actions, бесплатно для публичного репозитория).
 #
 # При каждой загрузке кода в main — проверочная сборка всех 5 приложений (ошибки видны во вкладке Actions).
-# Выпуск: Actions → «Build & release» → Run workflow → галочка «Выпустить» (и что нового).
+# Выпуск: сам после каждого слияния в main; вручную — Actions → «Build & release» → Run workflow → галочка «release».
 #   Собирает APK, подписывает ключом из Secrets, создаёт релиз (Launcher.apk, Kino.apk, Pult.apk, Peredacha.apk,
 #   Spectrum.apk) и обновляет updates.json: версии и контрольные суммы sha256 — приложения увидят обновление сами.
 #
@@ -111,7 +111,8 @@ jobs:
 
   release:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.release
+    # выпуск: после каждого слияния в main сам, или вручную галочкой «release»
+    if: (github.event_name == 'workflow_dispatch' && inputs.release) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
