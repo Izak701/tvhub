@@ -407,6 +407,10 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         if (intent?.getBooleanExtra("sleep", false) == true) pendingSleep = true
         if (iptvOpen) closeIptv()
+        when (intent?.getStringExtra("keys_action")) {
+            "apps" -> handler.postDelayed({ showAllApps() }, 300)
+            "tune" -> handler.postDelayed({ showTuneMenu() }, 300)
+        }
         handleImport(intent)
         setHeaderHidden(false)
         scroll.scrollTo(0, 0)
@@ -1143,6 +1147,7 @@ class MainActivity : Activity() {
         head(L.t("Устройство"))
         add(L.t("Главный экран"), if (isDefaultLauncher()) L.t("этот лаунчер уже главный") else L.t("сделать этот лаунчер главным")) { requestHome() }
         add(L.t("Кнопка «Домой»"), homeKeyLabel()) { showHomeKeyMenu() }
+        add(L.t("Кнопки пульта и голос"), Keys.label(this)) { Keys.menu(this) }
         add(L.t("Заставка"), timeLabel(prefs.getInt("saver_min", 0))) { showSaverMenu() }
         add(L.t("Таймер сна"), sleepLabel()) { showSleepMenu() }
         add(L.t("Автозапуск лаунчера"), if (prefs.getBoolean("launcher_boot", true)) L.t("включён") else L.t("выключен")) { toggleLauncherBoot() }
