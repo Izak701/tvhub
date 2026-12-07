@@ -103,7 +103,7 @@ class AppAdapter(
             }
         }
         frame.clipToOutline = true
-        v.revealOnFocusHint = false
+        if (android.os.Build.VERSION.SDK_INT >= 26) v.revealOnFocusHint = false
         val dens = parent.resources.displayMetrics.density
         val lbl = v.findViewById<TextView>(R.id.label)
         v.setOnFocusChangeListener { view, focused ->

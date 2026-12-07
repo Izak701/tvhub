@@ -175,7 +175,7 @@ object Updater {
                 val dir = File(act.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                 val f = File(dir, "Kino-${r.name}.apk")
                 val c = connect(r.apk)
-                val total = c.contentLengthLong
+                val total = if (android.os.Build.VERSION.SDK_INT >= 24) c.contentLengthLong else c.contentLength.toLong()
                 var got = 0L
                 c.inputStream.use { inp ->
                     f.outputStream().use { out ->

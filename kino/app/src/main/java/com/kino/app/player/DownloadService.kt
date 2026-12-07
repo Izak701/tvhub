@@ -119,7 +119,7 @@ class DownloadService : Service() {
 
     private fun plain(job: Job): Pair<Uri, String> {
         val c = open(job.url, job)
-        val total = c.contentLengthLong
+        val total = if (android.os.Build.VERSION.SDK_INT >= 24) c.contentLengthLong else c.contentLength.toLong()
         val ext = job.url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "mp4").lowercase()
             .takeIf { it.length in 2..4 } ?: "mp4"
         val (uri, out) = createOutput(job.name, ext)
