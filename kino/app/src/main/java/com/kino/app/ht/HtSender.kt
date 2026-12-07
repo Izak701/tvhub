@@ -91,7 +91,7 @@ class HtSender : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (alive) return START_NOT_STICKY
         // сначала уведомление (Android 14 требует его до получения разрешения на запись)
-        val nm = getSystemService(NotificationManager::class.java)
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("ht", "Домашний кинотеатр", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 1, Intent(this, HtSender::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         if (intent?.action == "stop") { stopSelf(); return START_NOT_STICKY }

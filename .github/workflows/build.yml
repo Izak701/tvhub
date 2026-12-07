@@ -92,10 +92,16 @@ jobs:
         if: steps.has.outputs.ok
         run: gradle -p "${{ matrix.dir }}" :app:lintRelease
 
-      - name: Отчёт проверки
+      - name: Что нашла проверка
         if: failure() && steps.has.outputs.ok
-        uses: actions/upload-artifact@v5
-        with: { name: "lint-${{ matrix.dir }}", path: "${{ matrix.dir }}/app/build/reports/lint-results-release.*" }
+        run: |
+          f="${{ matrix.dir }}/app/build/reports/lint-results-release.xml"
+          [ -f "$f" ] && python3 - "$f" <<'PY' || true
+          import sys, xml.etree.ElementTree as ET
+          for i in ET.parse(sys.argv[1]).getroot().iter("issue"):
+              loc = i.find("location")
+              print(f"::error file={loc.get('file')},line={loc.get('line')}::{i.get('id')}: {i.get('message')}")
+          PY
 
       - name: APK
         if: steps.has.outputs.ok
