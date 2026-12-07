@@ -465,8 +465,10 @@ object Updater {
                     val t0 = System.currentTimeMillis()
                     try { download(a, u.url, f) { got, total -> ui.post { pr.get()?.set(got, total, t0) } } }
                     finally { ui.post { pr.get()?.close() } }
-                    out.add(publish(a, u, f))
-                    f.delete()
+                    val saved = publish(a, u, f)
+                    out.add(saved)
+                    // копия легла в «Загрузки» — временный файл не нужен; если копировать было некуда, он и есть единственный
+                    if (saved.path != f.absolutePath) f.delete()
                 }
             } catch (e: Throwable) {
                 ui.post { downloadFailed(a, null, list, 0, e) }
