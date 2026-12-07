@@ -623,6 +623,7 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
     fun refresh() = setRows(HomeData.rows(context, tv))
 
     fun setRows(rows: List<HomeRow>) {
+        if (moving != null) return // не мешаем перестановке
         val keep = rows.map { it.title }.toSet()
         // убрать исчезнувшие ряды
         rowViews.keys.filter { it !in keep }.forEach { k ->
@@ -662,7 +663,7 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
             descendantFocusability = FOCUS_AFTER_DESCENDANTS
             adapter = RowAdapter(row.kind, tv,
                 onClick = { HomeActions.click(act, it) { refresh() } },
-                onLong = { HomeActions.long(act, it) { refresh() } },
+                onLong = { startMove(row.title, it) },
                 onFocus = { item ->
                     onFocusItem(item)
                     // первый ряд — показать шапку целиком
@@ -670,6 +671,135 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
                 })
         }
         return label to rv
+    }
+
+    // ---------- перестановка рядов: зажали карточку → ▲▼ → ОК ----------
+
+    private var moving: String? = null
+    private var movingItem: HomeItem? = null
+    private var origOrder: List<String> = emptyList()
+    private var bar: LinearLayout? = null
+    /** Отпускание той же кнопки ОК, которой зажали карточку, — не «готово». */
+    private var skipUp = false
+
+    private fun order(): List<String> {
+        val byLabel = rowViews.entries.associate { it.value.first to it.key }
+        return (0 until column.childCount).mapNotNull { byLabel[column.getChildAt(it)] }
+    }
+
+    /** Переставить виды рядов в заданном порядке (без пересоздания карточек). */
+    private fun place(titles: List<String>) {
+        var idx = if (header != null) 1 else 0
+        titles.forEachIndexed { i, t ->
+            val (label, rv) = rowViews[t] ?: return@forEachIndexed
+            if (column.indexOfChild(label) != idx) {
+                column.removeView(label); column.removeView(rv)
+                column.addView(label, idx); column.addView(rv, idx + 1)
+            }
+            rv.tag = i
+            idx += 2
+        }
+    }
+
+    private fun startMove(title: String, item: HomeItem) {
+        if (moving != null) return
+        moving = title; movingItem = item; origOrder = order(); skipUp = tv
+        val (label, rv) = rowViews[title] ?: return
+        label.setTextColor(ContextCompat.getColor(context, R.color.accent))
+        label.text = "↕  $title"
+        rv.background = GradientDrawable().apply {
+            cornerRadius = context.px(16f).toFloat()
+            setColor(0x22FFFFFF); setStroke(context.px(2f), ContextCompat.getColor(context, R.color.accent))
+        }
+        showBar()
+        // пальцем: кнопки на панели; пультом: ▲▼, ОК, «Назад», ☰
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    private fun showBar() {
+        val c = context
+        val accent = ContextCompat.getColor(c, R.color.accent)
+        fun btn(t: String, f: () -> Unit) = TextView(c).apply {
+            text = t; textSize = if (tv) 15f else 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(c.px(16f), c.px(9f), c.px(16f), c.px(9f))
+            background = GradientDrawable().apply { cornerRadius = c.px(20f).toFloat(); setColor(0x33FFFFFF) }
+            setOnClickListener { f() }
+        }
+        val b = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(c.px(14f), c.px(10f), c.px(14f), c.px(10f))
+            background = GradientDrawable().apply { cornerRadius = c.px(26f).toFloat(); setColor(0xEE16161C.toInt()); setStroke(c.px(1.5f), accent) }
+            elevation = c.px(12f).toFloat()
+            val hint = TextView(c).apply {
+                text = if (tv) "▲ ▼ — переместить ряд   ·   ОК — готово   ·   Назад — отмена   ·   ☰ — действия" else "Переместите ряд"
+                setTextColor(0xDDFFFFFF.toInt()); textSize = if (tv) 15f else 14f
+                setPadding(c.px(6f), 0, c.px(10f), 0)
+            }
+            addView(hint)
+            if (!tv) {
+                fun add(v: View) = addView(v, LinearLayout.LayoutParams(-2, -2).apply { marginStart = c.px(6f) })
+                add(btn("▲") { moveBy(-1) }); add(btn("▼") { moveBy(1) })
+                add(btn("⋯") { actions() }); add(btn("✕") { endMove(false) })
+                add(btn("✓ Готово") { endMove(true) }.apply { background = GradientDrawable().apply { cornerRadius = c.px(20f).toFloat(); setColor(accent) } })
+            }
+        }
+        // панель поверх экрана, внизу по центру
+        val root = act.window.decorView as ViewGroup
+        root.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = c.px(if (tv) 28f else 90f) })
+        b.alpha = 0f; b.translationY = c.px(30f).toFloat()
+        b.animate().alpha(1f).translationY(0f).setDuration(180).start()
+        bar = b
+    }
+
+    private fun moveBy(d: Int) {
+        val t = moving ?: return
+        val o = order().toMutableList()
+        val i = o.indexOf(t)
+        val j = (i + d).coerceIn(0, o.lastIndex)
+        if (i < 0 || i == j) return
+        o.removeAt(i); o.add(j, t)
+        val focused = findFocus()
+        place(o)
+        val (label, _) = rowViews[t] ?: return
+        focused?.requestFocus()
+        post { smoothScrollTo(0, (label.top - context.px(if (tv) 120f else 80f)).coerceAtLeast(0)) }
+    }
+
+    private fun actions() {
+        val item = movingItem ?: return
+        endMove(true)
+        HomeActions.long(act, item) { refresh() }
+    }
+
+    private fun endMove(save: Boolean) {
+        val t = moving ?: return
+        if (save) com.kino.app.data.HomeRows.setOrder(context, order()) else place(origOrder)
+        rowViews[t]?.let { (label, rv) ->
+            label.setTextColor(ContextCompat.getColor(context, R.color.text)); label.text = t; rv.background = null
+        }
+        bar?.let { b -> b.animate().alpha(0f).setDuration(150).withEndAction { (b.parent as? ViewGroup)?.removeView(b) }.start() }
+        bar = null; moving = null; movingItem = null
+    }
+
+    override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+        if (moving == null) return super.dispatchKeyEvent(e)
+        val down = e.action == android.view.KeyEvent.ACTION_DOWN
+        when (e.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> if (down) moveBy(-1)
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> if (down) moveBy(1)
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
+            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> if (!down) { if (skipUp) skipUp = false else endMove(true) }
+            android.view.KeyEvent.KEYCODE_BACK, android.view.KeyEvent.KEYCODE_ESCAPE -> if (!down) endMove(false)
+            android.view.KeyEvent.KEYCODE_MENU -> if (!down) actions()
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {}
+            else -> return super.dispatchKeyEvent(e)
+        }
+        return true
+    }
+
+    override fun onDetachedFromWindow() {
+        if (moving != null) endMove(true)
+        super.onDetachedFromWindow()
     }
 
     /** Отдать фокус первой карточке. */
