@@ -190,7 +190,7 @@ object AliceLink {
         when (what) {
             "power" -> when {
                 yes(v) -> wake(c)
-                v == "0" || v.equals("false", true) || v.equals("off", true) -> key("lock")
+                v == "0" || v.equals("false", true) || v.equals("off", true) -> key("power_off")
                 else -> Dbg.log("alice: в power пришло «$v» — проверьте тему умений в мосте")  // не гасим экран по ошибке
             }
             "volume" -> {
