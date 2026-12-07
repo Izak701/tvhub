@@ -44,6 +44,7 @@ object AliceLink {
 
     @Volatile private var worker: Thread? = null
     @Volatile private var sock: Socket? = null
+    @Volatile private var outS: OutputStream? = null
     @Volatile var status = "выключено"; private set
     private var lastVolume = -1
 
@@ -97,6 +98,7 @@ object AliceLink {
         s.soTimeout = 90_000
         s.tcpNoDelay = true
         val out = s.getOutputStream()
+        outS = out
         val inp = DataInputStream(s.getInputStream().buffered())
 
         // CONNECT
@@ -121,6 +123,7 @@ object AliceLink {
         sub.write(0); sub.write(1); sub.write(str(topic(c) + "/#")); sub.write(0)
         send(out, 0x82, sub.toByteArray())
         status = L.t("подключено") + " · $host"
+        resetChannel(c)
 
         val pinger = thread(isDaemon = true) {
             try { while (!s.isClosed) { Thread.sleep(30_000); synchronized(out) { out.write(byteArrayOf(0xC0.toByte(), 0)); out.flush() } } } catch (e: Throwable) {}
@@ -221,38 +224,62 @@ object AliceLink {
         }
     }
 
-    /** Что делают кнопки канала: 0 — стрелки вверх/вниз, 1 — влево/вправо, 2 — серии в Kino. */
+    /** Кнопки канала ▲▼: 0 — стрелки вверх/вниз, 1 — влево/вправо, 2 — серии в Kino. */
     val CH_MODES = listOf("стрелки ▲ ▼", "стрелки ◀ ▶", "серии в Kino")
     fun chMode(c: Context) = p(c).getInt("ch_mode", 0)
-    private var lastDir = 0
+
+    /** Цифры пульта Яндекса = джойстик, как кнопки телефона: 2 ▲, 8 ▼, 4 ◀, 6 ▶, 5 ОК. */
+    val DIGITS = listOf(
+        "back", "nav_up", "home",
+        "nav_left", "ok", "nav_right",
+        "prev", "nav_down", "next"
+    ) // 1…9; 0 — пауза
+    private val DIGIT_NAMES = mapOf("back" to "назад", "nav_up" to "▲", "home" to "домой", "nav_left" to "◀", "ok" to "ОК",
+        "nav_right" to "▶", "prev" to "пред. серия", "nav_down" to "▼", "next" to "след. серия", "play_pause" to "пауза")
+    fun digitKey(d: Int) = if (d == 0) "play_pause" else DIGITS[d - 1]
+    fun digitsLegend() = (1..9).joinToString("  ") { "$it ${DIGIT_NAMES[digitKey(it)]}" } + "  0 " + DIGIT_NAMES["play_pause"]
+
+    /**
+     * Номер канала «стоит» на 500: Пульт сам пишет 500 в <тема>/channel/status (в мосте это «топик статуса»).
+     * Тогда ▲ присылает 501, ▼ — 499, а цифры 0…9 приходят как есть — и их не спутать.
+     */
+    private const val MID = 500
+    private fun resetChannel(c: Context) {
+        p(c).edit().putInt("ch_last", MID).apply()
+        publish(topic(c) + "/channel/status", MID.toString())
+    }
+
+    private fun publish(t: String, v: String) {
+        val out = outS ?: return
+        runCatching {
+            val b = java.io.ByteArrayOutputStream()
+            b.write(str(t)); b.write(v.toByteArray(Charsets.UTF_8))
+            send(out, 0x31, b.toByteArray())  // PUBLISH, QoS 0, retain
+        }
+    }
 
     private fun channel(c: Context, v: String) {
         val mode = chMode(c)
         val n = v.toFloatOrNull()?.toInt()
-        if (mode == 2 && n != null && !v.startsWith("+") && !v.startsWith("-")) {
-            kino(c, Intent("com.kino.app.CHANNEL").putExtra("n", n)); return
-        }
-        // Мост присылает номер канала: больше прежнего — «канал +», меньше — «канал −».
-        // Упёрлись в край (номер не изменился) — повторяем прошлое направление.
-        val sp = p(c)
-        val last = sp.getInt("ch_last", -1)
+        val last = p(c).getInt("ch_last", MID)
         val dir = when {
             v.startsWith("+") -> 1
             v.startsWith("-") -> -1
             n == null -> 0
-            last < 0 -> if (n > 1) 1 else -1
-            n > last -> 1
-            n < last -> -1
-            else -> lastDir
+            n == last + 1 || n == MID + 1 -> 1
+            n == last - 1 || n == MID - 1 -> -1
+            else -> 0
         }
-        if (n != null) sp.edit().putInt("ch_last", n).apply()
-        if (dir == 0) return
-        lastDir = dir
-        key(when (mode) {
-            0 -> if (dir > 0) "nav_up" else "nav_down"
-            1 -> if (dir > 0) "nav_right" else "nav_left"
-            else -> if (dir > 0) "next" else "prev"
-        })
+        when {
+            dir != 0 -> key(when (mode) {
+                0 -> if (dir > 0) "nav_up" else "nav_down"
+                1 -> if (dir > 0) "nav_right" else "nav_left"
+                else -> if (dir > 0) "next" else "prev"
+            })
+            n != null && n in 0..9 && mode != 2 -> key(digitKey(n))
+            n != null && n > 0 -> kino(c, Intent("com.kino.app.CHANNEL").putExtra("n", n))  // «включи 12 канал» — 12‑я серия
+        }
+        resetChannel(c)
     }
 
     private fun kino(c: Context, i: Intent) {
@@ -304,7 +331,7 @@ object AliceLink {
                     4 -> inputsMenu(a)
                     5 -> Ui.pick(a, L.t("Кнопки канала"), CH_MODES.map { L.t(it) }) { k -> sp.edit().putInt("ch_mode", k).apply(); menu(a) }
                     6 -> AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Как настроить"))
-                        .setMessage(HELP.replace("{t}", topic(a))).setPositiveButton(L.t("Понятно")) { _, _ -> menu(a) }.show()
+                        .setMessage(HELP.replace("{t}", topic(a)).replace("{d}", digitsLegend())).setPositiveButton(L.t("Понятно")) { _, _ -> menu(a) }.show()
                 }
             }.show()
     }
@@ -326,7 +353,9 @@ object AliceLink {
 
 Что говорить:
 • «Алиса, включи / выключи телевизор», «громче», «тише», «громкость 30», «выключи звук», «пауза», «продолжи»
-• Кнопки канала ▲ ▼ в приложении «Дом с Алисой» и «Алиса, следующий / предыдущий канал» — стрелки вверх/вниз (или влево/вправо, или серии — в пункте «Кнопки канала»)
+• Цифры пульта в «Доме с Алисой» — джойстик: {d}
+• ▲ ▼ канала — стрелки вверх/вниз (или влево/вправо, или серии — пункт «Кнопки канала»)
+• В мосте у умения «Канал»: диапазон 0…999, топик статуса {t}/channel/status — без этого цифры и ▲▼ путаются
 • Источник one…ten — все стрелки, ОК, назад, домой: в «Доме с Алисой» откройте «Источник» и жмите
 • Стрелки: в «Доме с Алисой» сделайте сценарии «Алиса, вниз» → телевизор, источник «два» и т.д. Какие кнопки за какими входами — в пункте «Входы one…ten».
 • Сценарий может слать в {t}/key любую кнопку, в {t}/text — текст, в {t}/open — ссылку для Kino.
