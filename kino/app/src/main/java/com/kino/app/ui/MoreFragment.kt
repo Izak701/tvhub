@@ -227,6 +227,15 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                         build()
                     }.show()
             }
+            row(this, R.drawable.ic_home, cBlue, "Порядок рядов",
+                if (com.kino.app.data.HomeRows.order(ctx).isEmpty()) "Как задумано · можно расставить вручную" else "Свой порядок")
+                .view.setOnClickListener { orderDialog() }
+            row(this, R.drawable.ic_link, cBlue, "YouTube из «Поделиться»",
+                if (ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getBoolean("yt_player", true)) "В плеере Kino — без рекламы, все качества" else "Открывать как сайт")
+                .view.setOnClickListener {
+                    val sp = ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                    sp.edit().putBoolean("yt_player", !sp.getBoolean("yt_player", true)).apply(); build()
+                }
             val modeNames = listOf("auto" to "Автоматически (${if (com.kino.app.ui.autoTv(ctx)) "телевизор" else "телефон"})",
                 "tv" to "Телевизор / проектор", "phone" to "Телефон / планшет")
             val curMode = com.kino.app.ui.UiMode.get(ctx)
@@ -1080,6 +1089,27 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
         row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         g.addView(row)
         return Row(row, subView)
+    }
+
+    /** Ряды главной: выбрать ряд → выше / ниже / наверх / вниз. Окно остаётся, пока не закроете. */
+    private fun orderDialog() {
+        val ctx = requireContext()
+        val rows = com.kino.app.ui.home.HomeData.rows(ctx, com.kino.app.ui.isTv(ctx)).map { it.title }.distinct()
+        if (rows.isEmpty()) { android.widget.Toast.makeText(ctx, "На главной пока пусто", android.widget.Toast.LENGTH_SHORT).show(); return }
+        MaterialAlertDialogBuilder(ctx).setTitle("Порядок рядов · выберите ряд")
+            .setItems(rows.mapIndexed { i, t -> "${i + 1}. $t" }.toTypedArray()) { _, w ->
+                val acts = arrayOf("▲ Выше", "▼ Ниже", "⤒ В самый верх", "⤓ В самый низ")
+                MaterialAlertDialogBuilder(ctx).setTitle(rows[w]).setItems(acts) { _, a ->
+                    val l = rows.toMutableList()
+                    val t = l.removeAt(w)
+                    val to = when (a) { 0 -> (w - 1).coerceAtLeast(0); 1 -> (w + 1).coerceAtMost(l.size); 2 -> 0; else -> l.size }
+                    l.add(to, t)
+                    com.kino.app.data.HomeRows.setOrder(ctx, l)
+                    orderDialog()
+                }.setNegativeButton("Назад") { _, _ -> orderDialog() }.show()
+            }
+            .setNeutralButton("Сбросить") { _, _ -> com.kino.app.data.HomeRows.setOrder(ctx, emptyList()); build() }
+            .setPositiveButton("Готово") { _, _ -> build() }.show()
     }
 
     private fun row(g: LinearLayout, icon: Int, tint: Int, title: String, sub: String?, clickable: Boolean = true): Row {

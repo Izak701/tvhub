@@ -406,6 +406,9 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent?.getBooleanExtra("sleep", false) == true) pendingSleep = true
+        // «Домой» из любого окна настроек — на главный экран, окна закрываем
+        UiDialogs.resetNav()
+        UiDialogs.dismissCurrent()
         if (iptvOpen) closeIptv()
         when (intent?.getStringExtra("keys_action")) {
             "apps" -> handler.postDelayed({ showAllApps() }, 300)

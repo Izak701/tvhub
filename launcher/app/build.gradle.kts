@@ -19,8 +19,8 @@ android {
         applicationId = "com.example.tvlauncher"
         minSdk = 23
         targetSdk = 34
-        versionCode = 69
-        versionName = "14.14-ffmpeg"
+        versionCode = 70
+        versionName = "14.15-ffmpeg"
     }
     signingConfigs {
         if (keyProps != null) create("main") {

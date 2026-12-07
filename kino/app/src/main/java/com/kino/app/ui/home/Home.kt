@@ -103,7 +103,7 @@ object HomeData {
         Repo.allGenres().take(8).forEach { g ->
             poster(g, titles.filter { g in it.genreList }.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 })
         }
-        return out
+        return com.kino.app.data.HomeRows.sort(ctx, out) { it.title }
     }
 
     /** Что показать в шапке для элемента. */
