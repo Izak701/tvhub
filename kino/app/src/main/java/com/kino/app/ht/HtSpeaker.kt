@@ -28,6 +28,8 @@ import java.util.concurrent.ConcurrentSkipListMap
  * Это устройство — колонка домашнего кинотеатра.
  * Принимает звук от источника и играет его точно в назначенный момент (часы сверяются по Wi‑Fi).
  */
+/** Домашний кинотеатр работает с Android 6 (вход в раздел закрыт на более старых). */
+@android.annotation.TargetApi(23)
 class HtSpeaker : Service() {
 
     companion object {

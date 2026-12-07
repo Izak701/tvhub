@@ -23,6 +23,8 @@ import java.nio.ByteOrder
  *  HTK! json  →  HTK+           телефон присылает итоги калибровки
  *  HTC! 0/1                     режим калибровки (тишина, кроме свипов)
  */
+/** Домашний кинотеатр работает с Android 6 (вход в раздел закрыт на более старых). */
+@android.annotation.TargetApi(23)
 object Ht {
     const val SRC_PORT = 47830
     const val SPK_PORT = 47831

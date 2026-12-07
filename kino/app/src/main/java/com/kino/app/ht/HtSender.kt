@@ -40,6 +40,8 @@ class Online(val id: String, var name: String, var kind: String, var addr: InetA
  * применяет громкость, задержку и эквалайзер из калибровки и рассылает по Wi‑Fi каждые 10 мс.
  * Без разрешения на запись работает «вхолостую»: колонки на связи, калибровка доступна.
  */
+/** Домашний кинотеатр работает с Android 6 (вход в раздел закрыт на более старых). */
+@android.annotation.TargetApi(23)
 class HtSender : Service() {
 
     companion object {

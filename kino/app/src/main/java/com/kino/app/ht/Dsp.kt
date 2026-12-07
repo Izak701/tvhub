@@ -12,6 +12,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Обработка звука для домашнего кинотеатра: фильтры, тестовый сигнал, поиск задержки, план комнаты. */
+/** Домашний кинотеатр работает с Android 6 (вход в раздел закрыт на более старых). */
+@android.annotation.TargetApi(23)
 object Dsp {
     const val FS = 48000
 
