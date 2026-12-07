@@ -42,7 +42,7 @@ jobs:
           - { dir: peredacha, key: PEREDACHA, apk: Peredacha.apk }
           - { dir: spectrum,  key: SPECTRUM,  apk: Spectrum.apk }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Есть ли папка
         id: has
@@ -52,7 +52,7 @@ jobs:
         if: steps.has.outputs.ok
         run: bash tools/sync-common.sh
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         if: steps.has.outputs.ok
         with: { distribution: temurin, java-version: "21" }
 
@@ -61,7 +61,7 @@ jobs:
         id: g
         run: echo "v=$(grep -oP 'gradle-\K[0-9.]+(?=-(bin|all)\.zip)' ${{ matrix.dir }}/gradle/wrapper/gradle-wrapper.properties)" >> $GITHUB_OUTPUT
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         if: steps.has.outputs.ok
         with: { gradle-version: "${{ steps.g.outputs.v }}" }
 
@@ -88,12 +88,20 @@ jobs:
         if: steps.has.outputs.ok
         run: |
           mkdir -p out
-          cp "$(ls ${{ matrix.dir }}/app/build/outputs/apk/release/*.apk | head -1)" "out/${{ matrix.apk }}"
+          base="${{ matrix.apk }}"; base="${base%.apk}"; abi=""
+          for f in ${{ matrix.dir }}/app/build/outputs/apk/release/*.apk; do
+            case "$f" in
+              *arm64-v8a*)   cp "$f" "out/$base-arm64.apk"; abi="$abi\"arm64-v8a\":\"$base-arm64.apk\"," ;;
+              *armeabi-v7a*) cp "$f" "out/$base-arm32.apk"; abi="$abi\"armeabi-v7a\":\"$base-arm32.apk\"," ;;
+              *)             cp "$f" "out/$base.apk" ;;
+            esac
+          done
+          ls -la out
           code=$(grep -oP 'versionCode\s*=\s*\K\d+' ${{ matrix.dir }}/app/build.gradle.kts)
           name=$(grep -oP 'versionName\s*=\s*"\K[^"]+' ${{ matrix.dir }}/app/build.gradle.kts)
-          echo "{\"apk\":\"${{ matrix.apk }}\",\"code\":$code,\"name\":\"$name\",\"signed\":${{ steps.sign.outputs.signed || 0 }}}" > "out/${{ matrix.apk }}.json"
+          echo "{\"apk\":\"${{ matrix.apk }}\",\"code\":$code,\"name\":\"$name\",\"signed\":${{ steps.sign.outputs.signed || 0 }},\"abi\":{${abi%,}}}" > "out/${{ matrix.apk }}.json"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: steps.has.outputs.ok
         with: { name: "${{ matrix.apk }}", path: out/ }
 
@@ -102,8 +110,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
         with: { path: art, merge-multiple: true }
 
       - name: updates.json
@@ -119,12 +127,17 @@ jobs:
           for meta in sorted(glob.glob("art/*.apk.json")):
               m = json.load(open(meta)); apk = m["apk"]
               if not m.get("signed"): bad.append(apk); continue
-              sha = hashlib.sha256(open("art/" + apk, "rb").read()).hexdigest()
+              sha = lambda f: hashlib.sha256(open("art/" + f, "rb").read()).hexdigest()
+              dl = "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/latest/download/"
               p = pkgs[apk]; prev = old.get(p, {})
-              notes = os.environ["NOTES"] if os.environ["NOTES"] and m["code"] > prev.get("code", 0) else prev.get("notes", "")
-              apps.append({"pkg": p, "code": m["code"], "name": m["name"],
-                           "url": "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/latest/download/" + apk,
-                           "sha256": sha, "notes": notes})
+              # что нового: release-notes.json (по приложениям) → поле «Что нового» при запуске → прежний текст
+              rn = json.load(open("release-notes.json", encoding="utf-8")) if os.path.exists("release-notes.json") else {}
+              fresh = m["code"] > prev.get("code", 0)
+              notes = (rn.get(p) or os.environ["NOTES"]) if fresh and (rn.get(p) or os.environ["NOTES"]) else prev.get("notes", "")
+              e = {"pkg": p, "code": m["code"], "name": m["name"], "url": dl + apk, "sha256": sha(apk), "notes": notes}
+              if m.get("abi"):
+                  e["abi"] = {a: {"url": dl + f, "sha256": sha(f)} for a, f in m["abi"].items()}
+              apps.append(e)
           missing = [k for k in pkgs if not os.path.exists("art/" + k)]
           if missing:
               print("::error::Не собраны: " + ", ".join(missing) + " — в новом релизе должны быть все 5 APK (ссылки latest/download)"); sys.exit(1)

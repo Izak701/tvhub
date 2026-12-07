@@ -13,8 +13,8 @@ put() {
     echo "→ $dir/$t.kt"
   done
 }
-put launcher  com.example.tvlauncher CloudLite Updater CrashLog
-put pult      com.example.pult       CloudLite Updater CrashLog
-put peredacha com.example.peredacha  CloudLite Updater CrashLog
-put spectrum  com.example.spectrum   CloudLite CrashLog
-put kino      com.kino.app           CrashLog
+put launcher  com.example.tvlauncher CloudLite Updater CrashLog WhatsNew
+put pult      com.example.pult       CloudLite Updater CrashLog WhatsNew
+put peredacha com.example.peredacha  CloudLite Updater CrashLog WhatsNew
+put spectrum  com.example.spectrum   CloudLite CrashLog WhatsNew
+put kino      com.kino.app           CrashLog WhatsNew

@@ -302,6 +302,7 @@ class MainActivity : Activity() {
         CrashLog.install(this)
         setContentView(R.layout.activity_main)
         CrashLog.offer(this)
+        WhatsNew.check(this)
         window.decorView.postDelayed({ if (!isFinishing) Updater.familyOnce(this) }, 4000)
 
         root = findViewById(R.id.root)

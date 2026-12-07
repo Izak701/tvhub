@@ -53,7 +53,7 @@ class RoomPlanView(ctx: Context) : View(ctx) {
         if (roomW > 0 && roomL > 0) c.drawRect(RectF(px(-roomW / 2.0), py(roomL * 2 / 3.0), px(roomW / 2.0), py(-roomL / 3.0)), wall)
         // экран — над фронтальными колонками
         val front = placed.filter { it.role in setOf("FL", "FR", "C") }.maxOfOrNull { it.y } ?: 2.5
-        dot.color = Color.parseColor("#E5395A")
+        dot.color = Color.parseColor("#FF1744")
         c.drawRoundRect(RectF(px(-0.8), py(front + 0.35) - 3 * d, px(0.8), py(front + 0.35) + 3 * d), 3 * d, 3 * d, dot)
         c.drawText("экран", cx, py(front + 0.35) - 8 * d, hint)
         // зритель

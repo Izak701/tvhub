@@ -17,6 +17,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         com.kino.app.CrashLog.offer(this)
+        if (savedInstanceState == null) com.kino.app.WhatsNew.check(this)
         val launched = savedInstanceState == null && intent.action == Intent.ACTION_MAIN && !intent.hasExtra("tab")
         if (launched && UiMode.chosen(this) && isTv(this)) { openTvHome(); return }
         if (launched && !UiMode.chosen(this)) UiMode.askFirstRun(this) { tv -> if (tv) openTvHome() else if (autoTv(this)) recreate() }

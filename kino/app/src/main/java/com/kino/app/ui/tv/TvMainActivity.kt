@@ -64,6 +64,7 @@ class TvMainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.kino.app.CrashLog.offer(this)
+        if (savedInstanceState == null && com.kino.app.ui.UiMode.get(this) != "phone") com.kino.app.WhatsNew.check(this)
         // выбран режим телефона — открываем телефонный интерфейс
         if (savedInstanceState == null && com.kino.app.ui.UiMode.get(this) == "phone" && intent.action == Intent.ACTION_MAIN) {
             startActivity(Intent(this, com.kino.app.ui.MainActivity::class.java).putExtra("tab", "main")); finish(); return

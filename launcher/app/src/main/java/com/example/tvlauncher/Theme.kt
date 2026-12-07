@@ -8,12 +8,13 @@ import android.graphics.drawable.StateListDrawable
 
 /** Акцентный цвет: рамка выбранной плитки, выбранные пункты меню, ползунки. */
 object Theme {
+    // 0 — фирменный красный семейства (как рамка сайтов в Kino)
     val names = listOf(
-        L.t("Изумруд"), L.t("Лайм"), L.t("Бирюза"), L.t("Голубой"), L.t("Синий"), L.t("Индиго"),
-        L.t("Фиолетовый"), L.t("Розовый"), L.t("Красный"), L.t("Оранжевый"), L.t("Жёлтый"), L.t("Белый")
+        L.t("Красный Kino"), L.t("Изумруд"), L.t("Лайм"), L.t("Бирюза"), L.t("Голубой"), L.t("Синий"), L.t("Индиго"),
+        L.t("Фиолетовый"), L.t("Розовый"), L.t("Коралловый"), L.t("Оранжевый"), L.t("Жёлтый"), L.t("Белый")
     )
     val colors = intArrayOf(
-        0xFF00E676.toInt(), 0xFFC6FF00.toInt(), 0xFF1DE9B6.toInt(), 0xFF40C4FF.toInt(),
+        0xFFFF1744.toInt(), 0xFF00E676.toInt(), 0xFFC6FF00.toInt(), 0xFF1DE9B6.toInt(), 0xFF40C4FF.toInt(),
         0xFF448AFF.toInt(), 0xFF7C4DFF.toInt(), 0xFFE040FB.toInt(), 0xFFFF4081.toInt(),
         0xFFFF5252.toInt(), 0xFFFF9100.toInt(), 0xFFFFD740.toInt(), 0xFFFFFFFF.toInt()
     )
@@ -27,6 +28,8 @@ object Theme {
     private var cacheDens = 0f
 
     fun load(p: SharedPreferences) {
+        // единый стиль семейства: один раз переводим всех на фирменный красный
+        if (!p.getBoolean("accent_v2", false)) p.edit().putInt("accent_idx", 0).putBoolean("accent_v2", true).apply()
         index = p.getInt("accent_idx", 0).coerceIn(0, colors.size - 1)
         cache = null
     }

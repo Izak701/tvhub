@@ -43,6 +43,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         CrashLog.install(this)
         CrashLog.offer(this)
+        WhatsNew.check(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -158,9 +159,9 @@ class MainActivity : Activity() {
         while (message.childCount > 1) message.removeViewAt(1)
         if (button != null && action != null) {
             message.addView(TextView(this).apply {
-                this.text = button; setTextColor(Color.BLACK); textSize = 15f; gravity = Gravity.CENTER
+                this.text = button; setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER
                 setPadding(dp(18), dp(10), dp(18), dp(10))
-                background = GradientDrawable().apply { setColor(Color.parseColor("#4FC3F7")); cornerRadius = dp(14).toFloat() }
+                background = GradientDrawable().apply { setColor(Family.accent(this@MainActivity)); cornerRadius = dp(14).toFloat() }
                 isFocusable = true; isClickable = true
                 setOnClickListener { action() }
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(14); gravity = Gravity.CENTER })

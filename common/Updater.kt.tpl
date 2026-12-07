@@ -67,9 +67,16 @@ object Updater {
             if (only != null && p != only) continue
             val have = installed(c, p) ?: continue
             val code = o.getLong("code")
-            if (code > have.first) out.add(Upd(p, code, o.optString("name"), o.getString("url"), o.optString("notes"), names[p] ?: p, have.second, o.optString("sha256")))
+            if (code > have.first) { val (u, sha) = pick(o); out.add(Upd(p, code, o.optString("name"), u, o.optString("notes"), names[p] ?: p, have.second, sha)) }
         }
         return out
+    }
+
+    /** APK под процессор этого устройства (если в updates.json есть «abi»), иначе общий. */
+    private fun pick(o: JSONObject): Pair<String, String> {
+        val abi = o.optJSONObject("abi")
+        if (abi != null) for (a in Build.SUPPORTED_ABIS) abi.optJSONObject(a)?.let { return it.getString("url") to it.optString("sha256") }
+        return o.getString("url") to o.optString("sha256")
     }
 
     // ---------- приложения семейства: установить недостающие ----------
@@ -82,9 +89,9 @@ object Updater {
                 val cn = (URL(url(a)).openConnection() as HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 8000; useCaches = false }
                 val arr = JSONObject(cn.inputStream.bufferedReader().readText()).getJSONArray("apps")
                 (0 until arr.length()).map { k ->
-                    val o = arr.getJSONObject(k); val p = o.getString("pkg")
-                    Upd(p, o.getLong("code"), o.optString("name"), o.getString("url"), o.optString("notes"), names[p] ?: p,
-                        installed(a, p)?.second ?: "", o.optString("sha256"))
+                    val o = arr.getJSONObject(k); val p = o.getString("pkg"); val (u, sha) = pick(o)
+                    Upd(p, o.getLong("code"), o.optString("name"), u, o.optString("notes"), names[p] ?: p,
+                        installed(a, p)?.second ?: "", sha)
                 }
             }
             ui.post {

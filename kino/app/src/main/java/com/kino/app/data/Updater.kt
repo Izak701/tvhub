@@ -76,8 +76,13 @@ object Updater {
             o.optJSONArray("apps")?.let { apps ->
                 for (i in 0 until apps.length()) {
                     val a = apps.getJSONObject(i)
-                    if (a.optString("pkg") == ctx.packageName && a.optString("url").startsWith("http"))
-                        return Release(a.optLong("code"), a.optString("name"), a.optString("url"), a.optString("notes"), a.optString("sha256"))
+                    if (a.optString("pkg") == ctx.packageName && a.optString("url").startsWith("http")) {
+                        // APK под процессор устройства: вдвое меньше общего
+                        val abi = a.optJSONObject("abi")
+                        val hit = abi?.let { m -> android.os.Build.SUPPORTED_ABIS.firstNotNullOfOrNull { m.optJSONObject(it) } }
+                        return Release(a.optLong("code"), a.optString("name"), hit?.optString("url") ?: a.optString("url"), a.optString("notes"),
+                            hit?.optString("sha256") ?: a.optString("sha256"))
+                    }
                 }
             }
             val apk = o.optString("apk")

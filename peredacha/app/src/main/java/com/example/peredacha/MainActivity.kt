@@ -64,7 +64,7 @@ class MainActivity : Activity(), TransferUi {
         const val REQ_DISC = 4
         const val REQ_ENABLE = 5
         val BT_UUID: UUID = UUID.fromString("8f3d6a52-6b1e-4c1c-9a0e-5a2f4d2b7c10")
-        val DEFAULT_ACCENT = Color.parseColor("#00E676")
+        val DEFAULT_ACCENT = Color.parseColor("#FF1744")
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -163,6 +163,7 @@ class MainActivity : Activity(), TransferUi {
         super.onCreate(savedInstanceState)
         CrashLog.install(this)
         CrashLog.offer(this)
+        WhatsNew.check(this)
         accent = readAccent()
         try { Updater.auto(this, true, true) } catch (e: Throwable) {}
         val scroll = ScrollView(this)
