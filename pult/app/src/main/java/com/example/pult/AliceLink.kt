@@ -188,7 +188,11 @@ object AliceLink {
         Dbg.log("alice: $what = $v")
         val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         when (what) {
-            "power" -> if (yes(v)) wake(c) else key("lock")
+            "power" -> when {
+                yes(v) -> wake(c)
+                v == "0" || v.equals("false", true) || v.equals("off", true) -> key("lock")
+                else -> Dbg.log("alice: в power пришло «$v» — проверьте тему умений в мосте")  // не гасим экран по ошибке
+            }
             "volume" -> {
                 val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                 when {
