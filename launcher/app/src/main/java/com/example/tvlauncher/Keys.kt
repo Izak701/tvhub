@@ -97,6 +97,8 @@ object Keys {
                 downCode = code
                 longDone = false
                 longTask?.let { h.removeCallbacks(it) }
+                // Голос — сразу при нажатии: пульт передаёт звук, только пока кнопка зажата
+                if (sa == "voice") { longDone = true; doAction(s, sa, code); return true }
                 if (la != "def") {
                     val t = Runnable { longDone = true; doAction(s, la, code) }
                     longTask = t

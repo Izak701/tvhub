@@ -38,6 +38,7 @@ class VoiceActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
         if (resultCode == RESULT_OK && text.isNotEmpty()) handle(text)
+        else Toast.makeText(this, L.t("Не расслышал. Держите кнопку микрофона, пока говорите"), Toast.LENGTH_SHORT).show()
         finish()
     }
 
