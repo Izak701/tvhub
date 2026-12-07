@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Фон приложения: сверху глубокий фиолетовый, к низу — тёмный -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><solid android:color="@color/bg" /></shape></item>
+    <item><shape>
+        <gradient android:type="radial" android:gradientRadius="520dp" android:centerX="0.15" android:centerY="0.0"
+            android:startColor="#4D5B2EFF" android:endColor="#005B2EFF" />
+    </shape></item>
+    <item><shape>
+        <gradient android:type="radial" android:gradientRadius="460dp" android:centerX="1.0" android:centerY="0.12"
+            android:startColor="#38FF3D6E" android:endColor="#00FF3D6E" />
+    </shape></item>
+</layer-list>

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp"
+        android:gravity="center_vertical" android:orientation="horizontal"
+        android:paddingStart="16dp" android:paddingEnd="8dp">
+        <TextView android:id="@+id/header"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="Kino" android:textColor="@color/text" android:textSize="26sp" android:fontFamily="sans-serif-black" />
+        <ImageButton android:id="@+id/searchBtn"
+            android:layout_width="44dp" android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Поиск" android:src="@drawable/ic_search" app:tint="@color/text" />
+        <ImageButton android:id="@+id/addBtn"
+            android:layout_width="44dp" android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Добавить" android:src="@drawable/ic_add" app:tint="@color/text" />
+    </LinearLayout>
+
+    <EditText android:id="@+id/searchField"
+        android:layout_width="match_parent" android:layout_height="44dp"
+        android:layout_marginStart="12dp" android:layout_marginEnd="12dp" android:layout_marginBottom="6dp"
+        android:background="@drawable/bg_search" android:hint="Название, жанр или год"
+        android:imeOptions="actionSearch" android:inputType="text" android:paddingStart="14dp" android:paddingEnd="14dp"
+        android:singleLine="true" android:textColor="@color/text" android:textColorHint="@color/text2"
+        android:textSize="15sp" android:visibility="gone" />
+
+    <com.google.android.material.tabs.TabLayout android:id="@+id/tabs"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@android:color/transparent"
+        app:tabGravity="start" app:tabMode="scrollable"
+        app:tabIndicatorColor="@color/accent" app:tabIndicatorFullWidth="false"
+        app:tabSelectedTextColor="@color/text" app:tabTextColor="@color/text2" />
+
+    <HorizontalScrollView android:id="@+id/filterBar"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:scrollbars="none">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:paddingStart="12dp" android:paddingTop="8dp" android:paddingEnd="12dp">
+            <TextView android:id="@+id/fGenre" style="@style/Kino.Chip"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Жанр: все" />
+            <TextView android:id="@+id/fYear" style="@style/Kino.Chip"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Год: все" />
+            <TextView android:id="@+id/fSort" style="@style/Kino.Chip"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="↕ Новые" />
+            <TextView android:id="@+id/fReset" style="@style/Kino.Chip"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="✕ Сбросить"
+                android:visibility="gone" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/list"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:clipToPadding="false" android:padding="8dp" />
+        <TextView android:id="@+id/empty"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_gravity="center" android:gravity="center" android:padding="32dp"
+            android:textColor="@color/text2" android:textSize="15sp" android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>

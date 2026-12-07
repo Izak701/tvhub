@@ -1,0 +1,204 @@
+package com.kino.app.data
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Облачная копия через GitHub: один приватный Gist «tvhub-sync» на все приложения семейства.
+ * В нём файл kino.json — прогресс, история, «Продолжить просмотр», каталог, сайты.
+ * Токен хранится только на устройстве (в настройках приложения), в репозиторий не попадает.
+ */
+object Cloud {
+    private const val API = "https://api.github.com"
+    private const val DESC = "tvhub-sync"
+    private const val FILE = "kino.json"
+    private lateinit var app: Context
+
+    fun init(ctx: Context) { app = ctx.applicationContext }
+
+    private fun prefs() = app.getSharedPreferences("cloud", Context.MODE_PRIVATE)
+    fun token(): String = prefs().getString("token", "").orEmpty()
+    fun gist(): String = prefs().getString("gist", "").orEmpty()
+    fun user(): String = prefs().getString("user", "").orEmpty()
+    fun lastSync(): Long = prefs().getLong("last", 0)
+    fun lastError(): String = prefs().getString("error", "").orEmpty()
+    fun signedIn() = ::app.isInitialized && token().isNotBlank()
+
+    /** Вход: проверить токен и найти/создать Gist. Вызывать не из главного потока. @return логин GitHub */
+    fun signIn(token: String): String {
+        val t = token.trim()
+        val me = JSONObject(req("GET", "/user", null, t))
+        val login = me.optString("login")
+        prefs().edit().putString("token", t).putString("user", login).remove("error").apply()
+        // устройство, где вошли токеном, — главное: на нём создаётся ключ шифрования, остальные получают его при сопряжении
+        if (!Vault.has(app)) { Vault.ensure(app); Sync.setMain(true) }
+        findOrCreateGist()
+        sync()
+        return login
+    }
+
+    /** Вход, присланный с другого устройства (главный поток). */
+    fun adopt(token: String, gist: String) {
+        prefs().edit().putString("token", token).putString("gist", gist).remove("error").apply()
+        Thread {
+            runCatching {
+                val me = JSONObject(req("GET", "/user", null, token))
+                prefs().edit().putString("user", me.optString("login")).apply()
+                sync()
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    fun signOut() = prefs().edit().clear().apply()
+
+    private fun findOrCreateGist(): String {
+        gist().takeIf { it.isNotBlank() }?.let { return it }
+        // ищем свой Gist по описанию (до 300 последних)
+        for (page in 1..3) {
+            val arr = org.json.JSONArray(req("GET", "/gists?per_page=100&page=$page", null))
+            if (arr.length() == 0) break
+            for (i in 0 until arr.length()) {
+                val g = arr.getJSONObject(i)
+                if (g.optString("description") == DESC) {
+                    prefs().edit().putString("gist", g.getString("id")).apply()
+                    return g.getString("id")
+                }
+            }
+        }
+        val body = JSONObject()
+            .put("description", DESC).put("public", false)
+            .put("files", JSONObject().put("README.md", JSONObject().put("content",
+                "Резервная копия приложений tvhub (Kino, Лаунчер, Пульт, Передача, Спектр). Не удаляйте.")))
+        val g = JSONObject(req("POST", "/gists", body.toString()))
+        prefs().edit().putString("gist", g.getString("id")).apply()
+        return g.getString("id")
+    }
+
+    /**
+     * Синхронизировать: скачать облачную копию, слить с местной, загрузить результат.
+     * Вызывать не из главного потока. @return true, если на устройстве что-то изменилось.
+     */
+    private const val STATE_ENC = "kino-state.enc"
+    private const val FULL_ENC = "kino-full.enc"
+
+    private fun fileText(g: JSONObject, name: String): String? {
+        val f = g.optJSONObject("files")?.optJSONObject(name) ?: return null
+        return if (f.optBoolean("truncated")) get(f.getString("raw_url")) else f.optString("content")
+    }
+
+    /**
+     * Синхронизировать через приватный Gist. Всё лежит там только в зашифрованном виде (ключ — на устройствах).
+     *  • kino-state.enc — прогресс, история, сайты: сливаются со всех устройств;
+     *  • kino-full.enc — от главного устройства: аккаунты, настройки, каталог; остальные применяют более свежую версию.
+     * Работает через любой интернет — устройства не обязаны быть в одной сети.
+     * Вызывать не из главного потока. @return true, если на устройстве что-то изменилось.
+     */
+    @Synchronized fun sync(): Boolean {
+        if (!signedIn()) return false
+        if (Sync.isMain()) Vault.ensure(app)
+        if (!Vault.has(app)) { prefs().edit().putString("error", "Нет ключа — сопрягите с главным устройством").apply(); return false }
+        try {
+            val id = findOrCreateGist()
+            val g = JSONObject(req("GET", "/gists/$id", null))
+            var changed = false
+            var newHash: Int? = null
+            val files = JSONObject()
+
+            // 1) общее состояние
+            val remote = fileText(g, STATE_ENC)?.let { Vault.open(app, it) }?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (fileText(g, STATE_ENC) != null && remote == null) error("Копия в облаке зашифрована другим ключом — сопрягите устройство с главным заново")
+            // старая незашифрованная копия: забираем данные и удаляем её
+            fileText(g, FILE)?.let { old -> runCatching { JSONObject(old) }.getOrNull()?.let { changed = Sync.onMain { Sync.merge(it) } || changed } }
+            if (g.optJSONObject("files")?.has(FILE) == true) files.put(FILE, JSONObject.NULL)
+            if (remote != null) changed = Sync.onMain { Sync.merge(remote) } || changed
+            val local = Sync.onMain { Sync.state() }
+            if (remote == null || fingerprint(remote) != fingerprint(local))
+                files.put(STATE_ENC, JSONObject().put("content", Vault.seal(app, local.toString())))
+
+            // 2) всё с главного устройства
+            if (Sync.isMain()) {
+                val b = Sync.onMain { Sync.fullBundle() }
+                val hash = JSONObject(b.toString()).apply { remove("at") }.toString().hashCode()
+                if (hash != prefs().getInt("full_hash", 0) || g.optJSONObject("files")?.has(FULL_ENC) != true) {
+                    files.put(FULL_ENC, JSONObject().put("content", Vault.seal(app, b.toString())))
+                    newHash = hash
+                }
+            } else {
+                val full = fileText(g, FULL_ENC)?.let { Vault.open(app, it) }?.let { runCatching { JSONObject(it) }.getOrNull() }
+                val applied = app.getSharedPreferences("settings", Context.MODE_PRIVATE).getLong("full_at", 0)
+                if (full != null && full.optLong("at") > applied) { Sync.onMain { Sync.applyFull(full) }; changed = true }
+            }
+
+            if (files.length() > 0) req("PATCH", "/gists/$id", JSONObject().put("files", files).toString())
+            newHash?.let { prefs().edit().putInt("full_hash", it).apply() }
+            prefs().edit().putLong("last", System.currentTimeMillis()).remove("error").apply()
+            return changed
+        } catch (e: Throwable) {
+            val msg = when {
+                e.message?.contains("401") == true -> "Токен не подходит или отозван"
+                e.message?.contains("404") == true -> { prefs().edit().remove("gist").apply(); "Копия не найдена — будет создана заново" }
+                else -> e.message ?: "нет связи"
+            }
+            prefs().edit().putString("error", msg).apply()
+            throw e
+        }
+    }
+
+    /** Отпечаток содержимого без учёта порядка ключей. */
+    private fun fingerprint(o: JSONObject): String {
+        val parts = mutableListOf<String>()
+        o.optJSONObject("progress")?.let { p -> p.keys().forEach { k -> p.optJSONObject(k)?.let { parts += "p|$k|" + it.optLong("u") + "|" + it.optLong("p") } } }
+        o.optJSONArray("recent")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { parts += "r|" + it.optString("u") + "|" + it.optLong("t") } }
+        o.optJSONArray("titles")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { parts += "t|" + it.optString("id") + "|" + it.toString().hashCode() } }
+        o.optJSONArray("sites")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { parts += "s|" + it.optString("u") } }
+        o.optJSONObject("deleted")?.let { d -> d.keys().forEach { k -> parts += "d|$k|" + d.optLong(k) } }
+        return parts.sorted().joinToString("\n").hashCode().toString()
+    }
+
+    // ---------------- облако для других приложений семейства ----------------
+    // Токен и ключ не покидают Kino: Лаунчер, Пульт и др. отдают настройки сюда (через CloudProvider),
+    // Kino шифрует их своим ключом и кладёт в Gist файлом <пакет>.enc.
+
+    @Synchronized fun putApp(ctx: Context, pkg: String, plain: String) {
+        if (!signedIn() || gist().isBlank()) throw IOException("облако Kino не настроено")
+        val body = JSONObject().put("files", JSONObject().put("$pkg.enc", JSONObject().put("content", Vault.seal(ctx, plain))))
+        req("PATCH", "/gists/${gist()}", body.toString())
+    }
+
+    fun getApp(ctx: Context, pkg: String): String? {
+        if (!signedIn() || gist().isBlank()) throw IOException("облако Kino не настроено")
+        val g = JSONObject(req("GET", "/gists/${gist()}", null))
+        val enc = fileText(g, "$pkg.enc") ?: return null
+        return Vault.open(ctx, enc) ?: throw IOException("другой ключ шифрования")
+    }
+
+    private fun get(url: String): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.setRequestProperty("Authorization", "Bearer ${token()}")
+        c.setRequestProperty("User-Agent", "Kino")
+        return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }.also { c.disconnect() }
+    }
+
+    private fun req(method: String, path: String, body: String?, tok: String = token()): String {
+        val c = URL(API + path).openConnection() as HttpURLConnection
+        c.requestMethod = method
+        c.connectTimeout = 10000; c.readTimeout = 20000
+        c.setRequestProperty("Authorization", "Bearer $tok")
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        c.setRequestProperty("User-Agent", "Kino")
+        if (body != null) {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        }
+        val code = c.responseCode
+        val text = (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+        c.disconnect()
+        if (code !in 200..299) throw IOException("GitHub $code: " + runCatching { JSONObject(text).optString("message") }.getOrDefault(text.take(120)))
+        return text
+    }
+}

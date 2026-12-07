@@ -1,0 +1,226 @@
+package com.kino.app.data
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Обновления с GitHub — так же, как у Лаунчера, Пульта и Передачи (репозиторий Izak701/tvhub).
+ * 1) Общий файл tvhub/updates.json, запись с pkg = com.kino.app:
+ *      {"apps":[{"pkg":"com.kino.app","code":6,"name":"3.3","url":"https://…/Kino.apk","notes":"Что нового"}]}
+ *    (понимает и отдельный файл {"versionCode":…,"versionName":…,"apk":…,"changes":…}).
+ * 2) Если записи нет — релизы репозитория: берётся .apk, в имени которого есть «kino».
+ * APK должен быть подписан тем же ключом, что и установленное приложение (см. README).
+ */
+object Updater {
+    const val DEFAULT_REPO = "Izak701/tvhub"
+    val DEFAULT_MANIFEST = "https://raw.githubusercontent.com/$DEFAULT_REPO/main/updates.json"
+
+    data class Release(val code: Long, val name: String, val apk: String, val changes: String, val sha256: String = "")
+
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    fun manifestUrl(ctx: Context) = prefs(ctx).getString("upd_url", "")!!.trim().ifEmpty { DEFAULT_MANIFEST }
+    fun repo(ctx: Context) = prefs(ctx).getString("upd_repo", "")!!.trim().ifEmpty { DEFAULT_REPO }
+    fun auto(ctx: Context) = prefs(ctx).getBoolean("upd_auto", true)
+    fun lastCheck(ctx: Context) = prefs(ctx).getLong("upd_at", 0)
+
+    fun currentCode(ctx: Context): Long = runCatching {
+        PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(ctx.packageName, 0))
+    }.getOrDefault(0)
+
+    fun currentName(ctx: Context): String =
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0"
+
+    // ---------------- поиск ----------------
+
+    private fun get(url: String): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 10000; c.readTimeout = 15000
+        c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*")
+        c.setRequestProperty("User-Agent", "Kino-Updater")
+        try {
+            if (c.responseCode !in 200..299) error("HTTP ${c.responseCode}")
+            return c.inputStream.use { it.readBytes().decodeToString() }
+        } finally { c.disconnect() }
+    }
+
+    /** «3.10.1» → сравнимое число */
+    private fun ver(s: String): Long {
+        val p = Regex("\\d+(?:\\.\\d+)*").find(s)?.value?.split('.')?.map { it.toLongOrNull() ?: 0 } ?: return 0
+        return (p + listOf(0L, 0L, 0L)).take(3).let { (a, b, c) -> a * 1_000_000 + b * 1_000 + c }
+    }
+
+    private fun fetchLatest(ctx: Context): Release? {
+        runCatching {
+            val o = JSONObject(get(manifestUrl(ctx)))
+            // общий файл семейства приложений
+            o.optJSONArray("apps")?.let { apps ->
+                for (i in 0 until apps.length()) {
+                    val a = apps.getJSONObject(i)
+                    if (a.optString("pkg") == ctx.packageName && a.optString("url").startsWith("http"))
+                        return Release(a.optLong("code"), a.optString("name"), a.optString("url"), a.optString("notes"), a.optString("sha256"))
+                }
+            }
+            val apk = o.optString("apk")
+            if (apk.startsWith("http")) return Release(o.optLong("versionCode"), o.optString("versionName"), apk, o.optString("changes"))
+        }
+        // запасной путь — релизы GitHub
+        val arr = JSONArray(get("https://api.github.com/repos/${repo(ctx)}/releases?per_page=20"))
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            if (r.optBoolean("draft")) continue
+            val assets = r.optJSONArray("assets") ?: continue
+            for (j in 0 until assets.length()) {
+                val a = assets.getJSONObject(j)
+                val n = a.optString("name")
+                if (n.endsWith(".apk", true) && n.contains("kino", true)) {
+                    val tag = r.optString("tag_name").ifBlank { n }
+                    return Release(-1, Regex("\\d+(?:\\.\\d+)+").find(tag)?.value ?: Regex("\\d+(?:\\.\\d+)+").find(n)?.value ?: tag,
+                        a.optString("browser_download_url"), r.optString("body"))
+                }
+            }
+        }
+        return null
+    }
+
+    private fun isNewer(ctx: Context, r: Release): Boolean =
+        if (r.code > 0) r.code > currentCode(ctx) else ver(r.name) > ver(currentName(ctx))
+
+    // ---------------- UI ----------------
+
+    private fun dialog(act: Activity) = AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+
+    /** Проверка при запуске: не чаще раза в 12 часов, молча, если обновлений нет. */
+    fun autoCheck(act: Activity) {
+        if (!auto(act) || System.currentTimeMillis() - lastCheck(act) < 12 * 3600_000L) return
+        check(act, manual = false)
+    }
+
+    fun check(act: Activity, manual: Boolean, onDone: (() -> Unit)? = null) {
+        if (manual) Toast.makeText(act, "Проверяю обновления…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val r = runCatching { fetchLatest(act) }
+            main.post {
+                prefs(act).edit().putLong("upd_at", System.currentTimeMillis()).apply()
+                onDone?.invoke()
+                if (act.isFinishing) return@post
+                val rel = r.getOrNull()
+                when {
+                    r.isFailure -> if (manual) Toast.makeText(act, "Не удалось проверить: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                    rel == null || !isNewer(act, rel) -> if (manual) Toast.makeText(act, "У вас последняя версия ${currentName(act)}", Toast.LENGTH_SHORT).show()
+                    !manual && prefs(act).getString("upd_skip", "") == rel.name -> {}
+                    else -> offer(act, rel)
+                }
+            }
+        }.start()
+    }
+
+    private fun offer(act: Activity, r: Release) {
+        dialog(act).setTitle("Доступна версия ${r.name}")
+            .setMessage(buildString {
+                append("Сейчас: ${currentName(act)}\n")
+                if (r.changes.isNotBlank()) append("\n${r.changes.take(1500)}")
+            })
+            .setPositiveButton("Обновить") { _, _ -> download(act, r) }
+            .setNegativeButton("Позже", null)
+            .setNeutralButton("Пропустить") { _, _ -> prefs(act).edit().putString("upd_skip", r.name).apply() }
+            .show()
+    }
+
+    private fun download(act: Activity, r: Release) {
+        if (Build.VERSION.SDK_INT >= 26 && !act.packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(act, "Разрешите Kino устанавливать приложения и нажмите «Обновить» ещё раз", Toast.LENGTH_LONG).show()
+            act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}")))
+            prefs(act).edit().remove("upd_at").apply() // при возврате проверим снова
+            return
+        }
+        val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; isIndeterminate = true }
+        val txt = TextView(act).apply { text = "Загрузка…"; setPadding(0, 12, 0, 0) }
+        val box = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = (22 * act.resources.displayMetrics.density).toInt()
+            setPadding(p, p / 2, p, 0); addView(bar); addView(txt)
+        }
+        var cancelled = false
+        val dlg = dialog(act).setTitle("Обновление ${r.name}").setView(box).setCancelable(false)
+            .setNegativeButton("Отмена") { _, _ -> cancelled = true }.show()
+        Thread {
+            val res = runCatching {
+                val dir = File(act.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+                val f = File(dir, "Kino-${r.name}.apk")
+                val c = connect(r.apk)
+                val total = c.contentLengthLong
+                var got = 0L
+                c.inputStream.use { inp ->
+                    f.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (cancelled) error("отменено")
+                            val n = inp.read(buf); if (n < 0) break
+                            out.write(buf, 0, n); got += n
+                            val pct = if (total > 0) (got * 100 / total).toInt() else -1
+                            main.post {
+                                bar.isIndeterminate = pct < 0; if (pct >= 0) bar.progress = pct
+                                txt.text = "%.1f МБ".format(got / 1048576.0) + if (total > 0) " из %.1f МБ".format(total / 1048576.0) else ""
+                            }
+                        }
+                    }
+                }
+                c.disconnect()
+                if (r.sha256.isNotBlank()) {
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    f.inputStream().use { i -> val b = ByteArray(65536); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
+                    if (!md.digest().joinToString("") { "%02x".format(it) }.equals(r.sha256.trim(), true)) { f.delete(); error("файл повреждён или подменён (контрольная сумма не совпала)") }
+                }
+                f
+            }
+            main.post {
+                runCatching { dlg.dismiss() }
+                res.onSuccess { install(act, it) }
+                    .onFailure { if (!cancelled) Toast.makeText(act, "Не удалось скачать: ${it.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun connect(url: String): HttpURLConnection {
+        var u = URL(url)
+        repeat(7) {
+            val c = u.openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 15000; c.readTimeout = 30000
+            c.setRequestProperty("User-Agent", "Kino-Updater")
+            val code = c.responseCode
+            if (code in 300..399) { u = URL(u, c.getHeaderField("Location")); c.disconnect(); return@repeat }
+            if (code !in 200..299) { c.disconnect(); error("HTTP $code") }
+            return c
+        }
+        error("слишком много перенаправлений")
+    }
+
+    private fun install(act: Activity, f: File) {
+        val uri = FileProvider.getUriForFile(act, "${act.packageName}.files", f)
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { act.startActivity(i) }
+            .onFailure { Toast.makeText(act, "Не удалось открыть установщик: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
+}

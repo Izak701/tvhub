@@ -1,0 +1,461 @@
+package com.kino.app.ui
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import com.kino.app.data.AdBlock
+import com.kino.app.data.Formats
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Серии со страницы сайта прямо в плеере Kino.
+ * Невидимо открывает страницу (с вашим входом на сайт) и читает ссылки на ней:
+ *  • список серий — кнопки на той же странице или ссылки на страницы серий;
+ *  • отдельную кнопку «Следующая серия».
+ * По выбору включает серию: нажимает кнопку или открывает страницу серии и «нажимает» её плеер,
+ * ловит ссылку на поток и отдаёт её плееру Kino. Следующая серия готовится заранее, под конец текущей.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+class EpisodeDriver(private val a: Activity, startPage: String) {
+    /** href — ссылка на страницу серии (пусто, если серия переключается кнопкой на той же странице). */
+    data class Ep(val index: Int, val label: String, val active: Boolean, val href: String = "", val season: Int = -1)
+    data class Season(val index: Int, val label: String, val active: Boolean)
+    /** Озвучка (перевод), которую можно выбрать на странице сайта. */
+    data class Voice(val index: Int, val label: String, val active: Boolean)
+
+    /** Субтитры, найденные на сайте: ссылка → название. */
+    val subs = LinkedHashMap<String, String>()
+    var voices: List<Voice> = emptyList(); private set
+    /** Нашлись новые субтитры или озвучки — плеер показывает кнопки. */
+    var onExtras: (() -> Unit)? = null
+
+    private val h = Handler(Looper.getMainLooper())
+
+    init {
+        // субтитры, которые сайт уже запрашивал во встроенном браузере
+        known(startPage)?.let { subs.putAll(it) }
+    }
+    private var web: WebView? = null
+    private var loaded = ""          // какая страница загружена в невидимом браузере
+    var page = startPage; private set // страница текущей серии
+    private var pageReady: (() -> Unit)? = null
+    private var waiting: ((String) -> Unit)? = null
+    private val seen = HashSet<String>()
+    var episodes: List<Ep> = emptyList(); private set
+    var seasons: List<Season> = emptyList(); private set
+    private var nextHref = ""         // отдельная кнопка «Следующая серия», если списка нет
+    private var prefetched: Pair<String, String>? = null // серия → ссылка на поток
+    @Volatile var busy = false; private set
+
+    private val adLike = listOf("vast", "vpaid", "preroll", "midroll", "/ads", "advert", "banner", "promo", "reklama", "/ad/")
+    private val skipExt = setOf("ts", "m4s", "aac", "key", "vtt", "jpg", "png", "webp", "js", "css")
+
+    private fun webView(): WebView {
+        web?.let { return it }
+        val w = WebView(a)
+        w.settings.javaScriptEnabled = true
+        w.settings.domStorageEnabled = true
+        w.settings.mediaPlaybackRequiresUserGesture = false
+        w.settings.userAgentString = Play.currentUa
+        w.isFocusable = false
+        w.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest): WebResourceResponse? {
+                val u = r.url
+                if (!r.isForMainFrame && AdBlock.isAd(u, android.net.Uri.parse(loaded).host.orEmpty()))
+                    return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                sniff(u.toString())
+                return null
+            }
+            override fun onPageFinished(view: WebView, url: String?) {
+                view.evaluateJavascript(MUTE_JS, null)
+                val cb = pageReady ?: return
+                pageReady = null
+                h.postDelayed(cb, 1500) // даём странице дорисоваться
+            }
+        }
+        // во весь экран, но под плеером: сайт считает страницу видимой, и её плеер можно «нажать»
+        val root = a.window.decorView as ViewGroup
+        root.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
+        w.visibility = View.VISIBLE
+        web = w
+        return w
+    }
+
+    private fun open(url: String, then: () -> Unit) {
+        val w = webView()
+        if (loaded == url) { then(); return }
+        loaded = url
+        pageReady = then
+        w.onResume()
+        w.loadUrl(url)
+    }
+
+    private fun sniff(url: String) {
+        val lower = url.lowercase()
+        val ext = Formats.ext(android.net.Uri.parse(url).lastPathSegment ?: "")
+        if (isSubFile(url)) {
+            h.post { if (subs.size < 30 && !subs.containsKey(url)) { subs[url] = subLabel(url); rememberSub(page, url); onExtras?.invoke() } }
+            return
+        }
+        if (ext in skipExt) return
+        val stream = lower.contains(".m3u8") || lower.contains(".mpd") || ext in Formats.video
+        if (!stream || adLike.any { lower.contains(it) }) return
+        h.post {
+            if (!seen.add(url)) return@post
+            val cb = waiting ?: return@post
+            waiting = null
+            web?.evaluateJavascript(MUTE_JS, null)
+            h.postDelayed({ web?.onPause(); cb(url) }, 300) // первым обычно приходит master-плейлист
+        }
+    }
+
+    // ---------------- список серий ----------------
+
+    /** Прочитать серии на странице текущей серии. */
+    fun load(done: (List<Ep>) -> Unit) = open(page) { scan(done) }
+
+    private fun scan(done: (List<Ep>) -> Unit) {
+        val w = web ?: return done(emptyList())
+        w.evaluateJavascript(FIND_JS) { r ->
+            runCatching {
+                val o = JSONObject(org.json.JSONTokener(r).nextValue().toString())
+                nextHref = o.optString("next")
+                val sa = o.optJSONArray("seasons") ?: JSONArray()
+                seasons = (0 until sa.length()).map { i -> sa.getJSONObject(i).let { Season(it.getInt("i"), it.getString("t"), it.optBoolean("a")) } }
+                val arr = o.optJSONArray("eps") ?: JSONArray()
+                episodes = (0 until arr.length()).map { i ->
+                    val e = arr.getJSONObject(i)
+                    val href = e.optString("h")
+                    Ep(e.getInt("i"), e.getString("t"), e.optBoolean("a") || (href.isNotBlank() && same(href, page)), href, e.optInt("s", -1))
+                }
+                // активной может оказаться серия с тем же номером в другом сезоне — оставляем только в активном сезоне
+                val activeSeason = seasons.firstOrNull { it.active }?.index
+                if (activeSeason != null && episodes.count { it.active } > 1)
+                    episodes = episodes.map { if (it.active && it.season >= 0 && it.season != activeSeason) it.copy(active = false) else it }
+            }.onFailure { episodes = emptyList(); seasons = emptyList() }
+            done(episodes)
+            extras { }
+        }
+    }
+
+    // ---------------- субтитры и озвучка на странице ----------------
+
+    /** Найти на странице субтитры и выбор озвучки. */
+    private fun extras(done: () -> Unit) {
+        val w = web ?: return done()
+        w.evaluateJavascript(EXTRAS_JS) { r ->
+            runCatching {
+                val o = JSONObject(org.json.JSONTokener(r).nextValue().toString())
+                val sa = o.optJSONArray("subs") ?: JSONArray()
+                var added = false
+                for (i in 0 until sa.length()) {
+                    val e = sa.getJSONObject(i)
+                    val u = e.optString("u")
+                    if (u.startsWith("http") && !subs.containsKey(u) && subs.size < 30) {
+                        subs[u] = e.optString("t").ifBlank { subLabel(u) }; rememberSub(page, u); added = true
+                    }
+                }
+                val va = o.optJSONArray("voices") ?: JSONArray()
+                val nv = (0 until va.length()).map { i -> va.getJSONObject(i).let { Voice(it.getInt("i"), it.getString("t"), it.optBoolean("a")) } }
+                if (nv.size >= 2 && nv.map { it.label } != voices.map { it.label }) { voices = nv; added = true }
+                if (added) onExtras?.invoke()
+            }
+            done()
+        }
+    }
+
+    /** Переключить озвучку на сайте и поймать новый поток. done(ссылка или null). */
+    fun pickVoice(v: Voice, done: (String?) -> Unit) {
+        busy = true
+        var finished = false
+        val finish: (String?) -> Unit = { u -> if (!finished) { finished = true; busy = false; waiting = null; done(u) } }
+        seen.clear()
+        open(page) {
+            extras {
+                waiting = { u -> finish(u) }
+                web?.evaluateJavascript("(function(){var e=document.querySelector('[data-kino-voice=\"${v.index}\"]');if(!e)return 'no';" +
+                    "if(e.tagName==='OPTION'){var s=e.parentElement;while(s&&s.tagName!=='SELECT')s=s.parentElement;" +
+                    "if(s){s.value=e.value;s.dispatchEvent(new Event('input',{bubbles:true}));s.dispatchEvent(new Event('change',{bubbles:true}));}}" +
+                    "else{try{e.scrollIntoView({block:'center'});}catch(x){} e.click();}return 'ok';})()", null)
+                h.postDelayed({ if (!finished) tapPlayer() }, 2500)
+                h.postDelayed({ if (!finished) tapPlayer() }, 7000)
+                h.postDelayed({ if (!finished) tapPlayer() }, 13000)
+            }
+        }
+        h.postDelayed({ finish(null) }, 30_000)
+        voices = voices.map { it.copy(active = it.index == v.index) }
+    }
+
+    private fun same(x: String, y: String) = x.substringBefore('#').trimEnd('/') == y.substringBefore('#').trimEnd('/')
+
+    /** Следующая серия: по списку, а без списка — по кнопке «Следующая серия» на странице. */
+    fun next(): Ep? {
+        val i = episodes.indexOfFirst { it.active }
+        if (i >= 0) episodes.getOrNull(i + 1)?.let { return it }
+        if (nextHref.isNotBlank()) return Ep(-1, "Следующая серия", false, nextHref)
+        return null
+    }
+
+    fun prev(): Ep? {
+        val i = episodes.indexOfFirst { it.active }
+        return if (i > 0) episodes[i - 1] else null
+    }
+
+    // ---------------- включить серию ----------------
+
+    /** Включить серию. done(ссылка на поток или null, страница серии). */
+    fun play(ep: Ep, done: (String?, String) -> Unit) {
+        subs.clear()  // у новой серии свои субтитры — найдём заново
+        onExtras?.invoke()
+        val key = ep.label + "|" + ep.href
+        prefetched?.let { (k, url) -> if (k == key) { prefetched = null; mark(ep); done(url, ep.href.ifBlank { page }); return } }
+        start(ep) { url -> if (url != null) mark(ep); done(url, ep.href.ifBlank { page }) }
+    }
+
+    /** Заранее получить ссылку на следующую серию (под конец текущей), чтобы переключиться сразу. */
+    fun prefetchNext() {
+        val nx = next() ?: return
+        val key = nx.label + "|" + nx.href
+        if (busy || prefetched?.first == key) return
+        start(nx) { url -> if (url != null) prefetched = key to url }
+    }
+
+    private fun mark(ep: Ep) {
+        if (ep.href.isNotBlank()) page = ep.href
+        episodes = episodes.map { it.copy(active = it.index == ep.index && it.href == ep.href && it.season == ep.season) }
+        if (ep.season >= 0) seasons = seasons.map { it.copy(active = it.index == ep.season) }
+        // на странице новой серии список мог измениться — перечитаем тихо
+        if (ep.href.isNotBlank()) h.postDelayed({ if (!busy) open(page) { scan { } } }, 800)
+    }
+
+    /** Только получить ссылку на поток серии (для скачивания сезона), не переключая текущую. */
+    fun fetch(ep: Ep, done: (String?) -> Unit) = start(ep, done)
+
+    private fun start(ep: Ep, done: (String?) -> Unit) {
+        busy = true
+        var finished = false
+        val finish: (String?) -> Unit = { u -> if (!finished) { finished = true; busy = false; waiting = null; done(u) } }
+        val target = ep.href.ifBlank { page }
+        if (target != loaded) seen.clear()
+        open(target) {
+            waiting = { u -> finish(u) }
+            if (ep.href.isBlank()) {
+                // серия из другого сезона: сначала открыть вкладку сезона, потом нажать серию
+                web?.evaluateJavascript("(function(){var e=document.querySelector('[data-kino-ep=\"${ep.index}\"]');if(!e)return 'no';" +
+                    "var s=${ep.season}>=0?document.querySelector('[data-kino-season=\"${ep.season}\"]'):null;" +
+                    "function go(){try{e.scrollIntoView({block:'center'});}catch(x){} e.click();}" +
+                    "if(s && (e.offsetParent===null || !/active|current|selected/.test((s.className||'')+''))){try{s.click();}catch(x){} setTimeout(go,1300);} else go();" +
+                    "return 'ok';})()", null)
+                h.postDelayed({ if (!finished) tapPlayer() }, 2500)
+            } else {
+                h.postDelayed({ if (!finished) tapPlayer() }, 800)
+            }
+            // заставка или реклама перед видео — нажимаем ещё раз
+            h.postDelayed({ if (!finished) tapPlayer() }, 6000)
+            h.postDelayed({ if (!finished) tapPlayer() }, 12000)
+        }
+        h.postDelayed({ finish(null) }, 30_000)
+    }
+
+    /** Нажать в центр плеера на странице (работает и для встроенного плеера другого сайта). */
+    private fun tapPlayer() {
+        val w = web ?: return
+        w.evaluateJavascript(PLAYER_RECT_JS) { r ->
+            val o = runCatching { JSONObject(org.json.JSONTokener(r).nextValue().toString()) }.getOrNull() ?: return@evaluateJavascript
+            // CSS-пиксели → пиксели WebView
+            val vw = o.optDouble("vw", 0.0).toFloat()
+            val scale = if (vw > 0) w.width / vw else a.resources.displayMetrics.density
+            val x = o.optDouble("x").toFloat() * scale
+            val y = o.optDouble("y").toFloat() * scale
+            val t = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = MotionEvent.obtain(t, t + 60, MotionEvent.ACTION_UP, x, y, 0)
+            w.dispatchTouchEvent(down); w.dispatchTouchEvent(up)
+            down.recycle(); up.recycle()
+        }
+    }
+
+    fun release() {
+        web?.let { w -> (w.parent as? ViewGroup)?.removeView(w); w.destroy() }
+        web = null; loaded = ""
+    }
+
+    companion object {
+        private val subExts = setOf("vtt", "srt", "ass", "ssa")
+        private val known = HashMap<String, LinkedHashMap<String, String>>()
+        private fun key(page: String) = page.substringBefore('#').trimEnd('/')
+
+        /** Файл субтитров, а не кусок HLS-субтитров (их плеер берёт из потока сам). */
+        fun isSubFile(url: String): Boolean {
+            val u = android.net.Uri.parse(url)
+            val seg = u.lastPathSegment ?: return false
+            if (Formats.ext(seg) !in subExts) return false
+            val nameOnly = seg.substringBeforeLast('.')
+            return !Regex("(?i)(seg|segment|chunk|frag|part)[-_]?\\d+|^\\d+$").containsMatchIn(nameOnly)
+        }
+
+        /** Понятное название по имени файла: «Русские», «English» или само имя. */
+        fun subLabel(url: String): String {
+            val n = java.net.URLDecoder.decode(android.net.Uri.parse(url).lastPathSegment ?: "субтитры", "UTF-8").substringBeforeLast('.')
+            val l = n.lowercase()
+            return when {
+                Regex("(^|[^a-z])(rus?|russian)([^a-z]|$)").containsMatchIn(l) || l.contains("рус") -> "Русские · $n"
+                Regex("(^|[^a-z])(en|eng|english)([^a-z]|$)").containsMatchIn(l) -> "English · $n"
+                Regex("(^|[^a-z])(uk|ukr|ua)([^a-z]|$)").containsMatchIn(l) -> "Українські · $n"
+                else -> n.take(40)
+            }
+        }
+
+        /** Запомнить субтитры страницы (из встроенного браузера), чтобы плеер их предложил. */
+        @Synchronized fun rememberSub(page: String, url: String) {
+            if (!page.startsWith("http")) return
+            val m = known.getOrPut(key(page)) { LinkedHashMap() }
+            if (m.size < 30 && !m.containsKey(url)) m[url] = subLabel(url)
+            while (known.size > 20) known.remove(known.keys.first())
+        }
+
+        @Synchronized fun known(page: String): Map<String, String>? = known[key(page)]?.let { LinkedHashMap(it) }
+
+        const val MUTE_JS = "(function(){try{var p=HTMLMediaElement.prototype;if(!p.__k){p.__k=1;var o=p.play;p.play=function(){this.muted=true;return o.apply(this,arguments)};}" +
+            "document.querySelectorAll('video,audio').forEach(function(v){v.muted=true;});}catch(e){}})()"
+
+        /** Центр самого большого плеера на странице (iframe / video / блок «player»). */
+        const val PLAYER_RECT_JS = """
+(function(){
+ var best=null,ba=0;
+ document.querySelectorAll('iframe,video,[class*=player i],[id*=player i]').forEach(function(e){
+   var r=e.getBoundingClientRect(), a=r.width*r.height;
+   if(r.width>160 && r.height>90 && a>ba){ba=a;best=e;}
+ });
+ if(!best) return '';
+ try{best.scrollIntoView({block:'center'});}catch(x){}
+ var r=best.getBoundingClientRect();
+ return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2,vw:window.innerWidth});
+})()
+"""
+
+        /**
+         * Читает ссылки на странице: группа серий (кнопки или ссылки с «серия/episode», атрибуты data-episode*,
+         * ссылки вида …/episode-5, …-seriya…, s01e05), а также отдельная кнопка «Следующая серия».
+         */
+        /**
+         * Субтитры: <track>, ссылки на .vtt/.srt/.ass и списки в настройках плеера вида «[Русский]https://….vtt».
+         * Озвучка: список переводов (атрибуты data-translator…/data-voice…, блоки «translat/voice/dub/озвуч»
+         * или подпись «Озвучка:» рядом со списком). Пункты помечаются data-kino-voice.
+         */
+        const val EXTRAS_JS = """
+(function(){
+ function txt(e){return ((e.innerText||e.textContent||'')+'').replace(/\s+/g,' ').trim();}
+ var subs=[], seenS={};
+ function addSub(t,u){ try{u=new URL(u,location.href).href;}catch(x){return;} if(seenS[u]||subs.length>=30)return; seenS[u]=1; subs.push({t:(t||'').trim(),u:u}); }
+ document.querySelectorAll('track[src]').forEach(function(t){ if(!t.kind||/subtitles|captions/i.test(t.kind)) addSub(t.label||t.srclang||'',t.getAttribute('src')); });
+ document.querySelectorAll('a[href]').forEach(function(a){ if(/\.(vtt|srt|ass)(\?|#|$)/i.test(a.getAttribute('href')||'')) addSub(txt(a),a.getAttribute('href')); });
+ var code=''; document.querySelectorAll('script:not([src])').forEach(function(s){ if(code.length<3000000) code+=s.textContent+'\n'; });
+ code=code.replace(/\\\//g,'/');
+ var m, re=/\[([^\]\[]{1,40})\](https?:\/\/[^,"'\s\]\[]+?\.(?:vtt|srt|ass)[^,"'\s\]\[]*)/gi;
+ while((m=re.exec(code))) addSub(m[1],m[2]);
+ var re2=/(https?:\/\/[^"'\s,\]\[]+?\.(?:vtt|srt|ass))(?=[?"'\s,\]])/gi;
+ while((m=re2.exec(code))) addSub('',m[1]);
+
+ var bad=/^\d{3,4}p|^\d{1,3}$|серия|сезон|episode|season|качеств|quality|^(hd|sd|4k|fullhd)$/i;
+ function ok(list){ list=list.filter(function(e){var t=txt(e); return t && t.length<=40;});
+   if(list.length<2||list.length>40) return [];
+   var b=0; list.forEach(function(e){ if(bad.test(txt(e))) b++; }); return b*2>list.length ? [] : list; }
+ function items(box){ var out=[]; box.querySelectorAll('li,a,button,option,[role=option],[role=button],[data-translator_id],[data-translator],[data-voice],[data-voice-id],[data-dub]').forEach(function(e){
+   if(!e.querySelector('li,a,button,option')) out.push(e); }); return out; }
+ var best=[];
+ function consider(list){ list=ok(list); if(list.length>best.length) best=list; }
+ var attrEls=document.querySelectorAll('[data-translator_id],[data-translator],[data-voice],[data-voice-id],[data-dub],[data-translation],[data-translation-id]');
+ if(attrEls.length>=2){ var g=new Map(); attrEls.forEach(function(e){var p=e.parentElement; var a=g.get(p)||[]; a.push(e); g.set(p,a);}); g.forEach(function(v){ consider(v); }); }
+ var vre=/translat|voice|dubb|ozvu|perevod|audio[-_]?track|озвуч|перевод/i;
+ if(!best.length) document.querySelectorAll('ul,ol,select,div,nav').forEach(function(b){ var k=(b.id||'')+' '+((b.className||'')+'')+' '+(b.getAttribute('name')||''); if(vre.test(k)) consider(items(b)); });
+ var lre=/^(озвучка|озвучки|озвучивание|перевод|переводы|в переводе|voice ?over|voices|dubbing|аудио)\s*:?$/i;
+ if(!best.length) document.querySelectorAll('div,span,label,h2,h3,h4,b,strong,p,dt,th').forEach(function(e){ if(e.children.length>1)return; if(!lre.test(txt(e)))return; var box=e.nextElementSibling||e.parentElement; if(box) consider(items(box)); });
+ var voices=[];
+ document.querySelectorAll('[data-kino-voice]').forEach(function(e){ e.removeAttribute('data-kino-voice'); });
+ best.forEach(function(e,i){ e.setAttribute('data-kino-voice',i);
+   var act=/active|current|selected|checked/.test(((e.className||'')+'').toLowerCase())||e.selected===true||e.getAttribute('aria-selected')==='true';
+   voices.push({i:i,t:txt(e),a:act}); });
+ return JSON.stringify({subs:subs,voices:voices});
+})()
+"""
+
+        const val FIND_JS = """
+(function(){
+ function txt(e){return ((e.innerText||e.textContent||'')+'').replace(/\s+/g,' ').trim();}
+ function href(e){var a=e.closest?e.closest('a[href]'):null; if(!a&&e.querySelector)a=e.querySelector('a[href]');
+   var h=a?a.href:''; if(!h||/^javascript:/.test(h)||h.split('#')[0]===location.href.split('#')[0])return ''; return h;}
+ function num(t){var m=(t||'').match(/\d+/); return m?parseInt(m[0]):-1;}
+ function isAct(e){var c=((e.className||'')+'').toLowerCase(); return /active|current|selected|playing/.test(c)||!!e.getAttribute('aria-current')||e.selected===true||e.getAttribute('aria-selected')==='true';}
+ function groupBy(list){var g=new Map(); list.forEach(function(e){var p=e.parentElement; if(!p)return; var a=g.get(p)||[]; a.push(e); g.set(p,a);}); return g;}
+ var all=document.querySelectorAll('[data-episode_id],[data-episode],[data-episode-id],[data-ep],[data-season_id],[data-season],[data-tab_id],li,a,button,option,[role=button],[role=tab],div,span');
+
+ // ---- сезоны ----
+ var seasRe=/^(\d{1,2})\s*(сезон|season)$|^(сезон|season)\s*(\d{1,2})$|^(\d{1,2})\s*-?\s*(й|ый)?\s*сезон$/i;
+ var sc=[];
+ all.forEach(function(e){ var t=txt(e); if(t && t.length<25 && seasRe.test(t) && e.children.length<=2) sc.push(e); });
+ var seasEls=[]; groupBy(sc).forEach(function(v){ if(v.length>seasEls.length) seasEls=v; });
+ if(seasEls.length<2) seasEls=[];
+ var seasons=[];
+ seasEls.forEach(function(e,i){ e.setAttribute('data-kino-season',i); seasons.push({i:i,t:txt(e),a:isAct(e),n:num(txt(e)),id:e.getAttribute('data-tab_id')||e.getAttribute('data-season_id')||e.getAttribute('data-season')||''}); });
+
+ // ---- серии ----
+ var epText=/(^|\s)(\d{1,3})\s*(серия|серии|эпизод|episode|ep\.?)(\s|$)|^(серия|эпизод|episode)\s*\d{1,3}$/i;
+ var epHref=/(episode|seriya|serija|seria|ep)[-_=\/]?\d{1,3}|\/\d{1,3}-(seriya|seria|episode)|s\d{1,2}e\d{1,3}/i;
+ var cand=[];
+ all.forEach(function(e){
+   if(e.hasAttribute('data-kino-season')) return;
+   var t=txt(e), cls=((e.className||'')+'').toLowerCase();
+   if(!t || t.length>80) return;
+   var attr=e.hasAttribute('data-episode_id')||e.hasAttribute('data-episode')||e.hasAttribute('data-episode-id')||e.hasAttribute('data-ep');
+   var byText=epText.test(t), byCls=/episode|serie|seriya/.test(cls) && /^\d{1,3}$|серия|episode/i.test(t);
+   var byHref=e.tagName==='A' && epHref.test(e.getAttribute('href')||'') && t.length<40;
+   if(attr||byText||byCls||byHref){ if(e.children.length>4 && !attr) return; cand.push(e); }
+ });
+ // группы серий (обычно по одной на сезон), по порядку на странице
+ var groups=[]; groupBy(cand).forEach(function(v){ if(v.length>=2) groups.push(v); });
+ groups.sort(function(a,b){ return (a[0].compareDocumentPosition(b[0]) & 4) ? -1 : 1; });
+ if(!seasons.length && groups.length>1){ var big=groups[0]; groups.forEach(function(v){ if(v.length>big.length) big=v; }); groups=[big]; }
+
+ function seasonOf(e, gi){
+   if(!seasons.length) return -1;
+   var sid=e.getAttribute('data-season_id')||e.getAttribute('data-season')||e.getAttribute('data-season-id');
+   if(!sid){ var p=e.closest?e.closest('[data-season_id],[data-season],[id*=season i],[id*=episodes-list i]'):null;
+     if(p){ sid=p.getAttribute('data-season_id')||p.getAttribute('data-season')||((p.id||'').match(/\d+$/)||[''])[0]; } }
+   if(sid){ for(var k=0;k<seasons.length;k++){ if(seasons[k].id==sid || seasons[k].n==parseInt(sid)) return k; } }
+   if(groups.length===seasons.length) return gi;                    // k-й список — k-й сезон
+   var act=-1; seasons.forEach(function(s,k){ if(s.a) act=k; }); return act; // один видимый список — активный сезон
+ }
+ var out=[], n=0, seen={};
+ groups.forEach(function(g, gi){
+   var visible=g.some(function(e){return e.offsetParent!==null;});
+   g.forEach(function(e){
+     var t=txt(e); if(/^\d{1,3}$/.test(t)) t='Серия '+t;
+     var h=href(e), s=seasonOf(e, gi), key=s+'|'+t+'|'+h; if(seen[key])return; seen[key]=1;
+     e.setAttribute('data-kino-ep', n);
+     out.push({i:n,t:t,a:isAct(e)&&(visible||!seasons.length),h:h,s:s}); n++;
+   });
+ });
+ if(seasons.length && !seasons.some(function(s){return s.a;})){ var ae=null; out.forEach(function(e){ if(e.a&&!ae) ae=e; }); if(ae&&ae.s>=0) seasons[ae.s].a=true; }
+
+ var next='';
+ document.querySelectorAll('a[href]').forEach(function(a){
+   if(next) return; var t=(txt(a)+' '+(a.title||'')+' '+(a.getAttribute('aria-label')||'')).toLowerCase();
+   if(/след(ующ[аяий]+)?\s*(сери|эпизод)|next\s*(episode|ep)/.test(t)) next=a.href;
+ });
+ return JSON.stringify({seasons:seasons,eps:out,next:next});
+})()
+"""
+    }
+}

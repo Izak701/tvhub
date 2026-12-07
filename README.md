@@ -91,6 +91,7 @@
 - История с продолжением с того же места, новинки и тренды, TMDB и Trakt
 - Синхронизация между устройствами по Wi‑Fi и через облако, «Продолжить на другом устройстве»
 - Подсветка за телевизором (Ambilight) через ленту ESP32
+- Домашний кинотеатр: несколько колонок по Wi‑Fi, калибровка микрофоном телефона, план комнаты
 - Режимы интерфейса для телефона и ТВ (боковое меню)
 </details>
 
@@ -102,6 +103,7 @@
 - Микрофон телефона для проектора без своего микрофона
 - Кнопки в шторке телефона: «Микрофон» и «Мой экран»
 - Управление компьютером с Windows, Linux или macOS (`pult_pc.py`)
+- Алиса управляет ТВ как телевизором: громкость, пауза, серии, стрелки
 </details>
 
 <details>
@@ -130,6 +132,18 @@
 - Данные лежат в вашем **приватном** GitHub Gist и зашифрованы AES‑256.
 - Ключ шифрования хранится только на ваших устройствах и в облако не попадает. Новое устройство получает его по PIN‑коду от главного.
 - Каждое приложение хранит свой файл (`<пакет>.enc`) и обновляет его само, когда вы из него выходите.
+
+## Домашний кинотеатр
+
+Kino → Ещё → **Домашний кинотеатр**.
+
+- **Источник** — ТВ с Kino (Android 10+): звук плеера уходит по Wi‑Fi на колонки, картинка сама задерживается под них.
+- **Колонки** — телефоны, планшеты, старые Android-устройства с Kino («Это устройство — колонка») или ESP32 с усилителем MAX98357A ([`esp32/HomeSpeaker_ESP32.ino`](esp32/HomeSpeaker_ESP32.ino)). Роли: фронт, центр, тыл, сабвуфер; стерео раскладывается автоматически.
+- **Калибровка** — телефон на месте зрителя слушает тестовый звук каждой колонки и выставляет задержку, громкость и эквалайзер. Ещё три замера рядом дают **план комнаты** и гулкость (RT60).
+
+## Алиса как пульт
+
+Пульт на ТВ изображает в «Доме с Алисой» обычный **телевизор** (через MQTT-мост, например wqtt.ru): «Алиса, громче», «пауза», «включи пятый канал» (5-я серия в Kino), стрелки — через сценарии. Пульт → «Алиса: телевизор» → «Как настроить».
 
 ## Лента ESP32 (цветомузыка и Ambilight)
 
@@ -165,7 +179,21 @@ python3 pult_pc.py
 
 ## Сборка
 
-Android Studio или *Code On The Go*, Gradle, Kotlin. Каждое приложение — отдельный Gradle‑проект. Ключи подписи в репозиторий не кладутся: они в `.gitignore`, а для сборки на GitHub хранятся в Secrets.
+Всё в одном репозитории, каждое приложение — отдельный Gradle-проект:
+
+```
+launcher/  kino/  pult/  peredacha/  spectrum/   приложения (собираются и в Code On The Go)
+common/                                          общий код: облако, обновления, журнал ошибок
+tools/sync-common.sh                             раскладывает common/ по приложениям
+esp32/                                           прошивки: цветомузыка + Ambilight, колонка кинотеатра
+.github/workflows/build.yml                      сборка и выпуск
+```
+
+Общий код правится только в `common/`, затем `bash tools/sync-common.sh`.
+
+**Автосборка.** При каждой загрузке кода GitHub собирает все 5 приложений (вкладка Actions — там же ошибки сборки). Выпуск: Actions → *Build & release* → *Run workflow* → «Выпустить». Получится релиз со всеми APK и новый `updates.json` с версиями и контрольными суммами sha256 — приложения проверят файл перед установкой.
+
+**Ключ подписи** (Settings → Secrets and variables → Actions): `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Это должен быть тот же ключ, которым подписаны установленные приложения, иначе обновление не встанет. Если приложения собирались в Code On The Go без своего ключа, это отладочный ключ телефона: в терминале Code On The Go выполните `base64 -w0 ~/.android/debug.keystore > /sdcard/Download/ks.txt` и вставьте текст файла в `KEYSTORE_BASE64`; пароль и пароль ключа — `android`, имя — `androiddebugkey`. Если у приложения свой ключ — секреты `KEYSTORE_KINO_BASE64` и т.п. Ключи в репозиторий не кладутся (они в `.gitignore`).
 
 ## Языки
 
@@ -185,7 +213,8 @@ Android Studio или *Code On The Go*, Gradle, Kotlin. Каждое прило�
 
 - **Install:** download the APKs from the [latest release](../../releases/latest), allow unknown sources, enable the accessibility service for Pult and Launcher when asked.
 - **Cloud sync:** enable sync in Kino (GitHub, private Gist, AES‑256; the key never leaves your devices), then tap *Cloud sync → Connect via Kino* in the other apps.
+- **Home theater:** Kino → More → *Home theater*: several Wi‑Fi speakers (Android devices or ESP32 + MAX98357A), calibration with the phone microphone, room plan.
+- **Alice:** Pult on the TV appears in Yandex Smart Home as a TV via an MQTT bridge (volume, pause, channel = episode, arrows via scenarios).
 - **ESP32:** firmware `esp32/ColorMusic_ESP32.ino`; *From phone* mode listens on UDP 47810, *TV backlight (Ambilight)* on UDP 47811.
 - **Updates:** apps read `updates.json`; replace the APK in the latest release and raise `code`.
 - **Languages:** Russian, English, Kazakh, Ukrainian, Turkish, French.
-- 

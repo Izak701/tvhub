@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@android:color/black" android:keepScreenOn="true">
+
+    <org.videolan.libvlc.util.VLCVideoLayout android:id="@+id/videoLayout"
+        android:layout_width="match_parent" android:layout_height="match_parent" />
+
+    <!-- аудиофайл: обложка-заглушка -->
+    <LinearLayout android:id="@+id/audioArt"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="center" android:gravity="center_horizontal"
+        android:orientation="vertical" android:visibility="gone">
+        <ImageView android:layout_width="140dp" android:layout_height="140dp"
+            android:src="@drawable/ic_audiotrack" app:tint="@color/accent" />
+        <TextView android:id="@+id/audioName"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:gravity="center" android:maxWidth="420dp"
+            android:textColor="#FFFFFF" android:textSize="18sp" />
+    </LinearLayout>
+
+    <!-- слой жестов -->
+    <View android:id="@+id/gestures"
+        android:layout_width="match_parent" android:layout_height="match_parent" />
+
+    <ProgressBar android:id="@+id/buffering"
+        android:layout_width="56dp" android:layout_height="56dp" android:layout_gravity="center"
+        android:indeterminateTint="@color/accent" android:visibility="gone" />
+
+    <TextView android:id="@+id/centerInfo"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="center" android:background="@drawable/bg_badge"
+        android:padding="14dp" android:textColor="#FFFFFF" android:textSize="20sp"
+        android:textStyle="bold" android:visibility="gone" />
+
+    <!-- элементы управления -->
+    <FrameLayout android:id="@+id/controls"
+        android:layout_width="match_parent" android:layout_height="match_parent">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_gravity="top" android:background="@drawable/gradient_top"
+            android:gravity="center_vertical" android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingTop="8dp" android:paddingEnd="8dp" android:paddingBottom="28dp">
+            <ImageButton android:id="@+id/backBtn" style="@style/CtrlBtn"
+                android:contentDescription="Назад" android:src="@drawable/ic_back" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:layout_marginStart="8dp" android:orientation="vertical">
+                <TextView android:id="@+id/title"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:ellipsize="end" android:maxLines="1"
+                    android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" />
+                <TextView android:id="@+id/subtitle"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:ellipsize="end" android:maxLines="1" android:textColor="#CCFFFFFF" android:textSize="12sp" />
+            </LinearLayout>
+            <ImageButton android:id="@+id/audioBtn" style="@style/CtrlBtn"
+                android:contentDescription="Аудиодорожка" android:src="@drawable/ic_audiotrack" />
+            <ImageButton android:id="@+id/subsBtn" style="@style/CtrlBtn"
+                android:contentDescription="Субтитры" android:src="@drawable/ic_subtitles" />
+            <ImageButton android:id="@+id/downloadBtn" style="@style/CtrlBtn"
+                android:contentDescription="Скачать" android:src="@drawable/ic_download" />
+            <ImageButton android:id="@+id/moreBtn" style="@style/CtrlBtn"
+                android:contentDescription="Ещё" android:src="@drawable/ic_more_vert" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center" android:gravity="center" android:orientation="horizontal">
+            <ImageButton android:id="@+id/prevBtn" style="@style/CtrlBtn"
+                android:layout_width="56dp" android:layout_height="56dp"
+                android:contentDescription="Предыдущий" android:src="@drawable/ic_skip_prev" />
+            <ImageButton android:id="@+id/playBtn"
+                android:layout_width="76dp" android:layout_height="76dp"
+                android:layout_marginStart="28dp" android:layout_marginEnd="28dp"
+                android:background="@drawable/bg_play_btn" android:contentDescription="Пауза"
+                android:focusable="true" android:padding="18dp" android:scaleType="fitCenter"
+                android:src="@drawable/ic_pause" app:tint="#FFFFFF" />
+            <ImageButton android:id="@+id/nextBtn" style="@style/CtrlBtn"
+                android:layout_width="56dp" android:layout_height="56dp"
+                android:contentDescription="Следующий" android:src="@drawable/ic_skip_next" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_gravity="bottom" android:background="@drawable/gradient_bottom_dark"
+            android:orientation="vertical" android:paddingStart="12dp" android:paddingTop="28dp"
+            android:paddingEnd="12dp" android:paddingBottom="8dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/curTime"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:minWidth="56dp" android:text="0:00" android:textColor="#FFFFFF" android:textSize="13sp" />
+                <SeekBar android:id="@+id/seek"
+                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:max="1000" android:progressTint="@color/accent" android:thumbTint="@color/accent" />
+                <TextView android:id="@+id/totalTime"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:gravity="end" android:minWidth="56dp" android:text="0:00"
+                    android:textColor="#FFFFFF" android:textSize="13sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <ImageButton android:id="@+id/lockBtn" style="@style/CtrlBtn"
+                    android:contentDescription="Блокировка" android:src="@drawable/ic_lock" />
+                <ImageButton android:id="@+id/rotateBtn" style="@style/CtrlBtn"
+                    android:contentDescription="Поворот" android:src="@drawable/ic_rotate" />
+                <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+                <TextView android:id="@+id/qualityBtn" style="@style/CtrlChip" android:text="Авто" android:visibility="gone" />
+                <TextView android:id="@+id/speedBtn" style="@style/CtrlChip" android:text="1.0×" />
+                <TextView android:id="@+id/aspectBtn" style="@style/CtrlChip" android:text="Вписать" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <ImageButton android:id="@+id/unlockBtn" style="@style/CtrlBtn"
+        android:layout_width="56dp" android:layout_height="56dp"
+        android:layout_gravity="start|center_vertical" android:layout_marginStart="24dp"
+        android:background="@drawable/bg_play_btn" android:contentDescription="Разблокировать"
+        android:src="@drawable/ic_lock" android:visibility="gone" />
+</FrameLayout>

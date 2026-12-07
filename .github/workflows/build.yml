@@ -1,0 +1,152 @@
+# Сборка всех приложений и выпуск обновления (GitHub Actions, бесплатно для публичного репозитория).
+#
+# При каждой загрузке кода в main — проверочная сборка всех 5 приложений (ошибки видны во вкладке Actions).
+# Выпуск: Actions → «Build & release» → Run workflow → галочка «Выпустить» (и что нового).
+#   Собирает APK, подписывает ключом из Secrets, создаёт релиз (Launcher.apk, Kino.apk, Pult.apk, Peredacha.apk,
+#   Spectrum.apk) и обновляет updates.json: версии и контрольные суммы sha256 — приложения увидят обновление сами.
+#
+# Секреты (Settings → Secrets and variables → Actions → New repository secret):
+#   KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD — ключ, которым подписаны установленные приложения.
+#   Если у какого-то приложения свой ключ: KEYSTORE_KINO_BASE64, KEYSTORE_KINO_PASSWORD, KEY_KINO_ALIAS, KEY_KINO_PASSWORD
+#   (вместо KINO — LAUNCHER, PULT, PEREDACHA, SPECTRUM). Без ключа сборка проверяется, но выпуск не делается.
+name: Build & release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["README.md", "updates.json", "docs/**"]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Выпустить (релиз + updates.json)"
+        type: boolean
+        default: false
+      notes:
+        description: "Что нового (для изменившихся приложений)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dir: launcher,  key: LAUNCHER,  apk: Launcher.apk }
+          - { dir: kino,      key: KINO,      apk: Kino.apk }
+          - { dir: pult,      key: PULT,      apk: Pult.apk }
+          - { dir: peredacha, key: PEREDACHA, apk: Peredacha.apk }
+          - { dir: spectrum,  key: SPECTRUM,  apk: Spectrum.apk }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Есть ли папка
+        id: has
+        run: '[ -d "${{ matrix.dir }}/app" ] && echo "ok=1" >> $GITHUB_OUTPUT || echo "::notice::нет папки ${{ matrix.dir }} — пропуск"'
+
+      - name: Общий код
+        if: steps.has.outputs.ok
+        run: bash tools/sync-common.sh
+
+      - uses: actions/setup-java@v4
+        if: steps.has.outputs.ok
+        with: { distribution: temurin, java-version: "21" }
+
+      - name: Версия Gradle
+        if: steps.has.outputs.ok
+        id: g
+        run: echo "v=$(grep -oP 'gradle-\K[0-9.]+(?=-(bin|all)\.zip)' ${{ matrix.dir }}/gradle/wrapper/gradle-wrapper.properties)" >> $GITHUB_OUTPUT
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.has.outputs.ok
+        with: { gradle-version: "${{ steps.g.outputs.v }}" }
+
+      - name: Ключ подписи
+        if: steps.has.outputs.ok
+        id: sign
+        env:
+          KS:  ${{ secrets[format('KEYSTORE_{0}_BASE64', matrix.key)] || secrets.KEYSTORE_BASE64 }}
+          KSP: ${{ secrets[format('KEYSTORE_{0}_PASSWORD', matrix.key)] || secrets.KEYSTORE_PASSWORD }}
+          KA:  ${{ secrets[format('KEY_{0}_ALIAS', matrix.key)] || secrets.KEY_ALIAS }}
+          KP:  ${{ secrets[format('KEY_{0}_PASSWORD', matrix.key)] || secrets.KEY_PASSWORD }}
+        run: |
+          cd "${{ matrix.dir }}"
+          if [ -z "$KS" ]; then echo "::warning::${{ matrix.dir }}: нет ключа — APK для проверки, не для выпуска"; exit 0; fi
+          echo "$KS" | base64 -d > release.keystore
+          printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KSP" "$KA" "$KP" > keystore.properties
+          echo "signed=1" >> $GITHUB_OUTPUT
+
+      - name: Сборка
+        if: steps.has.outputs.ok
+        run: gradle -p "${{ matrix.dir }}" :app:assembleRelease --stacktrace
+
+      - name: APK
+        if: steps.has.outputs.ok
+        run: |
+          mkdir -p out
+          cp "$(ls ${{ matrix.dir }}/app/build/outputs/apk/release/*.apk | head -1)" "out/${{ matrix.apk }}"
+          code=$(grep -oP 'versionCode\s*=\s*\K\d+' ${{ matrix.dir }}/app/build.gradle.kts)
+          name=$(grep -oP 'versionName\s*=\s*"\K[^"]+' ${{ matrix.dir }}/app/build.gradle.kts)
+          echo "{\"apk\":\"${{ matrix.apk }}\",\"code\":$code,\"name\":\"$name\",\"signed\":${{ steps.sign.outputs.signed || 0 }}}" > "out/${{ matrix.apk }}.json"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.has.outputs.ok
+        with: { name: "${{ matrix.apk }}", path: out/ }
+
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: art, merge-multiple: true }
+
+      - name: updates.json
+        id: u
+        env: { NOTES: "${{ inputs.notes }}" }
+        run: |
+          python3 - <<'PY'
+          import json, hashlib, os, glob, sys
+          pkgs = {"Launcher.apk": "com.example.tvlauncher", "Kino.apk": "com.kino.app", "Pult.apk": "com.example.pult",
+                  "Peredacha.apk": "com.example.peredacha", "Spectrum.apk": "com.example.spectrum"}
+          old = {a["pkg"]: a for a in json.load(open("updates.json"))["apps"]} if os.path.exists("updates.json") else {}
+          apps, bad = [], []
+          for meta in sorted(glob.glob("art/*.apk.json")):
+              m = json.load(open(meta)); apk = m["apk"]
+              if not m.get("signed"): bad.append(apk); continue
+              sha = hashlib.sha256(open("art/" + apk, "rb").read()).hexdigest()
+              p = pkgs[apk]; prev = old.get(p, {})
+              notes = os.environ["NOTES"] if os.environ["NOTES"] and m["code"] > prev.get("code", 0) else prev.get("notes", "")
+              apps.append({"pkg": p, "code": m["code"], "name": m["name"],
+                           "url": "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/latest/download/" + apk,
+                           "sha256": sha, "notes": notes})
+          missing = [k for k in pkgs if not os.path.exists("art/" + k)]
+          if missing:
+              print("::error::Не собраны: " + ", ".join(missing) + " — в новом релизе должны быть все 5 APK (ссылки latest/download)"); sys.exit(1)
+          if bad:
+              print("::error::Нет ключа подписи для: " + ", ".join(bad) + " — выпуск отменён (иначе обновление не встанет поверх)"); sys.exit(1)
+          open("updates.json", "w", encoding="utf-8").write('{"apps":[\n' + ",\n".join(" " + json.dumps(a, ensure_ascii=False, separators=(",", ":")) for a in apps) + "\n]}\n")
+          print("\n".join(f'{a["pkg"]} {a["name"]} ({a["code"]})' for a in apps))
+          PY
+          echo "tag=v$(date +%Y.%m.%d)-${{ github.run_number }}" >> $GITHUB_OUTPUT
+
+      - name: Релиз
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.u.outputs.tag }}
+          name: ${{ steps.u.outputs.tag }}
+          body: ${{ inputs.notes }}
+          make_latest: true
+          files: art/*.apk
+
+      - name: Записать updates.json
+        run: |
+          git config user.name "tvhub-bot"; git config user.email "tvhub-bot@users.noreply.github.com"
+          git add updates.json
+          git commit -m "updates.json: ${{ steps.u.outputs.tag }}" || echo "без изменений"
+          git push

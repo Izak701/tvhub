@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_marginTop="10dp" android:background="@drawable/bg_search"
+    android:orientation="vertical" android:padding="12dp">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:hint="Название (озвучка/сайт)">
+            <com.google.android.material.textfield.TextInputEditText android:id="@+id/srcName"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <ImageButton android:id="@+id/srcDelete"
+            android:layout_width="44dp" android:layout_height="44dp" android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Удалить источник" android:src="@drawable/ic_delete" app:tint="@color/text2" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:hint="Общая ссылка (плейлист / страница / JSON)"
+            app:helperText="Серии загрузятся и будут обновляться сами">
+            <com.google.android.material.textfield.TextInputEditText android:id="@+id/srcAuto"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textUri" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <com.google.android.material.button.MaterialButton android:id="@+id/srcLoad"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="6dp" android:text="Загрузить" />
+    </LinearLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:hint="Referer (необязательно)">
+        <com.google.android.material.textfield.TextInputEditText android:id="@+id/srcReferer"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textUri" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:hint="Ссылки на серии — по одной на строку"
+        app:helperText="ссылка  ·  Название | ссылка  ·  Название | [1080p]ссылка,[720p]ссылка  ·  M3U">
+        <com.google.android.material.textfield.TextInputEditText android:id="@+id/srcEpisodes"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="top" android:inputType="textMultiLine|textUri|textNoSuggestions"
+            android:minLines="4" android:maxLines="14" android:scrollbars="vertical" android:textSize="13sp" />
+    </com.google.android.material.textfield.TextInputLayout>
+</LinearLayout>

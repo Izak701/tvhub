@@ -1,0 +1,194 @@
+package com.kino.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.kino.app.R
+import com.kino.app.data.Catalogs
+import com.kino.app.data.Title
+
+class MainActivity : AppCompatActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        com.kino.app.CrashLog.offer(this)
+        val launched = savedInstanceState == null && intent.action == Intent.ACTION_MAIN && !intent.hasExtra("tab")
+        if (launched && UiMode.chosen(this) && isTv(this)) { openTvHome(); return }
+        if (launched && !UiMode.chosen(this)) UiMode.askFirstRun(this) { tv -> if (tv) openTvHome() else if (autoTv(this)) recreate() }
+        val bottom = findViewById<BottomNavigationView>(R.id.bottomNav)
+        // на ТВ — меню сбоку (слева или справа), на телефоне — снизу
+        val nav: com.google.android.material.navigation.NavigationBarView = if (isTv(this)) buildRail(bottom) else bottom
+        navView = nav
+        nav.setOnItemSelectedListener { item ->
+            if (isTv(this) && UiMode.chosen(this) && item.itemId == R.id.nav_main) { openTvHome(); return@setOnItemSelectedListener false }
+            show(when (item.itemId) {
+                R.id.nav_main -> "main"
+                R.id.nav_files -> "files"
+                R.id.nav_recent -> "recent"
+                R.id.nav_home -> "home"
+                R.id.nav_more -> "more"
+                else -> "main"
+            })
+            true
+        }
+        if (savedInstanceState == null) {
+            val tab = intent.getStringExtra("tab")
+            if (tab == "bookmarks") show("bookmarks") // закладки открываются из «Главной»/ТВ без своей вкладки
+            else nav.selectedItemId = when (tab) {
+                "files" -> R.id.nav_files
+                "recent" -> R.id.nav_recent
+                "home" -> R.id.nav_home
+                "more" -> R.id.nav_more
+                else -> if (isTv(this)) R.id.nav_files else R.id.nav_main
+            }
+            if (supportFragmentManager.fragments.isEmpty()) show(if (isTv(this)) "files" else "main")
+            Catalogs.autoUpdate(this) { refreshVisible(); TmdbUi.fillMissing(this) { refreshVisible() } }
+            TmdbUi.fillMissing(this) { refreshVisible() }
+            com.kino.app.data.AdBlock.autoUpdate(this)
+            com.kino.app.data.Updater.autoCheck(this)
+            // уведомление-плеер в шторке (Android 13+)
+            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+        }
+    }
+
+    private var navView: com.google.android.material.navigation.NavigationBarView? = null
+
+    private fun openTvHome() {
+        startActivity(Intent(this, com.kino.app.ui.tv.TvMainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
+    }
+
+    /** Боковое меню для ТВ вместо нижнего. */
+    private fun buildRail(bottom: BottomNavigationView): com.google.android.material.navigation.NavigationBarView {
+        val root = bottom.parent as android.widget.LinearLayout
+        bottom.visibility = android.view.View.GONE
+        root.orientation = android.widget.LinearLayout.HORIZONTAL
+        val container = findViewById<android.view.View>(R.id.container)
+        container.layoutParams = android.widget.LinearLayout.LayoutParams(0, -1, 1f)
+        val rail = com.google.android.material.navigationrail.NavigationRailView(this).apply {
+            inflateMenu(R.menu.bottom_nav)
+            setBackgroundColor(0xF2141220.toInt())
+            itemIconTintList = androidx.core.content.ContextCompat.getColorStateList(context, R.color.nav_item)
+            itemTextColor = androidx.core.content.ContextCompat.getColorStateList(context, R.color.nav_item)
+            labelVisibilityMode = com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_LABELED
+            menuGravity = android.view.Gravity.CENTER
+        }
+        val lp = android.widget.LinearLayout.LayoutParams(-2, -1)
+        if (UiMode.railRight(this)) root.addView(rail, lp) else root.addView(rail, 0, lp)
+        return rail
+    }
+
+    private fun show(tag: String) {
+        val fm = supportFragmentManager
+        val tx = fm.beginTransaction()
+        fm.fragments.forEach { tx.hide(it) }
+        val f = fm.findFragmentByTag(tag)
+        if (f != null) tx.show(f) else tx.add(R.id.container, create(tag), tag)
+        tx.commitNow()
+        (fm.findFragmentByTag(tag) as? Refreshable)?.refresh()
+    }
+
+    private fun create(tag: String): Fragment = when (tag) {
+        "main" -> com.kino.app.ui.home.HomeFragment()
+        "files" -> FilesFragment()
+        "recent" -> RecentFragment()
+        "bookmarks" -> ListFragment.newInstance(ListFragment.MODE_BOOKMARKS)
+        "more" -> MoreFragment()
+        else -> ListFragment.newInstance(ListFragment.MODE_HOME)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshVisible()
+        com.kino.app.data.Sync.onChanged = { if (!isFinishing) refreshVisible() }
+        com.kino.app.data.Sync.consumePending(this)
+        com.kino.app.data.Sync.autoSync()
+    }
+
+    private fun refreshVisible() =
+        supportFragmentManager.fragments.filter { it.isVisible }.forEach { (it as? Refreshable)?.refresh() }
+}
+
+interface Refreshable { fun refresh() }
+
+fun openTitle(ctx: Context, t: Title) =
+    ctx.startActivity(Intent(ctx, if (isTv(ctx)) com.kino.app.ui.tv.TvDetailsActivity::class.java else TitleActivity::class.java)
+        .putExtra("id", t.id))
+
+/** Режим интерфейса: выбранный вручную («tv»/«phone») или определённый автоматически. */
+fun isTv(ctx: Context): Boolean = when (UiMode.get(ctx)) {
+    "tv" -> true
+    "phone" -> false
+    else -> autoTv(ctx)
+}
+
+object UiMode {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    fun get(ctx: Context) = prefs(ctx).getString("ui_mode", "auto") ?: "auto"
+    fun chosen(ctx: Context) = prefs(ctx).contains("ui_mode")
+    fun set(ctx: Context, m: String) = prefs(ctx).edit().putString("ui_mode", m).apply()
+    /** Меню на ТВ: слева или справа. */
+    fun railRight(ctx: Context) = prefs(ctx).getBoolean("rail_right", false)
+    fun setRailRight(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("rail_right", v).apply()
+
+    /** Первый запуск: спросить, телевизор это или телефон (подсказка — что определилось само). */
+    fun askFirstRun(a: android.app.Activity, onDone: (tv: Boolean) -> Unit) {
+        val auto = autoTv(a)
+        val opts = arrayOf(
+            "📺  Телевизор / проектор (пульт)" + if (auto) "  — определено" else "",
+            "📱  Телефон / планшет (касание)" + if (!auto) "  — определено" else ""
+        )
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(a)
+            .setTitle("Где вы пользуетесь Kino?")
+            .setItems(opts) { _, w -> set(a, if (w == 0) "tv" else "phone"); onDone(w == 0) }
+            .setCancelable(false)
+            .show()
+    }
+}
+
+/** Android TV / приставка (пульт вместо сенсора) — автоопределение. */
+fun autoTv(ctx: Context): Boolean {
+    val pm = ctx.packageManager
+    val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+    return ui?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+        pm.hasSystemFeature("android.software.leanback") ||
+        !pm.hasSystemFeature("android.hardware.touchscreen")
+}
+
+/** Диалог «Открыть ссылку»: http(s), HLS, DASH, rtsp, rtmp, udp, smb, ftp… */
+fun openUrlDialog(ctx: Context) {
+    val input = android.widget.EditText(ctx).apply {
+        hint = "https://… / rtsp://… / smb://…"
+        inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+        setSingleLine()
+        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+            ?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+            ?.takeIf { it.contains("://") }?.let { setText(it) }
+    }
+    val box = android.widget.FrameLayout(ctx).apply {
+        val p = (20 * ctx.resources.displayMetrics.density).toInt()
+        setPadding(p, p / 2, p, 0); addView(input)
+    }
+    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+        .setTitle("Открыть ссылку").setView(box)
+        .setNegativeButton("Отмена", null)
+        .setPositiveButton("Играть") { _, _ ->
+            val u = input.text.toString().trim()
+            if (u.contains("://")) PlayerActivity.open(ctx, listOf(u), listOf(u.substringAfterLast('/').ifBlank { u }), 0)
+        }.show()
+}
+
+/** На широких экранах (планшет/TV) — сетка из нескольких колонок. */
+fun RecyclerView.setupGrid() {
+    val dp = resources.configuration.screenWidthDp
+    layoutManager = GridLayoutManager(context, (dp / 380).coerceIn(1, 4))
+}

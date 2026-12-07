@@ -1,0 +1,1250 @@
+package com.kino.app.ui
+
+import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.ActivityInfo
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.kino.app.R
+import com.kino.app.data.Formats
+import com.kino.app.player.PlaybackService
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
+import org.videolan.libvlc.util.VLCVideoLayout
+import java.io.File
+import kotlin.math.abs
+
+/**
+ * Экран плеера. Само воспроизведение — в PlaybackService (работает в фоне и управляется из шторки).
+ * Вход: intent.data (открыть с помощью) или extras uris/names/index, referer, titleId/sourceId.
+ */
+class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
+
+    private var svc: PlaybackService? = null
+    private var pending: Intent? = null
+    private var bound = false
+
+    private var scaleIdx = 0
+    private var locked = false
+    private var userSeeking = false
+    private var controlsVisible = true
+
+    private lateinit var videoLayout: VLCVideoLayout
+    private lateinit var controls: View
+    private lateinit var playBtn: ImageButton
+    private lateinit var seek: SeekBar
+    private lateinit var curTime: TextView
+    private lateinit var totalTime: TextView
+    private lateinit var centerInfo: TextView
+    private lateinit var unlockBtn: ImageButton
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val hideControls = Runnable { setControls(false) }
+    private val hideInfo = Runnable { centerInfo.visibility = View.GONE }
+
+    private val scales = listOf(
+        MediaPlayer.ScaleType.SURFACE_BEST_FIT to "Вписать",
+        MediaPlayer.ScaleType.SURFACE_FIT_SCREEN to "По экрану",
+        MediaPlayer.ScaleType.SURFACE_FILL to "Растянуть",
+        MediaPlayer.ScaleType.SURFACE_16_9 to "16:9",
+        MediaPlayer.ScaleType.SURFACE_4_3 to "4:3",
+        MediaPlayer.ScaleType.SURFACE_ORIGINAL to "Оригинал"
+    )
+
+    private fun prefs() = getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val mp: MediaPlayer? get() = svc?.mp
+    private val duration: Long get() = svc?.durationMs ?: 0L
+    private var keySeek = -1L
+    private val doKeySeek = Runnable { if (keySeek >= 0) { svc?.seekTo(keySeek); keySeek = -1L } }
+
+    private val conn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val s = (binder as PlaybackService.LocalBinder).service
+            svc = s
+            s.listener = this@PlayerActivity
+            s.episodeNav = { fwd -> navEpisode(fwd) }
+            pending?.let { applyIntent(s, it) }
+            pending = null
+            if (s.items.isEmpty()) { finish(); return }
+            // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
+            s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this@PlayerActivity))
+            if (com.kino.app.player.Ambilight.enabled(this@PlayerActivity)) handler.post(ambiTick)
+            s.mp.setVideoTrackEnabled(true)
+            s.mp.setVideoScale(scales[scaleIdx].first)
+            onStateChanged()
+            syncPlayState()
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { svc = null }
+    }
+
+    private val subPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        runCatching {
+            val name = displayName(uri).ifBlank { "sub.srt" }
+            val f = File(cacheDir, "subs/$name").apply { parentFile?.mkdirs() }
+            contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
+            mp?.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+            info("Субтитры: $name")
+            handler.postDelayed({ updateTrackButtons() }, 800)
+        }.onFailure { info("Не удалось загрузить субтитры") }
+    }
+
+    // ---------------- жизненный цикл ----------------
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_player)
+        hideSystemUi()
+        // «Алиса, включи пятый канал» (через Пульт) → 5-я серия
+        intent.getStringExtra("wt_host")?.let { ip -> runCatching { startGuest(java.net.InetAddress.getByName(ip)) } }
+        androidx.core.content.ContextCompat.registerReceiver(this, channelRx, android.content.IntentFilter("com.kino.app.CHANNEL"),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+        scaleIdx = prefs().getInt("scale", 0).coerceIn(0, scales.lastIndex)
+        setupUi()
+        if (savedInstanceState == null) takeIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeIntent(intent)
+        svc?.let { s -> pending?.let { applyIntent(s, it) }; pending = null }
+    }
+
+    private fun takeIntent(i: Intent) {
+        if (i.getBooleanExtra(EXTRA_FROM_SERVICE, false)) return
+        if (i.getStringArrayListExtra("uris") != null || i.data != null) pending = i
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val i = Intent(this, PlaybackService::class.java)
+        startService(i)
+        bound = bindService(i, conn, Context.BIND_AUTO_CREATE)
+    }
+
+    /** Телефон: ушли на главный экран во время просмотра — видео в маленьком окне. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= 26 && !isTv(this) && svc?.mp?.isPlaying == true &&
+            getSharedPreferences("settings", MODE_PRIVATE).getBoolean("pip", true)) {
+            runCatching {
+                enterPictureInPictureMode(android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(android.util.Rational(16, 9)).build())
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, cfg: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPip, cfg)
+        if (inPip) { setControls(false); skipChip?.visibility = View.GONE }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        findViewById<View>(R.id.root)?.post { placeBars() } // настройки регуляторов могли измениться
+    }
+
+    override fun onDestroy() {
+        if (com.kino.app.player.Together.role.isNotEmpty()) com.kino.app.player.Together.stop()
+        handler.removeCallbacks(guestWatch)
+        runCatching { unregisterReceiver(channelRx) }
+        handler.removeCallbacks(ambiTick)
+        if (com.kino.app.player.Ambilight.enabled(this)) com.kino.app.player.Ambilight.off(this)
+        epDriver?.release(); epDriver = null
+        svc?.episodeNav = null
+        super.onDestroy()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        handler.removeCallbacksAndMessages(null)
+        svc?.let { s ->
+            s.listener = null
+            s.savePos()
+            when {
+                isFinishing -> s.close() // «Назад» — остановить
+                !prefs().getBoolean("bg", true) -> { s.pause(); s.mp.setVideoTrackEnabled(false) }
+                else -> s.mp.setVideoTrackEnabled(false) // в фоне — только звук
+            }
+            s.mp.detachViews()
+        }
+        if (bound) { unbindService(conn); bound = false }
+        svc = null
+    }
+
+    private fun applyIntent(s: PlaybackService, i: Intent) {
+        val items = mutableListOf<PlaybackService.Item>()
+        var index = 0
+        val uris = i.getStringArrayListExtra("uris")
+        if (uris != null) {
+            val names = i.getStringArrayListExtra("names")
+            uris.forEachIndexed { k, u -> items += PlaybackService.Item(u, names?.getOrNull(k) ?: nameOf(u)) }
+            index = i.getIntExtra("index", 0)
+        } else i.data?.let { u ->
+            if (u.scheme == "content") runCatching {
+                contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            items += PlaybackService.Item(u.toString(), displayName(u))
+        }
+        if (items.isEmpty()) return
+        s.setPlaylist(items, index, i.getStringExtra("referer").orEmpty(), i.getStringExtra("titleId"), i.getStringExtra("sourceId"),
+            i.getLongExtra("startAt", -1L))
+    }
+
+    // ---------------- события службы ----------------
+
+    override fun onVlcEvent(ev: MediaPlayer.Event) {
+        when (ev.type) {
+            MediaPlayer.Event.Playing -> { playBtn.setImageResource(R.drawable.ic_pause); buffering(false); updateTrackButtons(); theaterSync() }
+            MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted -> updateTrackButtons()
+            MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> playBtn.setImageResource(R.drawable.ic_play)
+            MediaPlayer.Event.Buffering -> buffering(ev.buffering < 100f)
+            MediaPlayer.Event.LengthChanged -> {
+                totalTime.text = if (ev.lengthChanged > 0) fmt(ev.lengthChanged) else "LIVE"
+                seek.isEnabled = ev.lengthChanged > 0
+            }
+            MediaPlayer.Event.TimeChanged -> if (!userSeeking && keySeek < 0) {
+                // пока поток догружается после перемотки, полоса показывает цель, а не старое время
+                val t = svc?.pendingSeek()?.takeIf { it >= 0 && kotlin.math.abs(it - ev.timeChanged) > 3000 } ?: ev.timeChanged
+                curTime.text = fmt(t)
+                if (duration > 0) seek.progress = (t * 1000 / duration).toInt()
+                checkIntro(t)
+                // под конец серии заранее готовим следующую — переключение будет без паузы
+                if (!prefetchAsked && duration > 0 && t > duration * 0.85) { prefetchAsked = true; epDriver?.prefetchNext() }
+            }
+            MediaPlayer.Event.Vout -> if (ev.voutCount > 0) findViewById<View>(R.id.audioArt).visibility = View.GONE
+        }
+    }
+
+    private var resumeDialog: androidx.appcompat.app.AlertDialog? = null
+
+    /** «Продолжить с 27:10 или начать сначала?» — видео уже идёт с сохранённого места. */
+    private fun askResume(s: com.kino.app.player.PlaybackService, at: Long) {
+        s.resumeAsk = 0
+        if (isFinishing) return
+        resumeDialog?.dismiss()
+        val d = MaterialAlertDialogBuilder(this)
+            .setTitle("Продолжить просмотр?")
+            .setMessage("Вы остановились на ${fmt(at)}")
+            .setPositiveButton("Продолжить с ${fmt(at)}", null)
+            .setNegativeButton("Сначала") { _, _ -> s.restartFromBeginning(); onStateChanged() }
+            .show()
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.requestFocus()
+        resumeDialog = d
+        handler.postDelayed({ if (resumeDialog === d && d.isShowing) d.dismiss() }, 10_000)
+    }
+
+    override fun onStateChanged() {
+        val s = svc ?: return
+        val it = s.current() ?: return
+        findViewById<TextView>(R.id.title).text = it.name
+        if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
+        if (epDriver == null && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 4000)
+        findViewById<TextView>(R.id.subtitle).text = s.subtitleText().let { t ->
+            if (s.startedAt > 0) (if (t.isEmpty()) "" else "$t · ") + "продолжение с ${fmt(s.startedAt)}" else t
+        }
+        val audio = Formats.isAudio(it.name) || Formats.isAudio(it.uri)
+        findViewById<View>(R.id.audioArt).visibility = if (audio) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.audioName).text = it.name
+        updateNavButtons()
+        updateTrackButtons()
+        findViewById<TextView>(R.id.speedBtn).text = "${s.rate}×"
+        findViewById<TextView>(R.id.qualityBtn).apply {
+            visibility = if (s.qualities.size < 2) View.GONE else View.VISIBLE
+            text = s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто"
+        }
+        if (duration > 0) totalTime.text = fmt(duration)
+        setControls(true)
+    }
+
+    override fun onError(msg: String) = showError(msg)
+
+    override fun onClosed() {
+        if (sleepAtEnd) { sleepAtEnd = false; info("Спокойной ночи 🌙"); finish(); return }
+        // серия закончилась, а на странице сайта есть следующая — включаем её
+        val nx = epDriver?.next()
+        if (nx != null) playEpisode(nx) else finish()
+    }
+
+    // ---------------- серии со страницы сайта ----------------
+
+    private var epDriver: EpisodeDriver? = null
+
+    private fun driver(): EpisodeDriver? {
+        val ref = svc?.referer?.takeIf { it.startsWith("http") } ?: return null
+        return epDriver ?: EpisodeDriver(this, ref).also {
+            epDriver = it
+            it.onExtras = { runOnUiThread { updateTrackButtons() } }
+            updateTrackButtons()
+        }
+    }
+
+    private fun episodesMenu() {
+        val d = driver() ?: return
+        info("Ищу серии на странице…")
+        d.load { eps ->
+            if (isFinishing) return@load
+            val nx = d.next()
+            if (eps.isEmpty() && nx != null) {
+                // списка нет, но есть кнопка «Следующая серия»
+                MaterialAlertDialogBuilder(this).setTitle("Серии")
+                    .setItems(arrayOf("Следующая серия ▶")) { _, _ -> playEpisode(nx) }.show()
+                return@load
+            }
+            if (eps.isEmpty()) {
+                MaterialAlertDialogBuilder(this).setTitle("Серии не найдены")
+                    .setMessage("На странице не нашлось списка серий (возможно, он внутри встроенного плеера другого сайта). Откройте источник и выберите серию там.")
+                    .setPositiveButton("Открыть источник") { _, _ ->
+                        startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", svc?.referer)); finish()
+                    }
+                    .setNegativeButton("Закрыть", null).show()
+                return@load
+            }
+            updateEpButton()
+            val cur = d.seasons.firstOrNull { it.active }?.index ?: eps.firstOrNull { it.active }?.season ?: d.seasons.firstOrNull()?.index ?: -1
+            showSeason(d, cur)
+        }
+    }
+
+    /** Серии одного сезона; первой строкой — переход к списку сезонов. */
+    private fun showSeason(d: EpisodeDriver, season: Int) {
+        val hasSeasons = d.seasons.size > 1
+        val eps = if (hasSeasons) d.episodes.filter { it.season == season } else d.episodes
+        val list = if (eps.isEmpty()) d.episodes else eps
+        val labels = mutableListOf<String>()
+        if (hasSeasons) labels += "▤  Сезоны…"
+        labels += "⬇  Скачать весь сезон"
+        val extra = labels.size
+        list.forEach { labels += (if (it.active) "▶  " else "     ") + it.label }
+        val title = if (hasSeasons) d.seasons.firstOrNull { it.index == season }?.label ?: "Серии" else "Серии"
+        MaterialAlertDialogBuilder(this).setTitle(title)
+            .setItems(labels.toTypedArray()) { _, w ->
+                if (hasSeasons && w == 0) {
+                    val names = d.seasons.map { (if (it.active) "▶  " else "     ") + it.label }.toTypedArray()
+                    MaterialAlertDialogBuilder(this).setTitle("Сезоны")
+                        .setItems(names) { _, k -> showSeason(d, d.seasons[k].index) }.show()
+                } else if (w == extra - 1) downloadSeason(d, list)
+                else playEpisode(list[w - extra])
+            }.show()
+    }
+
+    private fun playEpisode(ep: EpisodeDriver.Ep) {
+        val s = svc ?: return
+        val d = driver() ?: return
+        s.savePos()
+        info("Включаю «${ep.label}»…")
+        d.play(ep) { url, page ->
+            if (isFinishing) return@play
+            if (url == null) {
+                MaterialAlertDialogBuilder(this).setTitle("Не удалось включить «${ep.label}»")
+                    .setMessage("Сайт не отдал видео этой серии. Откройте её на сайте.")
+                    .setPositiveButton("Открыть источник") { _, _ ->
+                        startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", ep.href.ifBlank { page })); finish()
+                    }.setNegativeButton("Закрыть", null).show()
+                return@play
+            }
+            val base = com.kino.app.ui.home.Covers.cleanTitle(s.current()?.name.orEmpty())
+                .replace(Regex("(?i)\\s*[·,–—-]?\\s*(\\d+\\s*(-?й\\s*)?сезон|сезон\\s*\\d+|(\\d+\\s*)?(серия|эпизод|episode)).*$"), "").trim()
+            val seasonLabel = epDriver?.seasons?.firstOrNull { it.index == ep.season }?.label
+            val epLabel = if (seasonLabel != null && !ep.label.contains("сезон", true)) "$seasonLabel, ${ep.label}" else ep.label
+            val name = if (base.isNotBlank() && !epLabel.contains(base, true)) "$base · $epLabel" else epLabel
+            com.kino.app.data.Repo.touchRecent(url, name, page)
+            prefetchAsked = false
+            s.setPlaylist(listOf(PlaybackService.Item(url, name)), 0, page, s.titleId, s.sourceId)
+            updateEpButton()
+        }
+    }
+
+    private var prefetchAsked = false
+
+    /** Подсветка ESP32 по цветам кадра. */
+    private val ambiTick = object : Runnable {
+        override fun run() {
+            if (isFinishing) return
+            val s = svc
+            if (s != null && s.mp.isPlaying) com.kino.app.player.Ambilight.findTexture(videoLayout)?.let {
+                runCatching { com.kino.app.player.Ambilight.send(this@PlayerActivity, it) }
+            }
+            handler.postDelayed(this, 80)
+        }
+    }
+
+    // ---------------- скачать сезон ----------------
+
+    /** По очереди получает ссылку на каждую серию и ставит её на скачивание (папка «Загрузки/Kino»). */
+    private fun downloadSeason(d: EpisodeDriver, eps: List<EpisodeDriver.Ep>) {
+        val s = svc ?: return
+        val base = com.kino.app.ui.home.Covers.cleanTitle(s.current()?.name.orEmpty())
+            .replace(Regex("(?i)\\s*[·,–—-]?\\s*(\\d+\\s*(-?й\\s*)?сезон|сезон\\s*\\d+|(\\d+\\s*)?(серия|эпизод|episode)).*$"), "").trim()
+        val season = d.seasons.firstOrNull { it.index == eps.firstOrNull()?.season }?.label
+        var i = 0; var ok = 0
+        fun step() {
+            if (isFinishing) return
+            val ep = eps.getOrNull(i) ?: run { info("Сезон: поставлено на скачивание $ok из ${eps.size}"); return }
+            i++
+            info("Готовлю ${ep.label} ($i из ${eps.size})…")
+            d.fetch(ep) { url ->
+                if (url != null) {
+                    ok++
+                    val name = listOfNotNull(base.ifBlank { null }, season, ep.label).joinToString(" · ")
+                    com.kino.app.player.DownloadService.start(this, url, name, ep.href.ifBlank { d.page })
+                }
+                step()
+            }
+        }
+        MaterialAlertDialogBuilder(this).setTitle("Скачать ${eps.size} серий?")
+            .setMessage("Серии будут по очереди поставлены на скачивание в «Загрузки/Kino». Это займёт время: Kino открывает каждую серию на сайте.")
+            .setNegativeButton("Отмена", null).setPositiveButton("Скачать") { _, _ -> step() }.show()
+    }
+
+    // ---------------- таймер сна ----------------
+
+    private var sleepLabel: String? = null
+    private var sleepAtEnd = false
+    private val sleepFade = object : Runnable {
+        var vol = 100
+        override fun run() {
+            val s = svc ?: return
+            vol -= 5
+            if (vol <= 0) { s.pause(); s.mp.setVolume(100); sleepLabel = null; info("Спокойной ночи 🌙"); finish(); return }
+            s.mp.setVolume(vol)
+            handler.postDelayed(this, 1000)
+        }
+    }
+    private val sleepStart = Runnable { sleepFade.vol = 100; handler.post(sleepFade) }
+
+    private fun sleepMenu() {
+        val opts = arrayOf("15 минут", "30 минут", "45 минут", "1 час", "1,5 часа", "В конце серии", "Выключить таймер")
+        val mins = intArrayOf(15, 30, 45, 60, 90)
+        MaterialAlertDialogBuilder(this).setTitle("Таймер сна").setItems(opts) { _, w ->
+            handler.removeCallbacks(sleepStart); handler.removeCallbacks(sleepFade); svc?.mp?.setVolume(100)
+            sleepAtEnd = false; sleepLabel = null
+            when {
+                w < 5 -> { handler.postDelayed(sleepStart, mins[w] * 60_000L - 20_000L); sleepLabel = opts[w]; info("Выключу через ${opts[w]} (звук плавно стихнет)") }
+                w == 5 -> { sleepAtEnd = true; sleepLabel = "в конце серии"; info("Выключу в конце серии") }
+                else -> info("Таймер выключен")
+            }
+        }.show()
+    }
+
+    // ---------------- субтитры: сдвиг ----------------
+
+    private fun subDelayMenu() {
+        val s = svc ?: return
+        var cur = s.mp.spuDelay / 1000 // мс
+        val opts = arrayOf("−1 с", "−0,25 с", "+0,25 с", "+1 с", "Сбросить")
+        fun show() {
+            MaterialAlertDialogBuilder(this).setTitle("Сдвиг субтитров: ${"%+.2f".format(cur / 1000.0)} с")
+                .setItems(opts) { _, w ->
+                    cur = when (w) { 0 -> cur - 1000; 1 -> cur - 250; 2 -> cur + 250; 3 -> cur + 1000; else -> 0 }
+                    s.mp.setSpuDelay(cur * 1000)
+                    show()
+                }.setPositiveButton("Готово", null).show()
+        }
+        show()
+    }
+
+    // ---------------- пропуск заставки ----------------
+
+    private fun introKey(): String? {
+        val s = svc ?: return null
+        val base = com.kino.app.ui.home.Covers.cleanTitle(s.current()?.name.orEmpty())
+            .replace(Regex("(?i)\\s*[·,–—-]?\\s*(\\d+\\s*(-?й\\s*)?сезон|сезон\\s*\\d+|(\\d+\\s*)?(серия|эпизод|episode)).*$"), "").trim()
+        if (base.isBlank()) return null
+        val host = android.net.Uri.parse(s.referer).host.orEmpty()
+        return "$host|$base"
+    }
+
+    private fun introPrefs() = getSharedPreferences("intro", MODE_PRIVATE)
+
+    private fun markIntro() {
+        val k = introKey() ?: return
+        val t = svc?.mp?.time ?: return
+        introPrefs().edit().putLong(k, t).apply()
+        info("Запомнил: заставка кончается на ${fmt(t)}.\nВ следующих сериях появится «Пропустить заставку»")
+    }
+
+    private var skipChip: android.widget.TextView? = null
+    private var introChecked = ""
+
+    /** Кнопка «Пропустить заставку» в начале серии, если для сериала отмечен конец заставки. */
+    private fun checkIntro(t: Long) {
+        val k = introKey() ?: return
+        val end = introPrefs().getLong(k, 0)
+        val chip = skipChip ?: return
+        val show = end > 0 && t < end - 2000 && t < 6 * 60_000
+        if (show && getSharedPreferences("settings", MODE_PRIVATE).getBoolean("intro_auto", false) && introChecked != svc?.current()?.uri) {
+            introChecked = svc?.current()?.uri.orEmpty(); svc?.seekTo(end); info("Заставка пропущена"); return
+        }
+        chip.visibility = if (show) View.VISIBLE else View.GONE
+        chip.tag = end
+    }
+
+    // ---------------- смотреть вместе ----------------
+
+    private val T = com.kino.app.player.Together
+    private var hostState: org.json.JSONObject? = null
+    private var appliedAt = 0L
+    private var expectPlaying = false
+
+    private fun togetherMenu() {
+        if (T.role.isNotEmpty()) { T.stop(); handler.removeCallbacks(guestWatch); info("Совместный просмотр выключен"); return }
+        MaterialAlertDialogBuilder(this).setTitle("Смотреть вместе")
+            .setMessage("Устройства в одной сети Wi‑Fi смотрят синхронно: то же видео, та же секунда, общая пауза и перемотка.\n\nНа другом устройстве: Kino → Ещё → «Смотреть вместе» → выбрать это устройство.")
+            .setPositiveButton("Пригласить") { _, _ -> startHost() }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun startHost() {
+        T.host({
+            val s = svc ?: return@host null
+            val cur = s.current() ?: return@host null
+            org.json.JSONObject().put("title", cur.name).put("uri", cur.uri).put("page", s.referer)
+                .put("pos", s.mp.time).put("playing", s.mp.isPlaying)
+        }) { cmd, pos ->
+            val s = svc ?: return@host
+            when (cmd) {
+                "play" -> { if (pos >= 0 && Math.abs(s.mp.time - pos) > 1500) s.seekTo(pos); s.play() }
+                "pause" -> { s.pause(); if (pos >= 0) s.seekTo(pos) }
+                "seek" -> if (pos >= 0) s.seekTo(pos)
+            }
+        }
+        info("👥 Ждём гостей — Kino → Ещё → «Смотреть вместе»")
+    }
+
+    private fun startGuest(ip: java.net.InetAddress) {
+        T.guest(ip) { o -> applyHost(o) }
+        handler.postDelayed(guestWatch, 1500)
+        info("👥 Смотрим вместе")
+    }
+
+    private fun applyHost(o: org.json.JSONObject) {
+        val s = svc ?: return
+        hostState = o
+        val uri = o.optString("uri"); val pos = o.optLong("pos"); val playing = o.optBoolean("playing")
+        if (uri.isNotBlank() && uri != s.current()?.uri) {
+            s.setPlaylist(listOf(PlaybackService.Item(uri, o.optString("title"))), 0, o.optString("page"), null, null, pos)
+            appliedAt = System.currentTimeMillis(); expectPlaying = playing
+            return
+        }
+        if (Math.abs(s.mp.time - pos) > 1500) { s.seekTo(pos); appliedAt = System.currentTimeMillis() }
+        if (playing != s.mp.isPlaying) { if (playing) s.play() else s.pause(); appliedAt = System.currentTimeMillis() }
+        expectPlaying = playing
+    }
+
+    /** Гость сам нажал паузу или перемотал — просим ведущего (он разошлёт всем). */
+    private val guestWatch = object : Runnable {
+        override fun run() {
+            val s = svc; val o = hostState
+            if (T.role == "guest" && s != null && o != null && System.currentTimeMillis() - appliedAt > 1500) {
+                val pos = s.mp.time
+                if (s.mp.isPlaying != expectPlaying) { T.send(if (s.mp.isPlaying) "play" else "pause", pos); expectPlaying = s.mp.isPlaying; appliedAt = System.currentTimeMillis() }
+                else if (Math.abs(pos - o.optLong("pos")) > 4000) { T.send("seek", pos); appliedAt = System.currentTimeMillis() }
+            }
+            if (T.role == "guest") handler.postDelayed(this, 700)
+        }
+    }
+
+    private var theaterFor = ""
+    /** Домашний кинотеатр: звук на колонках идёт с задержкой Wi‑Fi — выдаём его раньше, чтобы совпал с картинкой. */
+    private fun theaterSync() {
+        val p = mp ?: return
+        val uri = svc?.current()?.uri.orEmpty()
+        if (!com.kino.app.ht.HtSender.capturing || uri == theaterFor) return
+        theaterFor = uri
+        p.setAudioDelay(p.audioDelay - com.kino.app.ht.Ht.lipSyncUs(this))
+        info("🔊 Домашний кинотеатр")
+    }
+
+    private val channelRx = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context?, i: Intent?) {
+            val n = i?.getIntExtra("n", 0) ?: 0
+            if (n > 0) runOnUiThread { jumpTo(n) }
+        }
+    }
+
+    /** Серия по номеру: из списка воспроизведения или со страницы сайта. */
+    private fun jumpTo(n: Int) {
+        val s = svc ?: return
+        val eps = epDriver?.episodes.orEmpty()
+        if (eps.isNotEmpty()) {
+            val ep = eps.firstOrNull { Regex("\\d+").find(it.label)?.value?.toIntOrNull() == n } ?: eps.getOrNull(n - 1)
+            if (ep != null) { info("Серия $n"); playEpisode(ep); return }
+        }
+        if (n - 1 in s.items.indices) { info("Серия $n"); s.playIndex(n - 1) } else info("Нет серии $n")
+    }
+
+    /** ⏮/⏭: по списку воспроизведения, а у видео с сайта — по сериям со страницы. */
+    private fun navNext() {
+        val s = svc ?: return
+        if (s.index < s.items.lastIndex) s.next() else if (!navEpisode(true)) info("Это последняя серия")
+    }
+
+    private fun navPrev() {
+        val s = svc ?: return
+        if (s.index > 0) s.prev() else if (!navEpisode(false)) s.seekTo(0)
+    }
+
+    /** true — серия со страницы сайта переключается. */
+    private fun navEpisode(forward: Boolean): Boolean {
+        val d = epDriver ?: return false
+        val ep = (if (forward) d.next() else d.prev()) ?: return false
+        runOnUiThread { playEpisode(ep) }
+        return true
+    }
+
+    private fun updateNavButtons() {
+        val s = svc ?: return
+        val d = epDriver
+        findViewById<View>(R.id.prevBtn).alpha = if (s.index > 0 || d?.prev() != null) 1f else 0.3f
+        findViewById<View>(R.id.nextBtn).alpha = if (s.index < s.items.lastIndex || d?.next() != null) 1f else 0.3f
+    }
+
+    /** Кнопка «Серии» в верхней панели — когда на странице нашлись серии. */
+    private fun updateEpButton() {
+        val btn = epButton ?: return
+        val d = epDriver
+        btn.visibility = if (d != null && (d.episodes.isNotEmpty() || d.next() != null)) View.VISIBLE else View.GONE
+        updateNavButtons()
+    }
+
+    private var epButton: ImageButton? = null
+
+    /** Тихо прочитать серии со страницы при запуске видео с сайта. */
+    private fun autoLoadEpisodes() {
+        val s = svc ?: return
+        if (!s.referer.startsWith("http") || epDriver != null) return
+        val d = driver() ?: return
+        d.load { eps ->
+            if (isFinishing) return@load
+            updateEpButton()
+            // запомнить сериал для уведомлений о новых сериях
+            val maxNum = eps.mapNotNull { Regex("\\d+").find(it.label)?.value?.toIntOrNull() }.maxOrNull() ?: eps.size
+            val base = com.kino.app.ui.home.Covers.cleanTitle(s.current()?.name.orEmpty())
+                .replace(Regex("(?i)\\s*[·,–—-]?\\s*(\\d+\\s*(-?й\\s*)?сезон|сезон\\s*\\d+|(\\d+\\s*)?(серия|эпизод|episode)).*$"), "").trim()
+            if (eps.size >= 2) com.kino.app.data.NewEpisodes.follow(this, d.page, base, maxNum)
+        }
+    }
+
+    override fun onAskQuality() = qualityMenu()
+
+    /** Скачать то, что играет (в выбранном качестве). */
+    private fun download() {
+        val s = svc ?: return
+        val it = s.current() ?: return
+        val url = s.streamUrl() ?: return
+        val q = s.qualities.getOrNull(s.qualityIdx)?.takeIf { s.qualities.size > 1 }?.label?.substringBefore(" ·")
+        com.kino.app.player.DownloadService.start(this, url, it.name + (q?.let { l -> " [$l]" } ?: ""), s.referer)
+    }
+
+    /** Передать видео с текущей позиции на другое устройство с Kino (в той же Wi‑Fi сети). */
+    private fun handoff() {
+        val s = svc ?: return
+        info("Ищу устройства с Kino…")
+        Thread {
+            val list = com.kino.app.data.Sync.discover()
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (list.isEmpty()) {
+                    MaterialAlertDialogBuilder(this).setTitle("Устройства не найдены")
+                        .setMessage("Откройте Kino на втором устройстве (телефон, ТВ, проектор) в той же Wi‑Fi сети и попробуйте снова.")
+                        .setPositiveButton("ОК", null).show()
+                    return@runOnUiThread
+                }
+                MaterialAlertDialogBuilder(this).setTitle("Продолжить на…")
+                    .setItems(list.map { it.name }.toTypedArray()) { _, w -> sendTo(s, list[w]) }
+                    .setNegativeButton("Отмена", null).show()
+            }
+        }.start()
+    }
+
+    private fun sendTo(s: PlaybackService, d: com.kino.app.data.Sync.Device) {
+        val pos = s.mp.time
+        val uris = s.items.map { it.uri }
+        val names = s.items.map { it.name }
+        val idx = s.index; val ref = s.referer; val tid = s.titleId; val sid = s.sourceId
+        val stream = s.streamUrl()
+        s.savePos()
+        Thread {
+            val r = runCatching { com.kino.app.data.Sync.handoff(d, uris, names, idx, ref, tid, sid, pos, stream) }
+            runOnUiThread {
+                if (r.isSuccess) { s.pause(); info("Продолжается на «${d.name}» с ${fmt(pos)}") }
+                else info("Не удалось передать: ${r.exceptionOrNull()?.message ?: "нет связи"}")
+            }
+        }.start()
+    }
+
+    override fun onNeedWeb(url: String) {
+        val ref = svc?.referer.orEmpty()
+        svc?.close()
+        startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", url).putExtra("referer", ref))
+        finish()
+    }
+
+    private fun syncPlayState() {
+        playBtn.setImageResource(if (mp?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    private fun buffering(on: Boolean) {
+        findViewById<View>(R.id.buffering).visibility = if (on) View.VISIBLE else View.GONE
+    }
+
+    private fun togglePlay() { svc?.toggle(); setControls(true) }
+
+    private fun seekBy(ms: Long) {
+        val s = svc ?: return
+        if (duration <= 0) return
+        val t = (s.mp.time + ms).coerceIn(0, duration - 1000)
+        s.seekTo(t)
+        info((if (ms > 0) "+" else "−") + "${abs(ms) / 1000} с  (${fmt(t)})")
+    }
+
+    // ---------------- интерфейс ----------------
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupUi() {
+        videoLayout = findViewById(R.id.videoLayout)
+        controls = findViewById(R.id.controls)
+        playBtn = findViewById(R.id.playBtn)
+        seek = findViewById(R.id.seek)
+        curTime = findViewById(R.id.curTime)
+        totalTime = findViewById(R.id.totalTime)
+        centerInfo = findViewById(R.id.centerInfo)
+        findViewById<View>(R.id.root).post { placeBars() }
+        // «Пропустить заставку»
+        skipChip = android.widget.TextView(this).apply {
+            text = "⏭  Пропустить заставку"; setTextColor(android.graphics.Color.BLACK); textSize = 15f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            val d = resources.displayMetrics.density
+            setPadding((18 * d).toInt(), (10 * d).toInt(), (18 * d).toInt(), (10 * d).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 24 * d; setColor(android.graphics.Color.WHITE) }
+            isFocusable = true; isClickable = true; visibility = View.GONE
+            setOnClickListener { (tag as? Long)?.let { svc?.seekTo(it) }; visibility = View.GONE }
+        }
+        findViewById<FrameLayout>(R.id.root).addView(skipChip, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END or android.view.Gravity.BOTTOM).apply {
+            val d = resources.displayMetrics.density; rightMargin = (24 * d).toInt(); bottomMargin = (110 * d).toInt()
+        })
+        unlockBtn = findViewById(R.id.unlockBtn)
+
+        findViewById<View>(R.id.backBtn).setOnClickListener { finish() }
+        playBtn.setOnClickListener { togglePlay() }
+        findViewById<View>(R.id.prevBtn).setOnClickListener { navPrev() }
+        findViewById<View>(R.id.nextBtn).setOnClickListener { navNext() }
+        findViewById<View>(R.id.audioBtn).apply { setOnClickListener { audioMenu() }; visibility = View.GONE }
+        findViewById<View>(R.id.subsBtn).apply { setOnClickListener { subsMenu() }; visibility = View.GONE }
+        findViewById<View>(R.id.moreBtn).setOnClickListener { moreMenu(it) }
+        // кнопка «Серии» (появляется, если на странице сайта нашлись серии)
+        findViewById<View>(R.id.moreBtn).let { more ->
+            val bar = more.parent as android.view.ViewGroup
+            epButton = ImageButton(this, null, 0, R.style.CtrlBtn).apply {
+                setImageResource(R.drawable.ic_list); contentDescription = "Серии"; visibility = View.GONE
+                setOnClickListener { episodesMenu() }
+            }
+            bar.addView(epButton, bar.indexOfChild(more), android.widget.LinearLayout.LayoutParams(more.layoutParams as android.widget.LinearLayout.LayoutParams))
+        }
+        findViewById<View>(R.id.downloadBtn).setOnClickListener { download() }
+        findViewById<TextView>(R.id.speedBtn).setOnClickListener { speedMenu() }
+        findViewById<TextView>(R.id.qualityBtn).setOnClickListener { qualityMenu() }
+        findViewById<TextView>(R.id.aspectBtn).apply {
+            text = scales[scaleIdx].second
+            setOnClickListener {
+                scaleIdx = (scaleIdx + 1) % scales.size
+                mp?.setVideoScale(scales[scaleIdx].first)
+                text = scales[scaleIdx].second; info(scales[scaleIdx].second)
+                prefs().edit().putInt("scale", scaleIdx).apply()
+                scheduleHide()
+            }
+        }
+        findViewById<View>(R.id.rotateBtn).setOnClickListener {
+            requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT)
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
+        findViewById<View>(R.id.lockBtn).setOnClickListener { setLocked(true) }
+        unlockBtn.setOnClickListener { setLocked(false) }
+
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                if (fromUser && duration > 0) {
+                    curTime.text = fmt(p * duration / 1000)
+                    // пульт/клавиатура: нажатия копим и перематываем один раз, когда перестали жать
+                    if (!userSeeking) { keySeek = p * duration / 1000; handler.removeCallbacks(doKeySeek); handler.postDelayed(doKeySeek, 450) }
+                    scheduleHide()
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) { userSeeking = true; handler.removeCallbacks(hideControls) }
+            override fun onStopTrackingTouch(sb: SeekBar) {
+                userSeeking = false
+                if (duration > 0) svc?.seekTo(sb.progress * duration / 1000)
+                scheduleHide()
+            }
+        })
+        setupGestures()
+    }
+
+    private fun setControls(show: Boolean) {
+        if (locked) { controls.visibility = View.GONE; return }
+        val wasHidden = !controlsVisible || controls.visibility != View.VISIBLE
+        controlsVisible = show
+        controls.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            scheduleHide()
+            // ТВ: при появлении панели фокус всегда на строке перемотки — «ОК» не нажмёт случайно «Назад»
+            if (isTv()) { if (wasHidden || currentFocus == null || currentFocus === videoLayout) seek.requestFocus() }
+            else if (currentFocus == null || currentFocus === videoLayout) playBtn.requestFocus()
+        }
+        else hideSystemUi()
+    }
+
+    private fun scheduleHide() {
+        handler.removeCallbacks(hideControls)
+        handler.postDelayed(hideControls, 4000)
+    }
+
+    private fun setLocked(l: Boolean) {
+        locked = l
+        if (l) {
+            controls.visibility = View.GONE; controlsVisible = false
+            unlockBtn.visibility = View.VISIBLE
+            handler.postDelayed({ unlockBtn.visibility = View.GONE }, 2500)
+            info("Экран заблокирован")
+        } else { unlockBtn.visibility = View.GONE; setControls(true) }
+    }
+
+    private fun info(text: String) {
+        centerInfo.text = text
+        centerInfo.visibility = View.VISIBLE
+        handler.removeCallbacks(hideInfo)
+        handler.postDelayed(hideInfo, 1200)
+    }
+
+    // ---------------- жесты ----------------
+
+    private enum class Drag { NONE, SEEK, VOLUME, BRIGHTNESS }
+
+    // регуляторы на экране: толщина, высота, отступ и положение — в настройках
+    private val briBar by lazy { SideBar(this, "☀", 0xFFFFE082.toInt(), 0xFFFF8F00.toInt()) }
+    private val volBar by lazy { SideBar(this, "🔊", 0xFF80D8FF.toInt(), 0xFF7C4DFF.toInt()) }
+
+    private fun placeBars() {
+        val root = findViewById<FrameLayout>(R.id.root) ?: return
+        val swap = GestureCfg.swap(this)
+        briBar.place(root, left = !swap)
+        volBar.place(root, left = swap)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupGestures() {
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        var drag = Drag.NONE
+        var startX = 0f; var startY = 0f
+        var startVol = 0; var startBright = 0.5f; var startTime = 0L; var target = 0L
+
+        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (locked) { unlockBtn.visibility = View.VISIBLE; handler.postDelayed({ unlockBtn.visibility = View.GONE }, 2500) }
+                else setControls(!controlsVisible)
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (locked) return true
+                val w = videoLayout.width
+                when {
+                    e.x < w / 3f -> seekBy(-10_000)
+                    e.x > w * 2 / 3f -> seekBy(10_000)
+                    else -> togglePlay()
+                }
+                return true
+            }
+        })
+
+        findViewById<View>(R.id.gestures).setOnTouchListener { v, e ->
+            detector.onTouchEvent(e)
+            if (locked) return@setOnTouchListener true
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    drag = Drag.NONE; startX = e.x; startY = e.y
+                    startVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    startBright = window.attributes.screenBrightness.takeIf { it >= 0 }
+                        ?: (runCatching { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f))
+                    startTime = mp?.time ?: 0
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.x - startX; val dy = startY - e.y
+                    if (drag == Drag.NONE && (abs(dx) > 40 || abs(dy) > 40)) {
+                        drag = when {
+                            abs(dx) > abs(dy) -> if (duration > 0) Drag.SEEK else Drag.NONE
+                            !GestureCfg.on(this@PlayerActivity) -> Drag.NONE
+                            // зона у каждого края — из настроек; середина экрана для яркости/громкости не реагирует
+                            startX < v.width * GestureCfg.zone(this@PlayerActivity) / 100f ->
+                                if (GestureCfg.swap(this@PlayerActivity)) Drag.VOLUME else Drag.BRIGHTNESS
+                            startX > v.width * (1 - GestureCfg.zone(this@PlayerActivity) / 100f) ->
+                                if (GestureCfg.swap(this@PlayerActivity)) Drag.BRIGHTNESS else Drag.VOLUME
+                            else -> Drag.NONE
+                        }
+                    }
+                    when (drag) {
+                        Drag.SEEK -> {
+                            val delta = (dx / v.width * 120_000).toLong()
+                            target = (startTime + delta).coerceIn(0, duration)
+                            info((if (delta >= 0) "+" else "−") + fmt(abs(delta)) + "\n" + fmt(target))
+                        }
+                        Drag.VOLUME -> {
+                            val vol = (startVol + dy / v.height * maxVol * 1.5f).toInt().coerceIn(0, maxVol)
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
+                            volBar.level = vol.toFloat() / maxVol; volBar.flash()
+                        }
+                        Drag.BRIGHTNESS -> {
+                            val b = (startBright + dy / v.height * 1.5f).coerceIn(0.01f, 1f)
+                            window.attributes = window.attributes.apply { screenBrightness = b }
+                            briBar.level = b; briBar.flash()
+                        }
+                        Drag.NONE -> {}
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (drag == Drag.SEEK) svc?.seekTo(target)
+                    drag = Drag.NONE
+                }
+            }
+            true
+        }
+    }
+
+    // ---------------- пульт / клавиатура ----------------
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // кнопки наушников/колонки — та же логика, что и в фоне (1/2/3 нажатия)
+        if (com.kino.app.player.MediaKeys.isMedia(event.keyCode)) {
+            svc?.keys?.handle(event)?.let { if (it) return true }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (locked && keyCode != KeyEvent.KEYCODE_BACK) {
+            unlockBtn.visibility = View.VISIBLE; unlockBtn.requestFocus(); return true
+        }
+        when (keyCode) {
+            KeyEvent.KEYCODE_SPACE -> { togglePlay(); return true }
+            // удержание ◀/▶ на пульте — перемотка ускоряется: 10 с → 30 с → 60 с
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (!controlsVisible) { seekBy(-holdStep(event)); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (!controlsVisible) { seekBy(holdStep(event)); return true }
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { navNext(); return true }
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { navPrev(); return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
+                // панель скрыта — пауза/продолжить и показать панель; на строке перемотки «ОК» — тоже пауза
+                if (!controlsVisible) { togglePlay(); setControls(true); return true }
+                else if (currentFocus === seek) { togglePlay(); scheduleHide(); return true }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO ->
+                if (!controlsVisible) { setControls(true); return true }
+            KeyEvent.KEYCODE_BACK -> if (controlsVisible && isTv()) { setControls(false); return true }
+        }
+        if (controlsVisible) scheduleHide()
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun isTv() = com.kino.app.ui.isTv(this)
+
+    private fun holdStep(e: KeyEvent): Long = when {
+        e.repeatCount < 6 -> 10_000L
+        e.repeatCount < 20 -> 30_000L
+        else -> 60_000L
+    }
+
+    // ---------------- меню ----------------
+
+    private fun qualityMenu() {
+        val s = svc ?: return
+        if (s.qualities.size < 2) { info("Доступно одно качество"); return }
+        MaterialAlertDialogBuilder(this).setTitle("Качество")
+            .setSingleChoiceItems(s.qualities.map { it.label }.toTypedArray(), s.qualityIdx) { d, w ->
+                d.dismiss(); s.setQuality(w); info(s.qualities[w].label.substringBefore(" ·"))
+            }.show()
+    }
+
+    // ---------------- озвучка и субтитры ----------------
+
+    private fun realAudio() = mp?.audioTracks?.filter { it.id >= 0 }.orEmpty()
+    private fun realSpu() = mp?.spuTracks?.filter { it.id >= 0 }.orEmpty()
+    /** Субтитры сайта, которые уже подключены к видео (дальше они — обычная дорожка). */
+    private val addedSubs = HashSet<String>()
+    private fun siteSubs() = epDriver?.subs?.filterKeys { it !in addedSubs }.orEmpty()
+
+    /** Кнопки появляются, только если есть из чего выбирать: дорожки в видео или варианты на сайте. */
+    private fun updateTrackButtons() {
+        val voices = epDriver?.voices.orEmpty()
+        findViewById<View>(R.id.audioBtn)?.visibility = if (realAudio().size > 1 || voices.size > 1) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.subsBtn)?.visibility = if (realSpu().isNotEmpty() || siteSubs().isNotEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun audioMenu() {
+        val p = mp ?: return
+        val tracks = realAudio().takeIf { it.size > 1 }.orEmpty()
+        val voices = epDriver?.voices.orEmpty().takeIf { it.size > 1 }.orEmpty()
+        if (tracks.isEmpty() && voices.isEmpty()) { info("Выбрать нечего"); return }
+        val names = tracks.map { "🔊 " + it.name } + voices.map { "🎙 " + it.label }
+        val cur = tracks.indexOfFirst { it.id == p.audioTrack }.takeIf { it >= 0 }
+            ?: voices.indexOfFirst { it.active }.takeIf { it >= 0 }?.plus(tracks.size) ?: -1
+        MaterialAlertDialogBuilder(this).setTitle(if (voices.isNotEmpty()) "Озвучка · 🎙 с сайта — экспериментально" else "Аудиодорожка")
+            .setSingleChoiceItems(names.toTypedArray(), cur) { d, w ->
+                d.dismiss()
+                if (w < tracks.size) p.setAudioTrack(tracks[w].id) else pickVoice(voices[w - tracks.size])
+            }
+            .setNeutralButton("Задержка звука") { _, _ -> delayDialog(audio = true) }
+            .show()
+    }
+
+    /** Озвучка на сайте: переключаем её на странице и продолжаем с той же секунды. */
+    private fun pickVoice(v: EpisodeDriver.Voice) {
+        val s = svc ?: return
+        val d = epDriver ?: return
+        if (d.busy) { info("Подождите, сайт ещё отвечает…"); return }
+        val pos = s.mp.time.coerceAtLeast(0)
+        val name = s.current()?.name.orEmpty()
+        info("Озвучка «${v.label}»…")
+        d.pickVoice(v) { url ->
+            if (isFinishing) return@pickVoice
+            if (url == null) { info("Сайт не отдал видео с этой озвучкой"); updateTrackButtons(); return@pickVoice }
+            com.kino.app.data.Repo.touchRecent(url, name, d.page)
+            addedSubs.clear()
+            s.setPlaylist(listOf(PlaybackService.Item(url, name)), 0, d.page, s.titleId, s.sourceId, pos)
+            info("🎙 ${v.label}")
+            updateTrackButtons()
+        }
+    }
+
+    private fun subsMenu() {
+        val p = mp ?: return
+        val tracks = realSpu()
+        val site = siteSubs().entries.toList()
+        val names = mutableListOf("Выключить") + tracks.map { it.name } + site.map { "🌐 " + it.value }
+        val cur = if (p.spuTrack < 0) 0 else tracks.indexOfFirst { it.id == p.spuTrack } + 1
+        MaterialAlertDialogBuilder(this).setTitle("Субтитры")
+            .setSingleChoiceItems(names.toTypedArray(), cur) { d, w ->
+                d.dismiss()
+                when {
+                    w == 0 -> p.setSpuTrack(-1)
+                    w <= tracks.size -> p.setSpuTrack(tracks[w - 1].id)
+                    else -> loadSiteSub(site[w - 1 - tracks.size].key, site[w - 1 - tracks.size].value)
+                }
+            }
+            .setNeutralButton("Задержка субтитров") { _, _ -> delayDialog(audio = false) }
+            .show()
+    }
+
+    /** Скачать субтитры с сайта (с его адресом и браузером, как просит сайт) и подключить к видео. */
+    private fun loadSiteSub(url: String, label: String) {
+        val ref = svc?.referer.orEmpty()
+        info("Загружаю субтитры…")
+        Thread {
+            val r = runCatching {
+                val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 10_000; c.readTimeout = 20_000
+                c.setRequestProperty("User-Agent", Play.currentUa)
+                if (ref.startsWith("http")) {
+                    c.setRequestProperty("Referer", ref)
+                    c.setRequestProperty("Origin", Uri.parse(ref).let { "${it.scheme}://${it.host}" })
+                }
+                android.webkit.CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
+                val bytes = c.inputStream.use { it.readBytes() }
+                if (bytes.isEmpty()) error("пусто")
+                val ext = com.kino.app.data.Formats.ext(Uri.parse(url).lastPathSegment ?: "").ifBlank { "vtt" }
+                File(cacheDir, "subs/site_${url.hashCode().toUInt()}.$ext").apply { parentFile?.mkdirs(); writeBytes(bytes) }
+            }
+            runOnUiThread {
+                val f = r.getOrNull()
+                if (f == null) { info("Не удалось загрузить субтитры"); return@runOnUiThread }
+                if (mp?.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true) == true) {
+                    addedSubs += url
+                    info("Субтитры: ${label.substringBefore(" · ")}")
+                } else info("Плеер не принял субтитры")
+                handler.postDelayed({ updateTrackButtons() }, 800)
+            }
+        }.start()
+    }
+
+    private fun delayDialog(audio: Boolean) {
+        val p = mp ?: return
+        val steps = listOf(-2000, -1000, -500, -250, -100, 0, 100, 250, 500, 1000, 2000)
+        val cur = ((if (audio) p.audioDelay else p.spuDelay) / 1000).toInt()
+        MaterialAlertDialogBuilder(this)
+            .setTitle((if (audio) "Задержка звука" else "Задержка субтитров") + ": $cur мс")
+            .setItems(steps.map { if (it == 0) "Сбросить" else (if (it > 0) "+$it мс" else "$it мс") }.toTypedArray()) { _, w ->
+                val v = if (steps[w] == 0) 0L else (cur + steps[w]) * 1000L
+                if (audio) p.setAudioDelay(v) else p.setSpuDelay(v)
+                info("${v / 1000} мс")
+            }.show()
+    }
+
+    private fun speedMenu() {
+        val s = svc ?: return
+        val speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
+        MaterialAlertDialogBuilder(this).setTitle("Скорость")
+            .setSingleChoiceItems(speeds.map { "${it}×" }.toTypedArray(), speeds.indexOf(s.rate)) { d, w ->
+                s.setSpeed(speeds[w]); findViewById<TextView>(R.id.speedBtn).text = "${speeds[w]}×"; d.dismiss()
+            }.show()
+    }
+
+    private fun moreMenu(anchor: View) {
+        val s = svc ?: return
+        val it = s.current() ?: return
+        val bg = prefs().getBoolean("bg", true)
+        PopupMenu(this, anchor).apply {
+            if (s.qualities.size > 1) menu.add(0, 7, 0, "Качество: ${s.qualities[s.qualityIdx].label.substringBefore(" ·")}")
+            menu.add(0, 1, 1, if (s.hw) "Аппаратное декодирование: вкл" else "Аппаратное декодирование: выкл")
+            menu.add(0, 6, 2, if (bg) "Воспроизведение в фоне: вкл" else "Воспроизведение в фоне: выкл")
+            menu.add(0, 2, 3, "Плейлист (${s.items.size})")
+            if (it.uri.startsWith("http")) menu.add(0, 3, 4, "Открыть в веб-плеере")
+            menu.add(0, 4, 5, "Открыть во внешнем плеере")
+            menu.add(0, 5, 6, "Информация")
+            if (s.streamUrl()?.startsWith("http") == true) menu.add(0, 9, 7, "Скачать")
+            menu.add(0, 10, 8, "Продолжить на другом устройстве")
+            menu.add(0, 20, 6, "Таймер сна" + (sleepLabel?.let { " · $it" } ?: ""))
+            menu.add(0, 21, 6, "Субтитры: сдвиг по времени")
+            menu.add(0, 23, 6, "Субтитры из файла…")
+            menu.add(0, 24, 7, if (com.kino.app.player.Together.role.isEmpty()) "Смотреть вместе…" else "Выйти из совместного просмотра")
+            menu.add(0, 22, 6, "Отметить конец заставки здесь")
+            if (s.referer.startsWith("http")) {
+                menu.add(0, 11, 1, "Серии (со страницы сайта)")
+                if (epDriver?.next() != null) menu.add(0, 12, 1, "Следующая серия ▶")
+            }
+            setOnMenuItemClickListener { m ->
+                when (m.itemId) {
+                    7 -> qualityMenu()
+                    1 -> { s.setHwDecoding(!s.hw); info(if (s.hw) "Аппаратное декодирование" else "Программное декодирование") }
+                    6 -> { prefs().edit().putBoolean("bg", !bg).apply(); info(if (!bg) "Будет играть в фоне" else "В фоне — пауза") }
+                    2 -> MaterialAlertDialogBuilder(this@PlayerActivity).setTitle("Плейлист")
+                        .setSingleChoiceItems(s.items.map { x -> x.name }.toTypedArray(), s.index) { d, w -> d.dismiss(); s.playIndex(w) }
+                        .show()
+                    3 -> { startActivity(Intent(this@PlayerActivity, WebPlayerActivity::class.java).putExtra("url", it.uri).putExtra("referer", s.referer)); finish() }
+                    4 -> runCatching {
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(it.uri), "video/*")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Открыть в…"))
+                    }
+                    5 -> showInfo()
+                    9 -> download()
+                    10 -> handoff()
+                    11 -> episodesMenu()
+                    20 -> sleepMenu()
+                    21 -> subDelayMenu()
+                    23 -> subPicker.launch(arrayOf("*/*"))
+                    24 -> togetherMenu()
+                    22 -> markIntro()
+                    12 -> epDriver?.next()?.let { playEpisode(it) }
+                }
+                true
+            }
+        }.show()
+    }
+
+    private fun showInfo() {
+        val s = svc ?: return
+        val it = s.current() ?: return
+        val v = s.mp.currentVideoTrack
+        val text = buildString {
+            append("Файл: ${it.name}\n")
+            append("Путь: ${it.uri}\n")
+            if (duration > 0) append("Длительность: ${fmt(duration)}\n")
+            if (v != null) append("Видео: ${v.width}×${v.height}, кодек ${v.codec ?: "?"}\n")
+            s.qualities.getOrNull(s.qualityIdx)?.let { q -> append("Качество: ${q.label}\n") }
+            append("Аудиодорожек: ${s.mp.audioTracksCount}, субтитров: ${s.mp.spuTracksCount}\n")
+            append("Декодирование: ${if (s.hw) "аппаратное (авто)" else "программное"}")
+        }
+        MaterialAlertDialogBuilder(this).setTitle("Информация").setMessage(text).setPositiveButton("OK", null).show()
+    }
+
+    private fun showError(msg: String) {
+        if (isFinishing) return
+        handler.post {
+            val s = svc ?: return@post
+            val it = s.current()
+            val b = MaterialAlertDialogBuilder(this).setTitle("Не удалось воспроизвести").setMessage(msg)
+                .setNegativeButton("Закрыть") { _, _ -> finish() }
+            // страница сайта, откуда видео (есть у видео с сайтов и у присланных с телефона)
+            val page = intent.getStringExtra("page")?.takeIf { p -> p.startsWith("http") }
+                ?: com.kino.app.data.Repo.recent.firstOrNull { r -> r.uri == it?.uri }?.page?.takeIf { p -> p.startsWith("http") }
+            if (page != null) b.setPositiveButton("Открыть на сайте") { _, _ ->
+                startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", page)); finish()
+            }
+            else if (s.index < s.items.lastIndex) b.setPositiveButton("Следующий") { _, _ -> s.next() }
+            else if (it != null && it.uri.startsWith("http")) b.setPositiveButton("Веб-плеер") { _, _ ->
+                startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", it.uri).putExtra("referer", s.referer)); finish()
+            }
+            if (s.hw) b.setNeutralButton("Без аппаратного") { _, _ -> s.setHwDecoding(false) }
+            b.show()
+        }
+    }
+
+    // ---------------- утилиты ----------------
+
+    private fun nameOf(u: String) = Uri.decode(u.substringBefore("?").trimEnd('/').substringAfterLast('/')).ifBlank { u }
+
+    private fun displayName(u: Uri): String {
+        if (u.scheme == "content") runCatching {
+            contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) return c.getString(0)
+            }
+        }
+        return nameOf(u.toString())
+    }
+
+    private fun hideSystemUi() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !controlsVisible) hideSystemUi()
+    }
+
+    companion object {
+        const val EXTRA_FROM_SERVICE = "fromService"
+
+        fun fmt(ms: Long): String {
+            val s = ms / 1000
+            return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+        }
+
+        fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int, referer: String = "",
+                 titleId: String? = null, sourceId: String? = null, startAt: Long = -1L) {
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
+                .putExtra("startAt", startAt)
+                .putStringArrayListExtra("uris", ArrayList(uris))
+                .putStringArrayListExtra("names", ArrayList(names))
+                .putExtra("index", index).putExtra("referer", referer)
+                .putExtra("titleId", titleId).putExtra("sourceId", sourceId))
+        }
+    }
+}
