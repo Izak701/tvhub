@@ -131,10 +131,18 @@ object Keys {
             KeyEvent.KEYCODE_VOLUME_MUTE -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
             KeyEvent.KEYCODE_SETTINGS -> start(s, Intent(Settings.ACTION_SETTINGS))
             KeyEvent.KEYCODE_POWER -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
-            else -> if (KeyEvent.isMediaSessionKey(code)) media(am, code) else return false
+            else -> if (code in MEDIA) media(am, code) else return false
         }
         return true
     }
+
+    // KeyEvent.isMediaSessionKey есть только в новых Android — свой список
+    private val MEDIA = setOf(
+        KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+        KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_HEADSETHOOK,
+        KeyEvent.KEYCODE_MUTE, KeyEvent.KEYCODE_MEDIA_RECORD
+    )
 
     private fun media(am: AudioManager, code: Int) {
         val t = SystemClock.uptimeMillis()
