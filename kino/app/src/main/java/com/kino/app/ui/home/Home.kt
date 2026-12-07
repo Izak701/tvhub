@@ -435,7 +435,7 @@ class RowAdapter(
             isFocusable = true; isFocusableInTouchMode = tv; isClickable = true
             clipChildren = false; clipToPadding = false
             val ta = c.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
-            if (!tv) foreground = ta.getDrawable(0)
+            if (!tv && android.os.Build.VERSION.SDK_INT >= 23) foreground = ta.getDrawable(0)
             ta.recycle()
         }
         val h0 = CardHolder(root)
