@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Лаунчер</string>
+    <string name="row_fav">Избранное</string>
+    <string name="row_recent">Недавние</string>
+    <string name="row_all">Все приложения</string>
+    <string name="a11y_label">Лаунчер: кнопка «Домой»</string>
+    <string name="a11y_description">Кнопка «Домой» всегда открывает этот лаунчер, без вопроса о выборе оболочки. Содержимое экрана не читается.</string>
+</resources>

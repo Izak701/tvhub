@@ -1,0 +1,220 @@
+package com.example.tvlauncher
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.view.accessibility.AccessibilityNodeInfo
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+
+/**
+ * Кнопка «Домой» всегда ведёт в наш лаунчер. Если всплывает чужая оболочка
+ * или окно выбора («Всегда / Только сейчас»), возвращаем наш экран.
+ */
+class LauncherAccessibilityService : AccessibilityService() {
+
+    companion object {
+        @Volatile
+        var inst: LauncherAccessibilityService? = null
+    }
+
+    private val h = Handler(Looper.getMainLooper())
+    private var busy = false
+    private val labelsStop = listOf("Принудительно остановить", "Остановить", "Force stop")
+    private val labelsOk = listOf("ОК", "OK", "Да", "Yes", "Остановить", "Force stop")
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        inst = this
+        h.removeCallbacks(saverCheck)
+        h.postDelayed(saverCheck, 20_000)
+        // служба стартует вместе с системой: после включения открываем лаунчер, даже если широковещание не дошло
+        try {
+            val p = getSharedPreferences("launcher", MODE_PRIVATE)
+            if (p.getBoolean("launcher_boot", true) && SystemClock.elapsedRealtime() < 3 * 60_000L) {
+                h.postDelayed({ launchOurs() }, 3000)
+                h.postDelayed({ if (SystemClock.uptimeMillis() - lastOurs > 4000) launchOurs() }, 9000)
+            }
+        } catch (e: Throwable) {
+        }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        inst = null
+        h.removeCallbacks(saverCheck)
+        return super.onUnbind(intent)
+    }
+
+    private fun tryClick(labels: List<String>, tries: Int, cb: (Boolean) -> Unit) {
+        h.postDelayed({
+            var clicked = false
+            val root = rootInActiveWindow
+            if (root != null) {
+                loop@ for (l in labels) {
+                    for (n in root.findAccessibilityNodeInfosByText(l)) {
+                        if (!n.isEnabled) continue
+                        var t: AccessibilityNodeInfo? = n
+                        while (t != null && !t.isClickable) t = t.parent
+                        if (t != null && t.isEnabled && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                            clicked = true
+                            break@loop
+                        }
+                    }
+                }
+            }
+            if (clicked) cb(true) else if (tries > 1) tryClick(labels, tries - 1, cb) else cb(false)
+        }, 450)
+    }
+
+    /** По очереди открывает «О приложении» и нажимает «Остановить». Возвращает, сколько закрыто. */
+    fun forceStopAll(pkgs: List<String>, done: (Int) -> Unit) {
+        if (busy) return
+        busy = true
+        val q = ArrayDeque(pkgs)
+        var ok = 0
+        fun next() {
+            val p = q.removeFirstOrNull()
+            if (p == null) {
+                busy = false
+                launchOurs()
+                done(ok)
+                return
+            }
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", p, null))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (e: Throwable) {
+                h.post { next() }
+                return
+            }
+            tryClick(labelsStop, 8) { clicked ->
+                if (!clicked) {
+                    h.postDelayed({ next() }, 300)
+                } else {
+                    h.postDelayed({
+                        tryClick(labelsOk, 6) { c2 ->
+                            if (c2) ok++
+                            h.postDelayed({ next() }, 500)
+                        }
+                    }, 600)
+                }
+            }
+        }
+        next()
+    }
+    private var lastHome = 0L
+    private var lastOurs = 0L
+    private var lastBounce = 0L
+    private var homeComps: Set<String> = emptySet()
+    private var homeAt = 0L
+
+    private fun enabled(): Boolean =
+        getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("home_override", true)
+
+    /** Точные экраны «Домой» чужих оболочек (пакет/класс), а не весь пакет: настройки не трогаем. */
+    private fun foreignHomes(): Set<String> {
+        val now = SystemClock.uptimeMillis()
+        if (now - homeAt > 30_000L || homeComps.isEmpty()) {
+            homeAt = now
+            homeComps = try {
+                val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                packageManager.queryIntentActivities(i, 0)
+                    .mapNotNull { r ->
+                        val a = r.activityInfo ?: return@mapNotNull null
+                        if (a.packageName == packageName || a.packageName == "android") null
+                        else a.packageName + "/" + a.name
+                    }
+                    .toSet()
+            } catch (e: Throwable) {
+                emptySet()
+            }
+        }
+        return homeComps
+    }
+
+    private fun launchOurs() {
+        try {
+            val i = Intent(this, MainActivity::class.java)
+            i.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            )
+            startActivity(i)
+        } catch (e: Throwable) {
+        }
+    }
+
+    // ---------- заставка «Спектр» в любом приложении ----------
+    @Volatile private var lastKey = SystemClock.uptimeMillis()
+    private var fgPkg = ""
+    private var lastSaver = 0L
+
+    private val saverCheck = object : Runnable {
+        override fun run() {
+            h.postDelayed(this, 20_000)
+            val p = getSharedPreferences("launcher", MODE_PRIVATE)
+            val min = p.getInt("saver_min", 0)
+            val ctx = this@LauncherAccessibilityService
+            if (min <= 0 || !(SpectrumSaver.active(ctx) || ClockSaver.active(ctx))) return
+            val now = SystemClock.uptimeMillis()
+            if (now - lastKey < min * 60_000L || now - lastSaver < min * 60_000L) return
+            // на своём экране лаунчер включает заставку сам; в «Спектре» и при воспроизведении — не мешаем
+            if (fgPkg == packageName || fgPkg == SpectrumSaver.PKG || fgPkg.isEmpty()) return
+            if (SpectrumSaver.mediaPlaying(this@LauncherAccessibilityService)) { lastKey = now; return }
+            lastSaver = now
+            if (ClockSaver.active(ctx)) ClockSaver.launch(ctx) else SpectrumSaver.launch(ctx)
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        lastKey = SystemClock.uptimeMillis()
+        if (event.keyCode != KeyEvent.KEYCODE_HOME || !enabled()) return false
+        if (event.action == KeyEvent.ACTION_UP) {
+            lastHome = SystemClock.uptimeMillis()
+            launchOurs()
+        }
+        return true
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (busy) return
+        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        val cls = event.className?.toString() ?: ""
+        val now = SystemClock.uptimeMillis()
+        // какое приложение на экране (системные всплывашки не считаем)
+        if (pkg != "android" && pkg != "com.android.systemui") {
+            if (pkg != fgPkg) lastKey = now // сменилось приложение — это действие пользователя
+            fgPkg = pkg
+        }
+        if (pkg == packageName) {
+            lastOurs = now
+            return
+        }
+        // детский замок: закрытое приложение открыли не с плитки (Недавние, поиск, другое приложение)
+        if (Parental.needsPin(this, pkg)) {
+            runCatching { startActivity(Intent(this, ParentalLockActivity::class.java).putExtra("pkg", pkg)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+            return
+        }
+        if (!enabled()) return
+        val chooser = pkg == "android" &&
+            (cls.contains("Resolver", true) || cls.contains("Chooser", true))
+        val full = if (cls.startsWith(".")) pkg + "/" + pkg + cls else "${pkg}/${cls}"
+        val stock = full in foreignHomes()
+        val recent = now - lastHome < 6000 || now - lastOurs < 2500 || now < 150_000L
+        if (!((stock || chooser) && recent)) return
+        if (now - lastBounce < 800) return
+        lastBounce = now
+        if (chooser) performGlobalAction(GLOBAL_ACTION_BACK)
+        h.postDelayed({ launchOurs() }, 150)
+    }
+
+    override fun onInterrupt() {}
+}

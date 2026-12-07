@@ -1,0 +1,244 @@
+package com.kino.app.data
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+object Repo {
+    private lateinit var dir: File
+    val titles = mutableListOf<Title>()
+    /** Прогресс по URL серии. */
+    val progress = mutableMapOf<String, Progress>()
+
+    /** История открытых файлов/ссылок (позиция — в progress). */
+    /** page — страница сайта, с которой открыто видео (для «Открыть на сайте»). */
+    data class Recent(val uri: String, var name: String, var time: Long, var page: String = "")
+    val recent = mutableListOf<Recent>()
+
+    /**
+     * Одно и то же видео — одна запись в истории. Ссылки на поток с сайтов меняются при каждом открытии
+     * (одноразовый токен), поэтому «одно и то же» определяем по странице сайта, а без неё — по ссылке без параметров.
+     */
+    fun recentKey(uri: String, page: String): String =
+        if (page.startsWith("http")) "p:" + page.substringBefore('#').trimEnd('/') else "u:" + uri.substringBefore('?').substringBefore('#')
+
+    fun touchRecent(uri: String, name: String, page: String = "") {
+        val old = recent.firstOrNull { it.uri == uri }
+        val pg = page.ifBlank { old?.page.orEmpty() }
+        val key = recentKey(uri, pg)
+        recent.removeAll { it.uri == uri || recentKey(it.uri, it.page) == key }
+        recent.add(0, Recent(uri, name, System.currentTimeMillis(), pg))
+        while (recent.size > 200) recent.removeAt(recent.lastIndex)
+        saveRecent()
+    }
+
+    /** Сохранённая позиция видео — самая свежая среди всех ключей (ссылка, ссылка без токена, страница+название). */
+    fun savedPosition(uri: String, name: String, page: String): Progress? {
+        val keys = mutableListOf(uri)
+        if (uri.startsWith("http")) keys += "url:" + uri.substringBefore('?').substringBefore('#')
+        if (page.startsWith("http")) keys += "page:" + page.substringBefore('#') + "|" + name
+        return keys.mapNotNull { progress[it] }.maxByOrNull { it.time }
+    }
+
+    /**
+     * Удалённое из истории (ключ видео → когда удалили; «*» — когда очистили всю историю).
+     * Нужно, чтобы синхронизация с другими устройствами и облаком не возвращала удалённое обратно.
+     */
+    val deleted = mutableMapOf<String, Long>()
+
+    fun isDeleted(uri: String, page: String, time: Long): Boolean =
+        (deleted["*"] ?: 0L) >= time || (deleted[recentKey(uri, page)] ?: 0L) >= time
+
+    fun removeRecent(uri: String) {
+        val now = System.currentTimeMillis()
+        val r = recent.firstOrNull { it.uri == uri }
+        val key = recentKey(uri, r?.page.orEmpty())
+        deleted[key] = now
+        recent.removeAll { it.uri == uri || recentKey(it.uri, it.page) == key }
+        saveRecent(); saveDeleted()
+    }
+
+    fun clearRecent() {
+        deleted.clear(); deleted["*"] = System.currentTimeMillis()
+        recent.clear(); saveRecent(); saveDeleted()
+    }
+
+    fun saveDeleted() = write("recent_deleted.json", JSONObject().apply { deleted.forEach { (k, v) -> put(k, v) } }.toString())
+
+    /** Пометки об удалении с другого устройства: берём более поздние и убираем удалённое у себя. */
+    fun mergeDeleted(o: JSONObject?): Boolean {
+        if (o == null) return false
+        var ch = false
+        o.keys().forEach { k -> val t = o.optLong(k); if (t > (deleted[k] ?: 0L)) { deleted[k] = t; ch = true } }
+        if (!ch) return false
+        recent.removeAll { isDeleted(it.uri, it.page, it.time) }
+        saveDeleted(); saveRecent()
+        return true
+    }
+
+    fun saveRecent() = write("recent.json", JSONArray().apply {
+        recent.forEach { put(JSONObject().put("u", it.uri).put("n", it.name).put("t", it.time).put("p", it.page)) }
+    }.toString())
+
+    fun init(ctx: Context) {
+        if (::dir.isInitialized) return
+        dir = ctx.filesDir
+        load()
+    }
+
+    /** Личные файлы (история, прогресс) — у каждого профиля свои; каталог общий. */
+    private val personal = setOf("recent.json", "progress.json", "recent_deleted.json")
+
+    private fun file(name: String): File {
+        val base = name.removeSuffix(".tmp")
+        val pid = Profiles.currentId
+        return if (base in personal && pid != "main") File(dir, "p_${pid}_$name") else File(dir, name)
+    }
+
+    /** Переключение профиля: загрузить его историю и прогресс. */
+    fun reloadPersonal() {
+        progress.clear(); recent.clear(); deleted.clear()
+        load()
+    }
+
+    private fun load() {
+        titles.clear(); progress.clear(); recent.clear(); deleted.clear()
+        runCatching {
+            val f = file("titles.json")
+            if (f.exists()) JSONArray(f.readText()).objects().forEach { titles += Title.from(it) }
+        }
+        runCatching {
+            val f = file("recent.json")
+            if (f.exists()) JSONArray(f.readText()).objects().forEach {
+                recent += Recent(it.optString("u"), it.optString("n"), it.optLong("t"), it.optString("p"))
+            }
+            // старые повторы: оставляем самую свежую запись каждого видео
+            val seen = HashSet<String>()
+            recent.sortByDescending { it.time }
+            recent.retainAll { seen.add(recentKey(it.uri, it.page)) }
+        }
+        runCatching {
+            val f = file("recent_deleted.json")
+            if (f.exists()) { val o = JSONObject(f.readText()); o.keys().forEach { k -> deleted[k] = o.optLong(k) } }
+        }
+        runCatching {
+            val f = file("progress.json")
+            if (f.exists()) {
+                val o = JSONObject(f.readText())
+                o.keys().forEach { k -> o.optJSONObject(k)?.let { progress[k] = Progress.from(it) } }
+            }
+        }
+    }
+
+    private fun write(name: String, text: String) {
+        val tmp = file("$name.tmp")
+        tmp.writeText(text)
+        tmp.renameTo(file(name))
+    }
+
+    fun save() = write("titles.json", JSONArray().apply { titles.forEach { put(it.toJson()) } }.toString())
+
+    fun saveProgress() = write("progress.json", JSONObject().apply {
+        progress.forEach { (k, v) -> put(k, v.toJson()) }
+    }.toString())
+
+    fun get(id: String?) = titles.firstOrNull { it.id == id }
+
+    fun upsert(t: Title) {
+        val i = titles.indexOfFirst { it.id == t.id }
+        if (i >= 0) titles[i] = t else titles.add(0, t)
+        save()
+    }
+
+    fun delete(id: String) {
+        titles.removeAll { it.id == id }
+        save()
+    }
+
+    /** Обновить тайтлы из каталога, сохранив статус, избранное и историю просмотра. */
+    fun mergeCatalog(list: List<Title>): Int {
+        list.forEach { n ->
+            val i = titles.indexOfFirst { it.id == n.id }
+            if (i >= 0) {
+                val o = titles[i]
+                n.status = o.status; n.favorite = o.favorite; n.addedAt = o.addedAt
+                if (n.poster.isBlank()) n.poster = o.poster
+                if (n.description.isBlank()) n.description = o.description
+                if (n.genres.isBlank()) n.genres = o.genres
+                if (n.year.isBlank()) n.year = o.year
+                if (n.rating.isBlank()) n.rating = o.rating
+                if (n.backdrop.isBlank()) n.backdrop = o.backdrop
+                if (n.tmdbId == 0) n.tmdbId = o.tmdbId
+                n.lastWatchedAt = o.lastWatchedAt; n.lastEpisodeUrl = o.lastEpisodeUrl; n.lastSourceId = o.lastSourceId
+                titles[i] = n
+            } else titles.add(0, n)
+        }
+        save()
+        return list.size
+    }
+
+    /** Все жанры каталога, по частоте. */
+    fun allGenres(): List<String> =
+        titles.flatMap { it.genreList }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+
+    /** Тайтлы «Продолжить просмотр». */
+    fun continueList(): List<Title> =
+        titles.filter { it.lastWatchedAt > 0 && it.status != ListStatus.COMPLETED && it.status != ListStatus.DROPPED }
+            .sortedByDescending { it.lastWatchedAt }
+
+    fun search(q: String): List<Title> {
+        val s = q.trim().lowercase()
+        if (s.isEmpty()) return emptyList()
+        return titles.filter {
+            it.name.lowercase().contains(s) || it.originalName.lowercase().contains(s) ||
+                it.genres.lowercase().contains(s) || it.year == s
+        }
+    }
+
+    fun isWatched(url: String) = progress[url]?.watched == true
+
+    fun setWatched(t: Title, src: Source, index: Int, watched: Boolean) {
+        val ep = src.episodes.getOrNull(index) ?: return
+        val p = progress.getOrPut(ep.url) { Progress() }
+        p.watched = watched
+        p.time = System.currentTimeMillis()
+        if (watched) p.position = 0
+        if (watched && index == src.episodes.lastIndex && t.status == ListStatus.WATCHING) {
+            t.status = ListStatus.COMPLETED
+            save()
+        }
+        saveProgress()
+    }
+
+    /** Сколько серий (по номеру) просмотрено хотя бы в одном источнике. */
+    fun watchedCount(t: Title): Int =
+        (0 until t.episodeCount).count { i -> t.sources.any { s -> s.episodes.getOrNull(i)?.let { isWatched(it.url) } == true } }
+
+    fun exportJson(): String = JSONObject()
+        .put("app", "Kino").put("version", 1)
+        .put("titles", JSONArray().apply { titles.forEach { put(it.toJson()) } })
+        .put("progress", JSONObject().apply { progress.forEach { (k, v) -> put(k, v.toJson()) } })
+        .toString(2)
+
+    /** @return число импортированных тайтлов */
+    fun importJson(text: String, merge: Boolean): Int {
+        val root = text.trim()
+        val arr: JSONArray
+        var prog: JSONObject? = null
+        if (root.startsWith("[")) arr = JSONArray(root) else {
+            val o = JSONObject(root)
+            arr = o.optJSONArray("titles") ?: JSONArray()
+            prog = o.optJSONObject("progress")
+        }
+        val imported = arr.objects().map { Title.from(it) }
+        if (!merge) { titles.clear(); progress.clear() }
+        imported.forEach { t ->
+            val i = titles.indexOfFirst { it.id == t.id }
+            if (i >= 0) titles[i] = t else titles += t
+        }
+        prog?.let { o -> o.keys().forEach { k -> o.optJSONObject(k)?.let { progress[k] = Progress.from(it) } } }
+        save(); saveProgress()
+        return imported.size
+    }
+}

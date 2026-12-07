@@ -1,0 +1,567 @@
+package com.kino.app.player
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Binder
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.media.AudioAttributesCompat
+import androidx.media.AudioFocusRequestCompat
+import androidx.media.AudioManagerCompat
+import com.kino.app.R
+import com.kino.app.data.Fetcher
+import com.kino.app.data.Progress
+import com.kino.app.data.Repo
+import com.kino.app.ui.Play
+import com.kino.app.ui.PlayerActivity
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+
+/**
+ * Служба воспроизведения: LibVLC, плейлист, качество, MediaSession (шторка, экран блокировки,
+ * кнопки гарнитуры), аудиофокус, фоновое воспроизведение.
+ */
+class PlaybackService : Service() {
+
+    inner class LocalBinder : Binder() { val service: PlaybackService get() = this@PlaybackService }
+    private val binder = LocalBinder()
+    override fun onBind(intent: Intent?) = binder
+
+    data class Item(val uri: String, val name: String)
+    /** Вариант качества: url — отдельный поток HLS, maxHeight — ограничение для DASH/адаптивных. */
+    data class Quality(val label: String, val url: String? = null, val height: Int = 0, val maxHeight: Int = 0, val bw: Long = 0)
+
+    interface Listener {
+        fun onVlcEvent(ev: MediaPlayer.Event)
+        fun onStateChanged()
+        fun onError(msg: String)
+        fun onClosed()
+        /** ссылка — страница, видео достаётся только через браузер */
+        fun onNeedWeb(url: String) {}
+        /** режим «Спрашивать качество»: найдено несколько вариантов */
+        fun onAskQuality() {}
+    }
+
+    var listener: Listener? = null
+
+    lateinit var libVlc: LibVLC; private set
+    lateinit var mp: MediaPlayer; private set
+    val items = mutableListOf<Item>()
+    var index = 0; private set
+    var referer = ""; private set
+    var titleId: String? = null; private set
+    private val traktSent = HashSet<String>()
+    var sourceId: String? = null; private set
+    var durationMs = 0L; private set
+    var rate = 1f; private set
+    var hw = true
+    var qualities: List<Quality> = emptyList(); private set
+    var qualityIdx = 0; private set
+    var startedAt = 0L; private set
+    /** Видео продолжено с сохранённого места — плеер спросит «Продолжить или сначала». */
+    @Volatile var resumeAsk = 0L
+    /** Куда перемотать, если поток не принял :start-time (часто у HLS с сайтов). */
+    private var pendingStart = 0L
+    /** Не сохранять позицию, пока перемотка на сохранённое место не применилась. */
+    private var noSaveUntil = 0L
+
+    private var pfd: ParcelFileDescriptor? = null
+    private var loadToken = 0
+    private var foreground = false
+    private var resumeOnFocus = false
+    private lateinit var session: MediaSessionCompat
+    private val handler = Handler(Looper.getMainLooper())
+    private val am by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
+    private fun prefs() = getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private val saver = object : Runnable {
+        override fun run() { savePos(); handler.postDelayed(this, 10_000) }
+    }
+
+    private val focusRequest by lazy {
+        AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioAttributesCompat.Builder()
+                .setUsage(AudioAttributesCompat.USAGE_MEDIA)
+                .setContentType(AudioAttributesCompat.CONTENT_TYPE_MOVIE).build())
+            .setOnAudioFocusChangeListener { f ->
+                when (f) {
+                    AudioManager.AUDIOFOCUS_LOSS -> pause()
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (mp.isPlaying) { resumeOnFocus = true; pause() }
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> mp.setVolume(30)
+                    AudioManager.AUDIOFOCUS_GAIN -> { mp.setVolume(100); if (resumeOnFocus) { resumeOnFocus = false; play() } }
+                }
+            }.build()
+    }
+
+    /** Выдернули наушники — пауза. */
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { if (mp.isPlaying) pause() }
+    }
+
+    // ---------------- жизненный цикл ----------------
+
+    override fun onCreate() {
+        super.onCreate()
+        hw = prefs().getBoolean("hw", true)
+        // субтитры: размер, цвет, фон — из настроек (Ещё → Плеер → «Субтитры»)
+        val sp = getSharedPreferences("settings", MODE_PRIVATE)
+        val subOpts = arrayListOf<String>()
+        sp.getInt("sub_size", 0).takeIf { it > 0 }?.let { subOpts += "--freetype-rel-fontsize=$it" }
+        subOpts += "--freetype-color=" + sp.getInt("sub_color", 0xFFFFFF)
+        if (sp.getBoolean("sub_bg", false)) { subOpts += "--freetype-background-opacity=150"; subOpts += "--freetype-background-color=0" }
+        subOpts += "--freetype-outline-thickness=4"
+        subOpts.addAll(listOf(
+            "--http-reconnect", "--network-caching=2000", "--file-caching=800",
+            "--audio-time-stretch", "--sub-autodetect-file", "--avcodec-skiploopfilter=1"
+        ))
+        libVlc = LibVLC(this, subOpts)
+        mp = MediaPlayer(libVlc)
+        mp.setEventListener { onEvent(it) }
+
+        session = MediaSessionCompat(this, "KinoPlayer").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() = play()
+                override fun onPause() = pause()
+                override fun onSkipToNext() = nextOrSkip()
+                override fun onMediaButtonEvent(i: Intent): Boolean {
+                    @Suppress("DEPRECATION")
+                    val e = i.getParcelableExtra<android.view.KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return super.onMediaButtonEvent(i)
+                    return keys.handle(e) || super.onMediaButtonEvent(i)
+                }
+                override fun onSkipToPrevious() = prev()
+                override fun onSeekTo(pos: Long) = seekTo(pos)
+                override fun onFastForward() = seekBy(30_000)
+                override fun onRewind() = seekBy(-10_000)
+                override fun onStop() = close()
+            })
+            setSessionActivity(openPlayerIntent())
+            isActive = true
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL, "Плеер", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        }
+        ContextCompat.registerReceiver(this, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_EXPORTED)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            A_TOGGLE -> toggle()
+            A_NEXT -> next()
+            A_PREV -> prev()
+            A_FWD -> seekBy(30_000)
+            A_REW -> seekBy(-10_000)
+            A_CLOSE -> close()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) { close() }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        savePos()
+        runCatching { unregisterReceiver(noisy) }
+        AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
+        session.isActive = false; session.release()
+        mp.setEventListener(null)
+        runCatching { mp.stop() }
+        mp.release(); libVlc.release()
+        closePfd()
+        super.onDestroy()
+    }
+
+    // ---------------- плейлист ----------------
+
+    /** @param startAtMs −1 — с сохранённого места (со спросом), иначе с этой позиции без вопросов */
+    fun setPlaylist(list: List<Item>, start: Int, referer: String, titleId: String?, sourceId: String?, startAtMs: Long = -1L) {
+        savePos()
+        items.clear(); items += list
+        index = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        this.referer = referer; this.titleId = titleId; this.sourceId = sourceId
+        playCurrent(startAtMs)
+    }
+
+
+    fun playIndex(i: Int) {
+        if (i !in items.indices) return
+        savePos(); index = i; playCurrent()
+    }
+
+    fun next() = playIndex(index + 1)
+
+    /** «Следующее» с наушников: следующий файл, а если его нет — вперёд на 30 с. */
+    fun nextOrSkip() {
+        if (index < items.lastIndex) next()
+        else if (episodeNav?.invoke(true) != true) seekBy(30_000) // серии со страницы сайта, иначе перемотка
+    }
+
+    /** Переключение серий со страницы сайта (ставит экран плеера). true — серия переключается. */
+    var episodeNav: ((forward: Boolean) -> Boolean)? = null
+
+    /** Кнопки наушников/колонки (и в фоне, и на экране плеера). */
+    val keys by lazy { MediaKeys({ toggle() }, { play() }, { pause() }, { nextOrSkip() }, { prev() }, { seekBy(it) }) }
+    fun prev() {
+        if (index > 0 && mp.time <= 5000) playIndex(index - 1)
+        else if (index == 0 && mp.time <= 5000 && episodeNav?.invoke(false) == true) Unit // предыдущая серия с сайта
+        else seekTo(0)
+    }
+
+    fun current() = items.getOrNull(index)
+
+    /** @param startAtMs позиция старта (−1 — сохранённая), keepQuality — не сбрасывать выбор качества */
+    fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
+        val it = current() ?: return
+        val start = if (startAtMs >= 0) startAtMs else resumePos(it)
+        resumeAsk = if (startAtMs < 0 && start > 0) start else 0L
+        val token = ++loadToken
+        if (!keepQuality) {
+            qualities = emptyList(); qualityIdx = 0
+            if (LinkResolver.needsResolve(it.uri)) {
+                // сначала читаем master-плейлист, чтобы сразу стартовать в нужном качестве
+                Thread {
+                    val r = runCatching { LinkResolver.resolve(it.uri, referer) }
+                    val q = r.getOrDefault(emptyList())
+                    handler.post {
+                        if (token != loadToken) return@post
+                        if (r.exceptionOrNull() is LinkResolver.NoVideo && listener != null) {
+                            listener?.onNeedWeb(it.uri); return@post
+                        }
+                        qualities = q; qualityIdx = preferredQuality(q)
+                        startMedia(it, start)
+                        if (qualityMode() == "ask" && q.count { v -> v.url != null || v.maxHeight > 0 } > 1) listener?.onAskQuality()
+                    }
+                }.start()
+                listener?.onStateChanged()
+                return
+            }
+        }
+        startMedia(it, start)
+    }
+
+    private fun startMedia(it: Item, startMs: Long) {
+        closePfd()
+        durationMs = 0L
+        val q = qualities.getOrNull(qualityIdx)
+        // «[1080p]a,[720p]b» без найденных вариантов — берём последнюю ссылку
+        val url = q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
+        val media = runCatching {
+            when {
+                url.startsWith("content://") -> {
+                    pfd = contentResolver.openFileDescriptor(Uri.parse(url), "r")
+                    Media(libVlc, pfd!!.fileDescriptor)
+                }
+                url.startsWith("/") -> Media(libVlc, url)
+                else -> Media(libVlc, Uri.parse(url))
+            }
+        }.getOrElse { e -> listener?.onError("Не удалось открыть: ${e.message}"); return }
+
+        media.setHWDecoderEnabled(hw, false)
+        media.addOption(":http-user-agent=${Play.currentUa}")
+        if (referer.isNotBlank()) media.addOption(":http-referrer=$referer")
+        if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
+        if (startMs > 0) media.addOption(":start-time=${startMs / 1000.0}")
+        startedAt = startMs
+        pendingStart = startMs
+        noSaveUntil = if (startMs > 0) System.currentTimeMillis() + 60_000 else 0L
+
+        mp.setMedia(media)
+        media.release()
+        requestFocus()
+        mp.play()
+        mp.setRate(rate)
+
+        Repo.touchRecent(it.uri, it.name, referer)
+        catalogTitle()?.let { t -> t.lastEpisodeUrl = it.uri; t.lastWatchedAt = System.currentTimeMillis(); Repo.save() }
+        handler.removeCallbacks(saver); handler.postDelayed(saver, 10_000)
+        updateSession()
+        listener?.onStateChanged()
+    }
+
+    // ---------------- управление ----------------
+
+    fun play() { requestFocus(); mp.play(); updateSession() }
+    fun pause() { mp.pause(); savePos(); updateSession() }
+    fun toggle() { if (mp.isPlaying) pause() else play() }
+
+    private var seekTarget = 0L
+    private var seekAt = 0L
+
+    fun seekTo(ms: Long) {
+        if (durationMs <= 0) return
+        seekTarget = ms.coerceIn(0, durationMs - 500); seekAt = System.currentTimeMillis()
+        mp.setTime(seekTarget)
+        updateSession()
+    }
+
+    /** Несколько нажатий подряд складываются: пока поток догружается, mp.time ещё старый. */
+    fun seekBy(ms: Long) {
+        val base = if (System.currentTimeMillis() - seekAt < 2500) seekTarget else mp.time
+        seekTo(base + ms)
+    }
+
+    /** Куда перематываем сейчас (для полосы, пока поток догружается), или -1. */
+    fun pendingSeek(): Long = if (System.currentTimeMillis() - seekAt < 2500) seekTarget else -1L
+
+    fun setSpeed(r: Float) { rate = r; mp.setRate(r); updateSession() }
+
+    fun setQuality(i: Int) {
+        if (i !in qualities.indices) return
+        qualityIdx = i
+        prefs().edit().putInt("qualityH", qualities[i].height.coerceAtLeast(qualities[i].maxHeight)).apply()
+        val pos = mp.time
+        playCurrent(pos, keepQuality = true)
+    }
+
+    fun setHwDecoding(on: Boolean) {
+        hw = on
+        prefs().edit().putBoolean("hw", on).apply()
+        playCurrent(mp.time, keepQuality = true)
+    }
+
+    /** Остановить и убрать уведомление. */
+    fun close() {
+        savePos()
+        handler.removeCallbacks(saver)
+        runCatching { mp.stop() }
+        AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        foreground = false
+        listener?.onClosed()
+        stopSelf()
+    }
+
+    private fun requestFocus() { AudioManagerCompat.requestAudioFocus(am, focusRequest) }
+
+    // ---------------- события ----------------
+
+    private fun onEvent(ev: MediaPlayer.Event) {
+        when (ev.type) {
+            MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> updateSession()
+            MediaPlayer.Event.LengthChanged -> { durationMs = ev.lengthChanged; updateSession() }
+            MediaPlayer.Event.TimeChanged -> applyPendingStart()
+            MediaPlayer.Event.EndReached -> {
+                markWatched(index)
+                if (index < items.lastIndex) handler.post { index++; playCurrent() }
+                else handler.post { if (listener == null) close() else listener?.onClosed() }
+            }
+            MediaPlayer.Event.EncounteredError -> listener?.onError("Ошибка воспроизведения")
+        }
+        listener?.onVlcEvent(ev)
+    }
+
+    /** Поток начал играть: если он проигнорировал стартовую позицию — перематываем сами. */
+    private fun applyPendingStart() {
+        val target = pendingStart
+        if (target <= 0 || durationMs <= 0) return
+        pendingStart = 0
+        val now = mp.time
+        if (kotlin.math.abs(now - target) > 4000 && target < durationMs - 5000) mp.setTime(target)
+        noSaveUntil = System.currentTimeMillis() + 2500
+    }
+
+    /** «Сначала» в вопросе о продолжении. */
+    fun restartFromBeginning() {
+        resumeAsk = 0; pendingStart = 0; noSaveUntil = 0
+        mp.setTime(0)
+        current()?.let { c -> progressKeys(c).forEach { k -> Repo.progress[k]?.apply { position = 0; time = System.currentTimeMillis() } }; Repo.saveProgress() }
+        startedAt = 0
+        updateSession()
+    }
+
+    // ---------------- прогресс ----------------
+
+    /**
+     * Ключи прогресса. Ссылки на поток с сайтов часто содержат одноразовый токен и меняются при каждом
+     * открытии, поэтому позицию храним ещё и по «странице сайта + название» и по ссылке без параметров.
+     */
+    private fun progressKeys(it: Item): List<String> {
+        val keys = mutableListOf(it.uri)
+        if (it.uri.startsWith("http")) keys += "url:" + it.uri.substringBefore('?').substringBefore('#')
+        if (referer.startsWith("http")) keys += "page:" + referer.substringBefore('#') + "|" + it.name
+        return keys
+    }
+
+    private fun resumePos(it: Item): Long {
+        // самая свежая запись среди всех ключей
+        val p = progressKeys(it).mapNotNull { k -> Repo.progress[k] }.maxByOrNull { it.time } ?: return 0
+        if (p.watched || p.position < 5000) return 0
+        if (p.duration > 0 && p.position > p.duration - 10_000) return 0
+        return p.position
+    }
+
+    fun savePos() {
+        if (!::mp.isInitialized) return
+        val it = current() ?: return
+        if (durationMs <= 0) return
+        if (pendingStart > 0 || System.currentTimeMillis() < noSaveUntil) return // ещё не перемотали на сохранённое место
+        val pos = mp.time
+        val now = System.currentTimeMillis()
+        // досмотрели больше 80 % — отметить в Trakt (один раз за видео)
+        if (pos > durationMs * 0.8 && durationMs > 5 * 60_000 && traktSent.add(it.uri) && com.kino.app.data.Trakt.signedIn(this)) {
+            val t = titleId?.let { id -> Repo.get(id) }
+            val name = it.name; val ctx = applicationContext
+            Thread { runCatching { com.kino.app.data.Trakt.markWatched(ctx, if (t != null && !t.isMovie) "${t.name} $name" else (t?.name ?: name), t?.tmdbId ?: 0, t?.isMovie) } }.start()
+        }
+        progressKeys(it).forEach { k ->
+            val pr = Repo.progress.getOrPut(k) { Progress() }
+            pr.position = pos; pr.duration = durationMs; pr.time = now
+            pr.watched = pos > durationMs * 0.92
+        }
+        Repo.saveProgress()
+    }
+
+    private fun markWatched(i: Int) {
+        val t = catalogTitle()
+        val src = t?.sources?.firstOrNull { it.id == sourceId }
+        if (t != null && src != null) Repo.setWatched(t, src, i, true)
+        else items.getOrNull(i)?.let {
+            Repo.progress.getOrPut(it.uri) { Progress() }.apply { watched = true; position = 0; time = System.currentTimeMillis() }
+            Repo.saveProgress()
+        }
+    }
+
+    private fun catalogTitle() = titleId?.let { Repo.get(it) }
+
+    // ---------------- качество ----------------
+
+    /** remember — как в прошлый раз, best — наилучшее, ask — спрашивать (старт с лучшего), data — экономия трафика */
+    fun qualityMode(): String = prefs().getString("quality_mode", "best")!!
+
+    /** URL, который сейчас играет (с учётом выбранного качества) — для скачивания. */
+    fun streamUrl(): String? {
+        val it = current() ?: return null
+        val q = qualities.getOrNull(qualityIdx)
+        return q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
+    }
+
+    private fun bestIndex(q: List<Quality>): Int {
+        val withH = q.withIndex().filter { it.value.height > 0 }
+        if (withH.isNotEmpty()) return withH.maxByOrNull { it.value.height * 10L + (it.value.bw / 1_000_000).coerceAtMost(9) }!!.index
+        // только ограничения DASH: «Авто» без ограничения — лучшее
+        val auto = q.indexOfFirst { it.maxHeight == 0 && it.height == 0 }
+        return if (auto >= 0) auto else 0
+    }
+
+    private fun lowestIndex(q: List<Quality>): Int {
+        val withH = q.withIndex().filter { it.value.height > 0 }
+        if (withH.isNotEmpty()) return withH.minByOrNull { it.value.height }!!.index
+        val caps = q.withIndex().filter { it.value.maxHeight > 0 }
+        return caps.minByOrNull { it.value.maxHeight }?.index ?: 0
+    }
+
+    /** «Авто» (если есть) или ближайшее не выше сохранённого; без настройки — лучшее. */
+    private fun preferredQuality(q: List<Quality>): Int {
+        if (q.isEmpty()) return 0
+        when (qualityMode()) {
+            "best", "ask" -> return bestIndex(q)
+            "data" -> return lowestIndex(q)
+        }
+        val pref = prefs().getInt("qualityH", 0)
+        if (pref <= 0) return 0
+        val i = q.indexOfFirst { it.height in 1..pref }
+        return if (i >= 0) i else q.lastIndex
+    }
+
+    // ---------------- шторка ----------------
+
+    private fun openPlayerIntent(): PendingIntent = PendingIntent.getActivity(this, 0,
+        Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun action(a: String, code: Int): PendingIntent = PendingIntent.getService(this, code,
+        Intent(this, PlaybackService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    fun subtitleText(): String = buildString {
+        if (items.size > 1) append("${index + 1} из ${items.size}")
+        qualities.getOrNull(qualityIdx)?.takeIf { qualityIdx > 0 }?.let { if (isNotEmpty()) append(" · "); append(it.label.substringBefore(" ·")) }
+    }
+
+    private fun updateSession() {
+        val it = current() ?: return
+        val playing = mp.isPlaying
+        session.setMetadata(MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, it.name)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, it.name)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, subtitleText().ifBlank { "Kino Player" })
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
+            .build())
+        var actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
+            PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_STOP or
+            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
+        if (durationMs > 0) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
+        actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_NEXT // нет следующего — перемотка вперёд
+        session.setPlaybackState(PlaybackStateCompat.Builder()
+            .setActions(actions)
+            .setState(if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                mp.time.coerceAtLeast(0), if (playing) rate else 0f)
+            .build())
+        showNotification(playing)
+    }
+
+    private fun showNotification(playing: Boolean) {
+        val it = current() ?: return
+        val n: Notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.n_play)
+            .setContentTitle(it.name)
+            .setContentText(subtitleText().ifBlank { "Kino Player" })
+            .setContentIntent(openPlayerIntent())
+            .setDeleteIntent(action(A_CLOSE, 6))
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setOngoing(playing)
+            .addAction(R.drawable.n_prev, "Предыдущий", action(A_PREV, 1))
+            .addAction(R.drawable.n_rew, "−10 с", action(A_REW, 2))
+            .addAction(if (playing) R.drawable.n_pause else R.drawable.n_play, if (playing) "Пауза" else "Играть", action(A_TOGGLE, 3))
+            .addAction(R.drawable.n_fwd, "+30 с", action(A_FWD, 4))
+            .addAction(R.drawable.n_next, "Следующий", action(A_NEXT, 5))
+            .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
+                .setMediaSession(session.sessionToken)
+                .setShowActionsInCompactView(1, 2, 3))
+            .build()
+
+        if (!foreground) {
+            runCatching {
+                ServiceCompat.startForeground(this, NOTIF_ID, n,
+                    if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+                foreground = true
+            }
+        } else runCatching { NotificationManagerCompat.from(this).notify(NOTIF_ID, n) }
+    }
+
+    private fun closePfd() { runCatching { pfd?.close() }; pfd = null }
+
+    companion object {
+        const val CHANNEL = "player"
+        const val NOTIF_ID = 42
+        const val A_TOGGLE = "kino.toggle"
+        const val A_NEXT = "kino.next"
+        const val A_PREV = "kino.prev"
+        const val A_FWD = "kino.fwd"
+        const val A_REW = "kino.rew"
+        const val A_CLOSE = "kino.close"
+    }
+}

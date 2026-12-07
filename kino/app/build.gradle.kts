@@ -1,0 +1,60 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+}
+
+// Один ключ подписи для телефона (Code on the Go) и GitHub — иначе обновление не установится поверх.
+// keystore.properties (рядом с settings.gradle.kts): storeFile, storePassword, keyAlias, keyPassword.
+val keyProps = rootProject.file("keystore.properties").takeIf { it.exists() }?.let { f ->
+    Properties().apply { f.inputStream().use { load(it) } }
+}
+
+android {
+    namespace = "com.kino.app"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.kino.app"
+        minSdk = 21
+        targetSdk = 34
+        versionCode = 34
+        versionName = "3.31"
+        // телефоны (64-бит) и большинство ТВ-приставок (32-бит)
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
+    signingConfigs {
+        if (keyProps != null) create("kino") {
+            storeFile = rootProject.file(keyProps.getProperty("storeFile"))
+            storePassword = keyProps.getProperty("storePassword")
+            keyAlias = keyProps.getProperty("keyAlias")
+            keyPassword = keyProps.getProperty("keyPassword")
+        }
+    }
+
+    buildTypes {
+        val sign = if (keyProps != null) signingConfigs.getByName("kino") else signingConfigs.getByName("debug")
+        debug { signingConfig = sign }
+        release {
+            isMinifyEnabled = false
+            signingConfig = sign
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.12.0")
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("androidx.fragment:fragment-ktx:1.6.2")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("com.google.android.material:material:1.11.0")
+    implementation("androidx.leanback:leanback:1.0.0") // интерфейс Android TV
+    implementation("androidx.media:media:1.7.0") // MediaSession + уведомление-плеер
+    // VLC: почти все форматы видео/аудио/субтитров и сетевые протоколы
+    implementation("org.videolan.android:libvlc-all:3.7.6")
+}

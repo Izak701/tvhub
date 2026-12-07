@@ -1,0 +1,15 @@
+<resources>
+    <color name="bg">#0E0E10</color>
+    <color name="surface">#18181B</color>
+    <color name="surface2">#232327</color>
+    <color name="accent">#E5395A</color>
+    <color name="text">#F2F2F2</color>
+    <color name="text2">#9A9AA2</color>
+    <color name="gold">#FFC107</color>
+    <color name="green">#43C065</color>
+    <color name="status_watching">#43C065</color>
+    <color name="status_planned">#8E7CFF</color>
+    <color name="status_completed">#3DA5FF</color>
+    <color name="status_onhold">#FFB020</color>
+    <color name="status_dropped">#E5395A</color>
+</resources>

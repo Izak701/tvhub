@@ -1,0 +1,22 @@
+{
+  "app": "Kino", "version": 1,
+  "titles": [
+    {
+      "id": "demo-open-movies", "name": "Открытые мультфильмы Blender", "originalName": "Blender Open Movies",
+      "poster": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/BigBuckBunny.jpg",
+      "description": "Демо-сериал для проверки плеера: короткометражки Blender Foundation (свободная лицензия).",
+      "year": "2008", "genres": "Мультфильм, Демо", "isMovie": false, "status": "NONE",
+      "sources": [
+        { "id": "src-mp4", "name": "MP4", "referer": "", "episodes": [
+          { "name": "Big Buck Bunny", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4" },
+          { "name": "Elephants Dream", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4" },
+          { "name": "Sintel", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4" },
+          { "name": "Tears of Steel", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4" }
+        ]},
+        { "id": "src-hls", "name": "HLS", "referer": "", "episodes": [
+          { "name": "Big Buck Bunny (HLS)", "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" }
+        ]}
+      ]
+    }
+  ]
+}

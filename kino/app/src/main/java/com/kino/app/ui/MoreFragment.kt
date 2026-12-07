@@ -1,0 +1,1096 @@
+package com.kino.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.text.format.DateUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
+import androidx.fragment.app.Fragment
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.kino.app.R
+import com.kino.app.data.AdBlock
+import com.kino.app.data.Catalogs
+import com.kino.app.data.Formats
+import com.kino.app.data.ListStatus
+import com.kino.app.data.Repo
+import com.kino.app.data.Tmdb
+import java.io.File
+
+/**
+ * Настройки. Обычный режим — только понятные пункты.
+ * 10 нажатий на номер сборки внизу — режим разработчика с тонкими настройками.
+ */
+class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
+
+    private var root: LinearLayout? = null
+    private var taps = 0
+    private var lastTap = 0L
+    private var toast: Toast? = null
+
+    private val ctx get() = requireContext()
+    private val prefs get() = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private fun dev() = prefs.getBoolean("dev_mode", false)
+
+    // цвета иконок
+    private val cRed = Color.parseColor("#E5395A")
+    private val cOrange = Color.parseColor("#FF8A3D")
+    private val cPurple = Color.parseColor("#8E7CFF")
+    private val cBlue = Color.parseColor("#3DA5FF")
+    private val cGreen = Color.parseColor("#43C065")
+    private val cCyan = Color.parseColor("#26C6DA")
+    private val cYellow = Color.parseColor("#FFB020")
+    private val cGray = Color.parseColor("#6E6E78")
+    private val cDev = Color.parseColor("#7C4DFF")
+
+    private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@registerForActivityResult
+        runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(Repo.exportJson().toByteArray()) } }
+            .onSuccess { say("Копия сохранена") }.onFailure { say("Ошибка: ${it.message}") }
+    }
+
+    private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        val text = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+            .getOrElse { say("Не удалось прочитать файл"); return@registerForActivityResult }
+        MaterialAlertDialogBuilder(ctx).setTitle("Восстановить")
+            .setItems(arrayOf("Добавить к текущему каталогу", "Заменить всё")) { _, w ->
+                runCatching { Repo.importJson(text, merge = w == 0) }
+                    .onSuccess { say("Восстановлено тайтлов: $it"); build() }
+                    .onFailure { say("Неверный формат файла") }
+            }.show()
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        root = view.findViewById(R.id.root)
+        build()
+    }
+
+    override fun refresh() { if (isAdded && root != null) build() }
+
+    // =====================================================================
+    //                              ЭКРАН
+    // =====================================================================
+
+    private fun build() {
+        val r = root ?: return
+        r.removeAllViews()
+        AdBlock.flushStats()
+
+        r.addView(TextView(ctx).apply {
+            text = "Настройки"; textSize = 28f; setTypeface(typeface, Typeface.BOLD)
+            setTextColor(color(R.color.text)); setPadding(dp(4), dp(8), 0, dp(12))
+        })
+        statsCard(r)
+
+        // ---------- реклама ----------
+        section(r, "Защита от рекламы")
+        group(r).apply {
+            switchRow(this, R.drawable.ic_shield, cRed, "Блокировать рекламу",
+                "Баннеры, всплывающие окна, видеореклама", prefs.getBoolean("block", true)) {
+                prefs.edit().putBoolean("block", it).apply()
+            }
+            levelPicker(this)
+            val upd = row(this, R.drawable.ic_refresh, cBlue, "Обновить фильтры", filtersInfo())
+            upd.view.setOnClickListener { updateFilters(upd.sub) }
+            switchRow(this, R.drawable.ic_casino, cOrange, "Прятать казино и ставки",
+                "Баннеры букмекеров и онлайн-казино", AdBlock.layer(AdBlock.L_GAMBLING)) { AdBlock.setLayer(AdBlock.L_GAMBLING, it) }
+            switchRow(this, R.drawable.ic_block, cPurple, "Не пускать на чужие сайты",
+                "Рекламные переходы с открытой страницы", AdBlock.layer(AdBlock.L_REDIRECT)) { AdBlock.setLayer(AdBlock.L_REDIRECT, it) }
+        }
+
+        // ---------- сайты ----------
+        section(r, "Сайты")
+        group(r).apply {
+            val modes = listOf("orig" to "Оригинал", "dark" to "Тёмная тема", "app" to "Как в Kino", "video" to "Только видео")
+            fun cur() = modes.indexOfFirst { it.first == prefs.getString("webMode", "app") }.coerceAtLeast(0)
+            val m = row(this, R.drawable.ic_palette, cBlue, "Вид сайтов", modes[cur()].second)
+            m.view.setOnClickListener {
+                MaterialAlertDialogBuilder(ctx).setTitle("Вид сайтов")
+                    .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), cur()) { d, w ->
+                        prefs.edit().putString("webMode", modes[w].first).apply(); m.sub.text = modes[w].second; d.dismiss()
+                    }.show()
+            }
+        }
+
+        // ---------- каталог ----------
+        section(r, "Каталог")
+        group(r).apply {
+            val k = row(this, R.drawable.ic_image, cGreen, "Постеры и описания",
+                if (Tmdb.hasKey(ctx)) "TMDB подключён" else "Добавьте бесплатный ключ TMDB")
+            k.view.setOnClickListener { tmdbKeyDialog() }
+            switchRow(this, R.drawable.ic_movie, cGreen, "Дополнять новые тайтлы", "Постер, жанры и рейтинг подтянутся сами",
+                Tmdb.autoOnSave(ctx)) { prefs.edit().putBoolean("tmdb_auto", it).apply() }
+            row(this, R.drawable.ic_download, cGreen, "Заполнить весь каталог", "Найти данные для всех тайтлов").view.setOnClickListener {
+                MaterialAlertDialogBuilder(ctx).setTitle("Заполнить из TMDB")
+                    .setItems(arrayOf("Только незаполненные", "Все заново")) { _, w ->
+                        TmdbUi.fillAll(requireActivity(), overwrite = w == 1) { build() }
+                    }.show()
+            }
+            val n = Catalogs.urls(ctx).size
+            row(this, R.drawable.ic_link, cCyan, "Каталоги по ссылке", if (n == 0) "Не добавлены" else "Ссылок: $n")
+                .view.setOnClickListener { catalogsDialog() }
+        }
+
+        // ---------- домашний кинотеатр ----------
+        section(r, "Домашний кинотеатр")
+        group(r).apply {
+            row(this, R.drawable.ic_people, cYellow, "Смотреть вместе", "Подключиться к другому устройству с Kino в этой сети: то же видео, общая пауза")
+                .view.setOnClickListener {
+                    say("Ищу…")
+                    com.kino.app.player.Together.discover { hosts ->
+                        if (!isAdded) return@discover
+                        if (hosts.isEmpty()) {
+                            MaterialAlertDialogBuilder(ctx).setTitle("Никого не нашёл")
+                                .setMessage("На другом устройстве откройте видео в Kino → ⋮ → «Смотреть вместе…» → «Пригласить». Оба устройства должны быть в одной сети Wi‑Fi.")
+                                .setPositiveButton("ОК", null).show()
+                            return@discover
+                        }
+                        MaterialAlertDialogBuilder(ctx).setTitle("Присоединиться")
+                            .setItems(hosts.map { "${it.name} · ${it.title}" }.toTypedArray()) { _, w ->
+                                startActivity(android.content.Intent(ctx, PlayerActivity::class.java)
+                                    .putStringArrayListExtra("uris", arrayListOf<String>()).putStringArrayListExtra("names", arrayListOf<String>())
+                                    .putExtra("wt_host", hosts[w].ip.hostAddress))
+                            }.setNegativeButton("Отмена", null).show()
+                    }
+                }
+
+            val n = com.kino.app.ht.Ht.all(ctx).size
+            row(this, R.drawable.ic_audiotrack, cYellow, "Домашний кинотеатр",
+                when {
+                    com.kino.app.ht.HtSender.running -> "Включён · колонок на связи: ${com.kino.app.ht.HtSender.online.size}"
+                    com.kino.app.ht.HtSpeaker.running -> "Это устройство — колонка"
+                    n > 0 -> "Колонок: $n · калибровка и план комнаты"
+                    else -> "Несколько колонок по Wi‑Fi, калибровка микрофоном, план комнаты"
+                }).view.setOnClickListener { startActivity(android.content.Intent(ctx, com.kino.app.ht.HomeTheaterActivity::class.java)) }
+        }
+
+        // ---------- плеер ----------
+        section(r, "Плеер")
+        group(r).apply {
+            switchRow(this, R.drawable.ic_speed, cYellow, "Аппаратное декодирование",
+                "Выключите, если видео зелёное или идёт рывками", prefs.getBoolean("hw", true)) {
+                prefs.edit().putBoolean("hw", it).apply()
+            }
+            val qModes = listOf("best" to "Наилучшее", "ask" to "Спрашивать", "remember" to "Как в прошлый раз", "data" to "Экономия трафика")
+            fun qCur() = qModes.indexOfFirst { it.first == prefs.getString("quality_mode", "best") }.coerceAtLeast(0)
+            val q = row(this, R.drawable.ic_layers, cYellow, "Качество видео", qModes[qCur()].second)
+            q.view.setOnClickListener {
+                MaterialAlertDialogBuilder(ctx).setTitle("Качество видео")
+                    .setSingleChoiceItems(qModes.map { it.second }.toTypedArray(), qCur()) { d, w ->
+                        prefs.edit().putString("quality_mode", qModes[w].first).apply(); q.sub.text = qModes[w].second; d.dismiss()
+                    }.show()
+            }
+            switchRow(this, R.drawable.ic_history, cYellow, "Уведомлять о новых сериях",
+                "Сериалы, которые вы смотрели, проверяются раз в 12 часов (${com.kino.app.data.NewEpisodes.followed(ctx).size})",
+                prefs.getBoolean("ep_notify", true)) { prefs.edit().putBoolean("ep_notify", it).apply() }
+            switchRow(this, R.drawable.ic_speed, cYellow, "Автопропуск заставки",
+                "Если для сериала отмечен конец заставки (⋮ в плеере → «Отметить конец заставки»)",
+                prefs.getBoolean("intro_auto", false)) { prefs.edit().putBoolean("intro_auto", it).apply() }
+            if (!isTv(ctx)) switchRow(this, R.drawable.ic_tv, cYellow, "Картинка в картинке",
+                "Вышли на главный экран во время просмотра — видео в маленьком окне", prefs.getBoolean("pip", true)) { prefs.edit().putBoolean("pip", it).apply() }
+            switchRow(this, R.drawable.ic_tv, cYellow, "Подсветка за ТВ (Ambilight, ESP32)",
+                "Лента ColorMusic повторяет цвета картинки. IP ленты: ${prefs.getString("ambi_host", "").orEmpty().ifBlank { "все в сети" }}",
+                prefs.getBoolean("ambi_on", false)) { on ->
+                prefs.edit().putBoolean("ambi_on", on).apply()
+                if (on) input("IP ленты ESP32", "пусто — всем в сети", prefs.getString("ambi_host", "").orEmpty()) { v -> prefs.edit().putString("ambi_host", v.trim()).apply(); build() }
+            }
+            row(this, R.drawable.ic_edit, cYellow, "Субтитры: размер, цвет, фон", "Применится при следующем запуске видео").view.setOnClickListener { subtitleDialog() }
+            row(this, R.drawable.ic_speed, cYellow, "Регуляторы яркости и звука",
+                if (GestureCfg.on(ctx)) "Свайп у края экрана · толщина, размер и положение" else "Выключены")
+                .view.setOnClickListener { gestureDialog() }
+            row(this, R.drawable.ic_link, cYellow, "Открыть ссылку или поток", "http, HLS, DASH, rtsp, smb, ftp…")
+                .view.setOnClickListener { openUrlDialog(ctx) }
+        }
+
+        // ---------- главная ----------
+        section(r, "Главная")
+        group(r).apply {
+            val sel = com.kino.app.data.HomeRows.get(ctx)
+            val names = com.kino.app.data.HomeRows.ALL.filter { it.first in sel }.joinToString(", ") { it.second.substringBefore(" (") }
+            row(this, R.drawable.ic_home, cBlue, "Что показывать на главной", names.ifBlank { "Ничего" }).view.setOnClickListener {
+                val all = com.kino.app.data.HomeRows.ALL
+                val checked = all.map { it.first in com.kino.app.data.HomeRows.get(ctx) }.toBooleanArray()
+                MaterialAlertDialogBuilder(ctx).setTitle("Главная")
+                    .setMultiChoiceItems(all.map { it.second }.toTypedArray(), checked) { _, w, on -> checked[w] = on }
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Сохранить") { _, _ ->
+                        com.kino.app.data.HomeRows.set(ctx, all.filterIndexed { i, _ -> checked[i] }.map { it.first }.toSet())
+                        com.kino.app.data.News.load(ctx, force = true) {}
+                        build()
+                    }.show()
+            }
+            val modeNames = listOf("auto" to "Автоматически (${if (com.kino.app.ui.autoTv(ctx)) "телевизор" else "телефон"})",
+                "tv" to "Телевизор / проектор", "phone" to "Телефон / планшет")
+            val curMode = com.kino.app.ui.UiMode.get(ctx)
+            row(this, R.drawable.ic_tv, cBlue, "Режим интерфейса", modeNames.first { it.first == curMode }.second).view.setOnClickListener {
+                MaterialAlertDialogBuilder(ctx).setTitle("Режим интерфейса")
+                    .setSingleChoiceItems(modeNames.map { it.second }.toTypedArray(), modeNames.indexOfFirst { it.first == curMode }) { d, w ->
+                        d.dismiss()
+                        com.kino.app.ui.UiMode.set(ctx, modeNames[w].first)
+                        // перезапуск в выбранном виде
+                        val tv = com.kino.app.ui.isTv(ctx)
+                        startActivity(Intent(ctx, if (tv) com.kino.app.ui.tv.TvMainActivity::class.java else com.kino.app.ui.MainActivity::class.java)
+                            .putExtra("tab", "main").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                    }.show()
+            }
+            if (com.kino.app.ui.isTv(ctx)) {
+                val right = com.kino.app.ui.UiMode.railRight(ctx)
+                row(this, R.drawable.ic_menu, cBlue, "Меню на телевизоре", if (right) "Справа" else "Слева").view.setOnClickListener {
+                    MaterialAlertDialogBuilder(ctx).setTitle("Меню на телевизоре")
+                        .setSingleChoiceItems(arrayOf("Слева", "Справа"), if (right) 1 else 0) { d, w ->
+                            d.dismiss(); com.kino.app.ui.UiMode.setRailRight(ctx, w == 1); activity?.recreate()
+                        }.show()
+                }
+            }
+            if (!com.kino.app.data.Tmdb.hasKey(ctx)) row(this, R.drawable.ic_info, cBlue, "Новинки полнее с ключом TMDB",
+                "Без ключа — открытые топы iTunes и Shikimori: свежих фильмов там мало, названия бывают на английском", clickable = false)
+        }
+
+        // ---------- рамка выделения на сайтах ----------
+        group(r).apply {
+            val colors = listOf("Красная" to "#FF1744", "Жёлтая" to "#FFD600", "Зелёная" to "#00E676", "Голубая" to "#00B0FF",
+                "Розовая" to "#FF4081", "Белая" to "#FFFFFF", "Выключена" to "off")
+            val cur = prefs.getString("focus_color", "#FF1744")
+            val curName = colors.firstOrNull { it.second == cur }?.first ?: "Красная"
+            row(this, R.drawable.ic_tv, cRed, "Рамка выделения на сайтах", "$curName · видно, где сейчас пульт").view.setOnClickListener {
+                MaterialAlertDialogBuilder(ctx).setTitle("Цвет рамки")
+                    .setSingleChoiceItems(colors.map { it.first }.toTypedArray(), colors.indexOfFirst { it.second == cur }.coerceAtLeast(0)) { d, w ->
+                        prefs.edit().putString("focus_color", colors[w].second).apply(); d.dismiss(); build()
+                    }.show()
+            }
+        }
+
+        // ---------- профили ----------
+        section(r, "Профили")
+        group(r).apply {
+            val P = com.kino.app.data.Profiles
+            val cur = P.current()
+            row(this, R.drawable.ic_people, cBlue, "Сейчас: ${cur.emoji} ${cur.name}" + if (cur.kids) " (детский)" else "",
+                "Своя история и «Продолжить» у каждого · нажмите, чтобы сменить")
+                .view.setOnClickListener { ProfileUi.switchDialog(requireActivity()) { build() } }
+            if (!P.kids()) {
+                P.all().forEach { p ->
+                    row(this, R.drawable.ic_edit, cBlue, "${p.emoji}  ${p.name}", if (p.kids) "Детский" else if (p.id == "main") "Основной" else "Обычный")
+                        .view.setOnClickListener {
+                            val opts = if (p.id == "main") arrayOf("Переименовать") else arrayOf("Переименовать", "Удалить")
+                            MaterialAlertDialogBuilder(ctx).setTitle(p.name).setItems(opts) { _, w ->
+                                if (w == 0) input("Имя профиля", "", p.name) { n -> ProfileUi.pickEmoji(requireActivity()) { e -> P.rename(p.id, n.trim(), e); build() } }
+                                else confirm("Удалить профиль «${p.name}» и его историю?") { P.remove(p.id); build() }
+                            }.show()
+                        }
+                }
+                row(this, R.drawable.ic_add, cGreen, "Добавить профиль", null).view.setOnClickListener { ProfileUi.addDialog(requireActivity()) { build() } }
+                row(this, R.drawable.ic_shield, cRed, "PIN для выхода из детского профиля", if (P.pin().isBlank()) "Не задан" else "Задан")
+                    .view.setOnClickListener { input("PIN (цифры), пусто — без PIN", "1234", "") { v -> P.setPin(v.filter { it.isDigit() }); build() } }
+                row(this, R.drawable.ic_globe, cGreen, "Сайты для детского профиля",
+                    "${com.kino.app.data.Sites.all(ctx).count { P.kidsAllowed(it.url) }} разрешено").view.setOnClickListener {
+                    val sites = com.kino.app.data.Sites.all(ctx)
+                    val checked = sites.map { P.kidsAllowed(it.url) }.toBooleanArray()
+                    MaterialAlertDialogBuilder(ctx).setTitle("Разрешённые в детском профиле")
+                        .setMultiChoiceItems(sites.map { it.name }.toTypedArray(), checked) { _, w, on -> P.setKidsAllowed(sites[w].url, on) }
+                        .setPositiveButton("Готово") { _, _ -> build() }.show()
+                }
+            }
+        }
+
+        // ---------- аккаунты ----------
+        section(r, "Аккаунты")
+        group(r).apply {
+            val T = com.kino.app.data.TmdbAccount
+            when {
+                !com.kino.app.data.Tmdb.hasKey(ctx) -> row(this, R.drawable.ic_movie, cBlue, "TMDB",
+                    "Сначала добавьте ключ TMDB: «Каталог» → «Постеры и описания»", clickable = false)
+                !T.signedIn(ctx) -> row(this, R.drawable.ic_movie, cBlue, "TMDB — войти",
+                    "«Буду смотреть» и избранное на главной").view.setOnClickListener { tmdbLogin() }
+                else -> row(this, R.drawable.ic_check, cGreen, "TMDB: ${T.user(ctx)}", "Нажмите, чтобы выйти").view.setOnClickListener {
+                    confirm("Выйти из TMDB?") { T.signOut(ctx); build() }
+                }
+            }
+            val K = com.kino.app.data.Trakt
+            when {
+                K.clientId(ctx).isBlank() -> row(this, R.drawable.ic_history, cBlue, "Trakt — подключить",
+                    "История со всех площадок; Kino сам отмечает просмотренное").view.setOnClickListener { traktSetup() }
+                !K.signedIn(ctx) -> row(this, R.drawable.ic_history, cBlue, "Trakt — войти", "Код на экране → trakt.tv/activate").view.setOnClickListener { traktLogin() }
+                else -> {
+                    row(this, R.drawable.ic_check, cGreen, "Trakt: ${K.user(ctx).ifBlank { "вход выполнен" }}", "Нажмите, чтобы выйти").view.setOnClickListener {
+                        confirm("Выйти из Trakt?") { K.signOut(ctx); build() }
+                    }
+                    switchRow(this, R.drawable.ic_history, cBlue, "Отмечать просмотренное в Trakt", "Досмотрели больше 80 %",
+                        K.scrobble(ctx)) { K.setScrobble(ctx, it) }
+                }
+            }
+        }
+
+        // ---------- синхронизация и резервная копия ----------
+        section(r, "Синхронизация и резервная копия")
+        group(r).apply {
+            val S = com.kino.app.data.Sync
+            val C = com.kino.app.data.Cloud
+            val V = com.kino.app.data.Vault
+            val CP = com.kino.app.data.CloudProvider
+            val grants = CP.granted(ctx)
+            if (grants.isNotEmpty()) row(this, R.drawable.ic_people, cBlue, "Доступ других приложений",
+                grants.joinToString { CP.FAMILY[it] ?: it } + " · сохраняют настройки через Kino").view.setOnClickListener {
+                val list = grants.toList()
+                MaterialAlertDialogBuilder(ctx).setTitle("Отозвать доступ")
+                    .setItems(list.map { CP.FAMILY[it] ?: it }.toTypedArray()) { _, w -> CP.revoke(ctx, list[w]); build() }
+                    .setNegativeButton("Закрыть", null).show()
+            }
+            val main = S.isMain() && V.has(ctx)
+            val extra = !S.isMain() && V.has(ctx)
+            val last = C.lastSync()
+            val status = C.lastError().ifBlank {
+                if (last > 0) "Синхронизировано " + DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                else "Ещё не синхронизировано"
+            }
+            when {
+                main -> {
+                    row(this, R.drawable.ic_shield, cGreen, "Главное устройство · «${S.name()}»",
+                        "Шифрование AES‑256 · ключ ${V.fingerprint(ctx)} · $status", clickable = false)
+                    if (!C.signedIn()) row(this, R.drawable.ic_upload, cBlue, "Войти через GitHub",
+                        "Нужно для обмена через интернет").view.setOnClickListener { cloudLogin() }
+                    row(this, R.drawable.ic_tv, cBlue, "Добавить устройство (ТВ, проектор)",
+                        "Выберите его — на его экране появится PIN").view.setOnClickListener { pairSend() }
+                }
+                extra -> row(this, R.drawable.ic_shield, cGreen,
+                    "Подключено к «${S.mainName().ifBlank { "главному устройству" }}»",
+                    "Шифрование AES‑256 · ключ ${V.fingerprint(ctx)} · $status", clickable = false)
+                else -> {
+                    row(this, R.drawable.ic_upload, cBlue, "Сделать это устройство главным",
+                        "Вход через GitHub: копия онлайн, обмен через интернет").view.setOnClickListener { cloudLogin() }
+                    row(this, R.drawable.ic_tv, cBlue, "Подключить к главному устройству",
+                        "Для ТВ и проектора: покажет PIN для телефона").view.setOnClickListener { PairUi.showPin(requireActivity()) { if (isAdded) build() } }
+                }
+            }
+            if (main || extra) {
+                val sr = row(this, R.drawable.ic_refresh, cBlue, "Синхронизировать сейчас", "Через интернет и по Wi‑Fi")
+                sr.view.setOnClickListener {
+                    sr.sub.text = "Синхронизация…"
+                    Thread {
+                        val res = runCatching { if (C.signedIn()) C.sync(); Unit }
+                        val lan = runCatching { S.syncAll() + (if (S.isMain()) S.pushFull() else emptyList()) }.getOrDefault(emptyList())
+                        activity?.runOnUiThread {
+                            if (!isAdded) return@runOnUiThread
+                            if (res.isFailure) sr.sub.text = "Ошибка: " + C.lastError().ifBlank { res.exceptionOrNull()?.message.orEmpty() }
+                            else { say("Готово" + if (lan.isNotEmpty()) " · по Wi‑Fi: " + lan.distinct().joinToString(", ") else ""); build() }
+                        }
+                    }.start()
+                }
+            }
+            row(this, R.drawable.ic_edit, cBlue, "Имя устройства", S.name()).view.setOnClickListener {
+                input("Имя устройства", "Например: Проектор", S.name()) { v -> prefs.edit().putString("sync_name", v.trim()).apply(); build() }
+            }
+            switchRow(this, R.drawable.ic_tv, cBlue, "Обмен по Wi‑Fi", "Быстрее в одной сети и «Продолжить на другом устройстве»",
+                S.enabled(ctx)) { S.setEnabled(it) }
+            row(this, R.drawable.ic_upload, cBlue, "Резервная копия в файл", "Каталог, закладки и прогресс")
+                .view.setOnClickListener { exportLauncher.launch("kino-backup.json") }
+            row(this, R.drawable.ic_download, cBlue, "Восстановить из файла", null)
+                .view.setOnClickListener { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+            if (main && C.signedIn()) row(this, R.drawable.ic_delete, cRed, "Выйти из GitHub", "Обмен через интернет остановится").view.setOnClickListener {
+                confirm("Выйти из GitHub?") { C.signOut(); build() }
+            }
+            if (extra) row(this, R.drawable.ic_delete, cRed, "Отключиться от главного устройства", "Данные на этом устройстве останутся")
+                .view.setOnClickListener { confirm("Отключиться от главного устройства?") { S.unpair(); build() } }
+        }
+
+        // ---------- обновления ----------
+        section(r, "Обновления")
+        group(r).apply {
+            val at = com.kino.app.data.Updater.lastCheck(ctx)
+            val u = row(this, R.drawable.ic_refresh, cGreen, "Проверить обновления",
+                "Версия ${com.kino.app.data.Updater.currentName(ctx)}" +
+                    if (at > 0) " · проверено " + DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) else "")
+            u.view.setOnClickListener { com.kino.app.data.Updater.check(requireActivity(), manual = true) { if (isAdded) build() } }
+            switchRow(this, R.drawable.ic_download, cGreen, "Проверять автоматически", "При запуске, через GitHub",
+                com.kino.app.data.Updater.auto(ctx)) { prefs.edit().putBoolean("upd_auto", it).apply() }
+        }
+
+        // ---------- справка ----------
+        section(r, "Справка")
+        group(r).apply {
+            row(this, R.drawable.ic_info, cGray, "Как добавлять ссылки", null).view.setOnClickListener { info("Как добавлять ссылки", HELP) }
+            row(this, R.drawable.ic_list, cGray, "Форматы и кодеки", null).view.setOnClickListener { info("Форматы", formats()) }
+        }
+
+        if (dev()) devSection(r)
+        footer(r)
+    }
+
+    // ---------------- статистика ----------------
+
+    private fun statsCard(r: LinearLayout) {
+        val all = Repo.titles
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        fun tile(value: String, label: String, accent: Int) = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_group)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            addView(TextView(ctx).apply {
+                text = value; textSize = 24f; setTypeface(typeface, Typeface.BOLD); setTextColor(accent)
+                maxLines = 1
+            })
+            addView(TextView(ctx).apply { text = label; textSize = 12f; setTextColor(color(R.color.text2)) })
+        }
+        val tiles = listOf(
+            tile("${all.size}", "в каталоге", color(R.color.text)),
+            tile("${all.sumOf { Repo.watchedCount(it) }}", "серий просмотрено", cGreen),
+            tile(short(AdBlock.totalBlocked()), "реклам скрыто", cRed)
+        )
+        tiles.forEachIndexed { i, t ->
+            box.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (i > 0) marginStart = dp(8)
+            })
+        }
+        r.addView(box)
+        val watching = all.count { it.status == ListStatus.WATCHING }
+        val planned = all.count { it.status == ListStatus.PLANNED }
+        if (watching + planned > 0) r.addView(TextView(ctx).apply {
+            text = "Смотрю: $watching   ·   В планах: $planned   ·   Просмотрено: ${all.count { it.status == ListStatus.COMPLETED }}"
+            textSize = 13f; setTextColor(color(R.color.text2)); setPadding(dp(6), dp(10), 0, 0)
+        })
+    }
+
+    private fun short(n: Long) = when {
+        n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0)
+        n >= 10_000 -> "${n / 1000}K"
+        else -> "$n"
+    }
+
+    // ---------------- уровень защиты ----------------
+
+    private val levelDesc = listOf(
+        "Только рекламные домены. Сайты не ломаются.",
+        "Плюс скрытие баннеров, липкие и казино-баннеры. Рекомендуется.",
+        "Плюс большие списки и трекеры. Иногда может спрятать лишнее."
+    )
+
+    private fun levelPicker(g: LinearLayout) {
+        val wrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(12))
+        }
+        wrap.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(iconTile(R.drawable.ic_layers, cRed))
+            addView(TextView(ctx).apply {
+                text = "Уровень защиты"; textSize = 16f; setTextColor(color(R.color.text))
+                setPadding(dp(14), 0, 0, 0)
+            })
+        })
+        val desc = TextView(ctx).apply { textSize = 13f; setTextColor(color(R.color.text2)); setPadding(dp(4), dp(8), 0, 0) }
+        val seg = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_segment)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        val items = AdBlock.LEVELS.mapIndexed { i, name ->
+            TextView(ctx).apply {
+                text = name; gravity = Gravity.CENTER; textSize = 14f
+                setTextColor(Color.WHITE)
+                background = ContextCompat.getDrawable(ctx, R.drawable.bg_segment_item)
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                isFocusable = true; isClickable = true
+            }.also { seg.addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
+        }
+        fun select(l: Int) {
+            items.forEachIndexed { i, v -> v.isSelected = i == l; v.setTypeface(null, if (i == l) Typeface.BOLD else Typeface.NORMAL) }
+            desc.text = levelDesc[l]
+        }
+        select(AdBlock.level())
+        items.forEachIndexed { i, v ->
+            v.setOnClickListener {
+                if (AdBlock.level() == i) return@setOnClickListener
+                AdBlock.setLevel(i); select(i)
+                say("Загружаю фильтры…")
+                AdBlock.update(ctx) { msg -> if (isAdded) { say(msg.lines().first()); build() } }
+            }
+        }
+        wrap.addView(seg, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        wrap.addView(desc)
+        g.addView(wrap)
+    }
+
+    private fun filtersInfo(): String {
+        val at = AdBlock.lastUpdate()
+        val n = "%,d".format(AdBlock.count()).replace(',', ' ').replace(' ', ' ')
+        return if (at == 0L) "Ещё не загружены" else "Правил: $n · " +
+            DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+    }
+
+    private fun updateFilters(sub: TextView) {
+        sub.text = "Загрузка…"
+        AdBlock.update(ctx) { msg -> if (isAdded) { sub.text = filtersInfo(); if (msg.contains("Не загрузились")) info("Фильтры", msg) } }
+    }
+
+    // ---------------- диалоги ----------------
+
+    // ---------- TMDB: вход через подтверждение на сайте ----------
+
+    private fun tmdbLogin() {
+        Thread {
+            val r = runCatching { com.kino.app.data.TmdbAccount.begin(ctx) }
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                r.onFailure { Toast.makeText(ctx, "TMDB: ${it.message}", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                val url = r.getOrThrow().second
+                MaterialAlertDialogBuilder(ctx).setTitle("Вход в TMDB")
+                    .setMessage("1. «Открыть TMDB» — войдите и нажмите «Approve» (Разрешить).\n2. Вернитесь сюда и нажмите «Готово».")
+                    .setNeutralButton("Открыть TMDB") { _, _ ->
+                        startActivity(android.content.Intent(ctx, WebPlayerActivity::class.java).putExtra("url", url))
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Готово") { _, _ -> tmdbFinish() }
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun tmdbFinish() {
+        Thread {
+            val r = runCatching { com.kino.app.data.TmdbAccount.finish(ctx) }
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                Toast.makeText(ctx, r.fold({ "TMDB: вход выполнен ($it)" }, { "Не получилось: ${it.message}. Нажали «Approve» на сайте?" }), Toast.LENGTH_LONG).show()
+                if (r.isSuccess) com.kino.app.data.Accounts.load(ctx, force = true) {}
+                build()
+            }
+        }.start()
+    }
+
+    // ---------- Trakt: своё приложение + вход по коду ----------
+
+    private fun traktSetup() {
+        MaterialAlertDialogBuilder(ctx).setTitle("Подключить Trakt")
+            .setMessage("Один раз, бесплатно:\n" +
+                "1. Зарегистрируйтесь на trakt.tv.\n" +
+                "2. Откройте trakt.tv/oauth/applications/new.\n" +
+                "3. Name — Kino, Redirect uri — urn:ietf:wg:oauth:2.0:oob, остальное можно не заполнять. «Save App».\n" +
+                "4. Скопируйте Client ID и Client Secret и вставьте сюда.")
+            .setNeutralButton("Открыть Trakt") { _, _ ->
+                startActivity(android.content.Intent(ctx, WebPlayerActivity::class.java).putExtra("url", "https://trakt.tv/oauth/applications/new"))
+            }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Ввести ключи") { _, _ ->
+                input("Client ID", "длинная строка из букв и цифр", "", ok = "Далее") { id ->
+                    input("Client Secret", "длинная строка из букв и цифр", "", ok = "Сохранить") { sec ->
+                        com.kino.app.data.Trakt.setApp(ctx, id, sec)
+                        build(); traktLogin()
+                    }
+                }
+            }.show()
+    }
+
+    private fun traktLogin() {
+        val K = com.kino.app.data.Trakt
+        Thread {
+            val r = runCatching { K.deviceCode(ctx) }
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                val code = r.getOrElse { Toast.makeText(ctx, "Trakt: ${it.message}", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                val big = TextView(ctx).apply {
+                    text = code.user; textSize = 38f; letterSpacing = 0.15f; gravity = Gravity.CENTER
+                    setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE); setPadding(0, dp(12), 0, dp(4))
+                }
+                val dlg = MaterialAlertDialogBuilder(ctx).setTitle("Вход в Trakt")
+                    .setMessage("На телефоне или компьютере откройте ${code.url.removePrefix("https://")} и введите код:")
+                    .setView(big)
+                    .setNegativeButton("Отмена", null).show()
+                // ждём, пока введут код
+                Thread {
+                    val until = System.currentTimeMillis() + code.expires * 1000L
+                    var result: Result<Boolean> = Result.success(false)
+                    while (dlg.isShowing && System.currentTimeMillis() < until) {
+                        Thread.sleep(code.interval * 1000L)
+                        result = runCatching { K.poll(ctx, code) }
+                        if (result.isFailure || result.getOrNull() == true) break
+                    }
+                    activity?.runOnUiThread {
+                        if (!isAdded) return@runOnUiThread
+                        if (result.getOrNull() == true) {
+                            dlg.dismiss()
+                            Toast.makeText(ctx, "Trakt: вход выполнен", Toast.LENGTH_LONG).show()
+                            com.kino.app.data.Accounts.load(ctx, force = true) {}
+                            build()
+                        } else if (result.isFailure && dlg.isShowing) {
+                            dlg.dismiss()
+                            Toast.makeText(ctx, "Trakt: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
+            }
+        }.start()
+    }
+
+    private fun subtitleDialog() {
+        val sizes = arrayOf("Авто", "Мелкие", "Обычные", "Крупные", "Очень крупные")
+        val sizeVals = intArrayOf(0, 20, 16, 12, 8)
+        val colors = arrayOf("Белые", "Жёлтые", "Голубые", "Зелёные")
+        val colorVals = intArrayOf(0xFFFFFF, 0xFFEB3B, 0x80D8FF, 0xB9F6CA)
+        MaterialAlertDialogBuilder(ctx).setTitle("Размер субтитров")
+            .setSingleChoiceItems(sizes, sizeVals.indexOf(prefs.getInt("sub_size", 0)).coerceAtLeast(0)) { d, w ->
+                prefs.edit().putInt("sub_size", sizeVals[w]).apply(); d.dismiss()
+                MaterialAlertDialogBuilder(ctx).setTitle("Цвет субтитров")
+                    .setSingleChoiceItems(colors, colorVals.indexOf(prefs.getInt("sub_color", 0xFFFFFF)).coerceAtLeast(0)) { d2, c ->
+                        prefs.edit().putInt("sub_color", colorVals[c]).apply(); d2.dismiss()
+                        MaterialAlertDialogBuilder(ctx).setTitle("Тёмная подложка под текстом?")
+                            .setPositiveButton("Да") { _, _ -> prefs.edit().putBoolean("sub_bg", true).apply() }
+                            .setNegativeButton("Нет") { _, _ -> prefs.edit().putBoolean("sub_bg", false).apply() }.show()
+                    }.show()
+            }.show()
+    }
+
+    /** Настройка регуляторов яркости и громкости в плеере. */
+    private fun gestureDialog() {
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0) }
+        val on = android.widget.CheckBox(ctx).apply { text = "Включены (свайп вверх/вниз у края)"; isChecked = GestureCfg.on(ctx) }
+        val swap = android.widget.CheckBox(ctx).apply { text = "Яркость справа, громкость слева"; isChecked = GestureCfg.swap(ctx) }
+        box.addView(on); box.addView(swap)
+        fun slider(title: String, key: String, min: Int, max: Int, cur: Int, unit: String) {
+            val label = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 14f; setPadding(0, dp(12), 0, 0) }
+            val sb = android.widget.SeekBar(ctx).apply { this.max = max - min; progress = cur - min }
+            fun upd() { label.text = "$title: ${sb.progress + min}$unit" }
+            upd()
+            sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: android.widget.SeekBar, p: Int, u: Boolean) { upd(); GestureCfg.set(ctx, key, p + min) }
+                override fun onStartTrackingTouch(s: android.widget.SeekBar) {}
+                override fun onStopTrackingTouch(s: android.widget.SeekBar) {}
+            })
+            box.addView(label); box.addView(sb)
+        }
+        slider("Толщина полосы", "g_w", 4, 28, GestureCfg.width(ctx), " dp")
+        slider("Высота", "g_h", 20, 85, GestureCfg.height(ctx), " % экрана")
+        slider("Отступ от края", "g_edge", 0, 160, GestureCfg.edge(ctx), " dp")
+        slider("Положение (0 — верх, 100 — низ)", "g_vpos", 0, 100, GestureCfg.vpos(ctx), "")
+        slider("Зона свайпа у края", "g_zone", 10, 50, GestureCfg.zone(ctx), " % ширины")
+        val scroll = android.widget.ScrollView(ctx).apply { addView(box) }
+        MaterialAlertDialogBuilder(ctx).setTitle("Регуляторы яркости и звука").setView(scroll)
+            .setNeutralButton("Сбросить") { _, _ -> GestureCfg.reset(ctx); build() }
+            .setPositiveButton("Готово") { _, _ ->
+                GestureCfg.setBool(ctx, "g_on", on.isChecked); GestureCfg.setBool(ctx, "g_swap", swap.isChecked); build()
+            }.show()
+    }
+
+    private fun confirm(title: String, ok: () -> Unit) {
+        MaterialAlertDialogBuilder(ctx).setTitle(title).setNegativeButton("Отмена", null).setPositiveButton("Да") { _, _ -> ok() }.show()
+    }
+
+    // ---------- сопряжение устройств по PIN ----------
+
+    /** Телефон: выбрать устройство и ввести PIN с его экрана. */
+    private fun pairSend() {
+        val S = com.kino.app.data.Sync
+        Toast.makeText(ctx, "Ищу устройства с Kino…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val list = runCatching { S.discover() }.getOrDefault(emptyList())
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                if (list.isEmpty()) {
+                    MaterialAlertDialogBuilder(ctx).setTitle("Устройства не найдены")
+                        .setMessage("Откройте Kino на ТВ или проекторе. Оба устройства должны быть в одной Wi‑Fi сети (только для первого подключения), «Обмен по Wi‑Fi» включён.")
+                        .setPositiveButton("ОК", null).show()
+                    return@runOnUiThread
+                }
+                MaterialAlertDialogBuilder(ctx).setTitle("Какое устройство добавить?")
+                    .setItems(list.map { it.name }.toTypedArray()) { _, w ->
+                        val d = list[w]
+                        // просим ТВ показать PIN, затем спрашиваем его здесь
+                        Thread {
+                            val req = runCatching { S.requestPin(d) }
+                            activity?.runOnUiThread {
+                                if (!isAdded) return@runOnUiThread
+                                req.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                                askPin(d)
+                            }
+                        }.start()
+                    }.show()
+            }
+        }.start()
+    }
+
+    private fun askPin(d: com.kino.app.data.Sync.Device) {
+        val S = com.kino.app.data.Sync
+                        input("PIN с экрана «${d.name}»", "6 цифр", "", ok = "Подключить") { pin ->
+                            Thread {
+                                val r = runCatching { S.pair(d, pin.replace(" ", "")) }
+                                activity?.runOnUiThread {
+                                    if (!isAdded) return@runOnUiThread
+                                    Toast.makeText(ctx, r.fold({ "«${d.name}» подключено ✓" }, { "Не получилось: ${it.message}" }), Toast.LENGTH_LONG).show()
+                                    build()
+                                }
+                            }.start()
+                        }
+    }
+
+    private fun cloudLogin() {
+        val url = "https://github.com/settings/tokens/new?scopes=gist&description=Kino%20sync"
+        MaterialAlertDialogBuilder(ctx).setTitle("Вход через GitHub")
+            .setMessage("1. Нажмите «Открыть GitHub» и войдите.\n" +
+                "2. Срок (Expiration) — «No expiration», галочка «gist» уже стоит.\n" +
+                "3. Внизу «Generate token», скопируйте токен (ghp_…).\n" +
+                "4. Вернитесь и нажмите «Ввести токен».\n\n" +
+                "Токен хранится только на этом устройстве. Копия — в вашем приватном Gist «tvhub-sync».")
+            .setNeutralButton("Открыть GitHub") { _, _ ->
+                runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+            }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Ввести токен") { _, _ ->
+                input("Токен GitHub", "ghp_…", "", help = "Вставьте скопированный токен", ok = "Войти") { tok ->
+                    if (tok.isBlank()) return@input
+                    Toast.makeText(ctx, "Проверяю…", Toast.LENGTH_SHORT).show()
+                    Thread {
+                        val res = runCatching { com.kino.app.data.Cloud.signIn(tok) }
+                        activity?.runOnUiThread {
+                            if (!isAdded) return@runOnUiThread
+                            Toast.makeText(ctx, res.fold({ "Вход выполнен: $it" }, { "Не получилось: ${it.message}" }), Toast.LENGTH_LONG).show()
+                            build()
+                        }
+                    }.start()
+                }
+            }.show()
+    }
+
+    private fun input(title: String, hint: String, value: String, multiline: Boolean = false, help: String? = null,
+                      ok: String = "Сохранить", onOk: (String) -> Unit) {
+        val e = EditText(ctx).apply {
+            this.hint = hint; setText(value)
+            inputType = if (multiline) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_VARIATION_URI
+                else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            if (multiline) { minLines = 3; maxLines = 8; gravity = Gravity.TOP } else isSingleLine = true
+        }
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(6), dp(22), 0)
+            help?.let { addView(TextView(ctx).apply { text = it; textSize = 13f; setTextColor(color(R.color.text2)); setPadding(0, 0, 0, dp(8)) }) }
+            addView(e)
+        }
+        MaterialAlertDialogBuilder(ctx).setTitle(title).setView(box)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton(ok) { _, _ -> onOk(e.text.toString().trim()) }.show()
+    }
+
+    private fun info(title: String, text: String) =
+        MaterialAlertDialogBuilder(ctx).setTitle(title).setMessage(text).setPositiveButton("Понятно", null).show()
+
+    private fun tmdbKeyDialog() = input("Ключ TMDB", "API Key или Read Access Token", Tmdb.key(ctx),
+        help = "Бесплатно: themoviedb.org → войти → Настройки → API → создать ключ. Скопируйте его сюда.") { k ->
+        prefs.edit().putString("tmdb_key", k).apply()
+        say(if (k.isEmpty()) "Ключ удалён" else "Ключ сохранён"); build()
+    }
+
+    private fun catalogsDialog() = input("Каталоги по ссылке", "https://…/catalog.json", Catalogs.urls(ctx).joinToString("\n"),
+        multiline = true, help = "JSON (формат Kino) или M3U — по одной ссылке в строке. Тайтлы добавятся и будут обновляться сами.",
+        ok = "Сохранить и обновить") { text ->
+        Catalogs.setUrls(ctx, text)
+        say("Обновляю каталоги…")
+        Catalogs.update(ctx) { msg -> if (isAdded) { say(msg); build() } }
+    }
+
+    private fun formats() = buildString {
+        append("Видео: ${Formats.video.sorted().joinToString(", ")}\n\n")
+        append("Аудио: ${Formats.audio.sorted().joinToString(", ")}\n\n")
+        append("Плейлисты: ${Formats.playlist.sorted().joinToString(", ")}\n\n")
+        append("Субтитры: ${Formats.subtitles.sorted().joinToString(", ")} + встроенные (MKV/MP4/TS)\n\n")
+        append("Потоки: http(s), HLS, DASH, rtsp, rtmp, rtp, udp, mms, smb, ftp, sftp\n\n")
+        append("Кодеки: H.264/H.265/AV1/VP8/VP9/MPEG-2/4, DivX/XviD, WMV, RealVideo, ProRes; AAC, AC3/E-AC3, DTS, TrueHD, FLAC, ALAC, Opus, Vorbis, WMA и др.")
+    }
+
+    // ---------------- режим разработчика ----------------
+
+    private fun devSection(r: LinearLayout) {
+        section(r, "Для разработчика", cDev)
+        group(r).apply {
+            val rt = Runtime.getRuntime()
+            row(this, R.drawable.ic_code, cDev, "Устройство",
+                "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+                    "ТВ: ${if (isTv(ctx)) "да" else "нет"} · память ${(rt.totalMemory() - rt.freeMemory()) shr 20} / ${rt.maxMemory() shr 20} МБ",
+                clickable = false)
+        }
+
+        subTitle(r, "Слои блокировки")
+        group(r).apply {
+            switchRow(this, R.drawable.ic_shield, cDev, "Сеть: домены", "Запросы к рекламным серверам", AdBlock.layer(AdBlock.L_NET)) { AdBlock.setLayer(AdBlock.L_NET, it) }
+            switchRow(this, R.drawable.ic_link, cDev, "Адреса", "VAST, prebid, пути вида /ads/", AdBlock.layer(AdBlock.L_PATHS)) { AdBlock.setLayer(AdBlock.L_PATHS, it) }
+            switchRow(this, R.drawable.ic_palette, cDev, "Косметика (CSS)", "Скрытие блоков по правилам ##", AdBlock.layer(AdBlock.L_COSMETIC)) { AdBlock.setLayer(AdBlock.L_COSMETIC, it) }
+            switchRow(this, R.drawable.ic_layers, cDev, "Умная защита", "Оверлеи, липкие баннеры, прозрачные ловушки", AdBlock.layer(AdBlock.L_SMART)) { AdBlock.setLayer(AdBlock.L_SMART, it) }
+            switchRow(this, R.drawable.ic_block, cDev, "Всплывающие окна", "window.open, поп-андеры, _blank на чужие сайты", AdBlock.layer(AdBlock.L_POPUPS)) { AdBlock.setLayer(AdBlock.L_POPUPS, it) }
+        }
+
+        subTitle(r, "Фильтры")
+        group(r).apply {
+            val on = AdBlock.enabledIds()
+            row(this, R.drawable.ic_list, cDev, "Списки фильтров", "Включено ${AdBlock.CATALOG.count { it.id in on }} из ${AdBlock.CATALOG.size}")
+                .view.setOnClickListener { listsDialog() }
+            val custom = AdBlock.customLists()
+            row(this, R.drawable.ic_add, cDev, "Свои списки", if (custom.isEmpty()) "hosts или AdBlock, по ссылке в строке" else "Ссылок: ${custom.size}")
+                .view.setOnClickListener {
+                    input("Свои списки фильтров", "https://…", custom.joinToString("\n"), multiline = true,
+                        help = "Форматы: hosts, домены, AdBlock (||домен^, ##селектор).", ok = "Сохранить и загрузить") {
+                        AdBlock.setCustomLists(it); say("Загружаю…")
+                        AdBlock.update(ctx) { m -> if (isAdded) { info("Фильтры", m); build() } }
+                    }
+                }
+            row(this, R.drawable.ic_history, cDev, "Журнал блокировок", "За эту сессию: ${AdBlock.sessionBlocked}")
+                .view.setOnClickListener {
+                    val l = synchronized(AdBlock.log) { AdBlock.log.toList() }
+                    info("Последние блокировки", if (l.isEmpty()) "Пока пусто — откройте сайт во встроенном браузере." else l.take(100).joinToString("\n"))
+                }
+            row(this, R.drawable.ic_refresh, cDev, "Сбросить настройки сайтов", "Блокировка, вид и скрытые элементы для каждого сайта")
+                .view.setOnClickListener {
+                    val e = prefs.edit()
+                    prefs.all.keys.filter { it.startsWith("block:") || it.startsWith("mode:") || it.startsWith("hide:") }.forEach { e.remove(it) }
+                    e.apply(); say("Сброшено")
+                }
+        }
+
+        subTitle(r, "TMDB")
+        group(r).apply {
+            val api = row(this, R.drawable.ic_key, cDev, "Адрес API", prefs.getString("tmdb_api", "").orEmpty().ifBlank { Tmdb.DEFAULT_API })
+            api.view.setOnClickListener {
+                input("Адрес API TMDB", Tmdb.DEFAULT_API, prefs.getString("tmdb_api", "").orEmpty(), help = "Пусто — официальный. Можно указать зеркало/прокси.") {
+                    prefs.edit().putString("tmdb_api", it).apply(); build()
+                }
+            }
+            val img = row(this, R.drawable.ic_image, cDev, "Адрес картинок", prefs.getString("tmdb_img", "").orEmpty().ifBlank { Tmdb.DEFAULT_IMG })
+            img.view.setOnClickListener {
+                input("Адрес картинок TMDB", Tmdb.DEFAULT_IMG, prefs.getString("tmdb_img", "").orEmpty()) {
+                    prefs.edit().putString("tmdb_img", it).apply(); build()
+                }
+            }
+            row(this, R.drawable.ic_globe, cDev, "Язык описаний", Tmdb.lang(ctx)).view.setOnClickListener {
+                input("Язык TMDB", "ru-RU", Tmdb.lang(ctx), help = "Например: ru-RU, uk-UA, en-US") {
+                    prefs.edit().putString("tmdb_lang", it.ifBlank { "ru-RU" }).apply(); build()
+                }
+            }
+        }
+
+        subTitle(r, "Обновления")
+        group(r).apply {
+            row(this, R.drawable.ic_link, cDev, "Файл обновления", com.kino.app.data.Updater.manifestUrl(ctx)).view.setOnClickListener {
+                input("Файл обновления (JSON)", com.kino.app.data.Updater.DEFAULT_MANIFEST, prefs.getString("upd_url", "").orEmpty(),
+                    help = "Общий updates.json (запись pkg = com.kino.app) или свой JSON. Пусто — tvhub/updates.json.") {
+                    prefs.edit().putString("upd_url", it).apply(); build()
+                }
+            }
+            row(this, R.drawable.ic_code, cDev, "Репозиторий GitHub", com.kino.app.data.Updater.repo(ctx)).view.setOnClickListener {
+                input("Репозиторий (владелец/имя)", com.kino.app.data.Updater.DEFAULT_REPO, prefs.getString("upd_repo", "").orEmpty(),
+                    help = "Если файла обновления нет — ищется .apk с «kino» в имени среди релизов.") {
+                    prefs.edit().putString("upd_repo", it).apply(); build()
+                }
+            }
+            row(this, R.drawable.ic_delete, cDev, "Сбросить «пропущенную» версию", prefs.getString("upd_skip", "").orEmpty().ifBlank { "нет" })
+                .view.setOnClickListener { prefs.edit().remove("upd_skip").apply(); build() }
+        }
+
+        subTitle(r, "Прочее")
+        group(r).apply {
+            row(this, R.drawable.ic_delete, cDev, "Очистить кэш постеров", cacheSize()).view.setOnClickListener {
+                File(ctx.cacheDir, "img").listFiles()?.forEach { it.delete() }
+                say("Кэш очищен"); build()
+            }
+            row(this, R.drawable.ic_tv, cDev, "Открыть ТВ-интерфейс", "Главный экран для Android TV")
+                .view.setOnClickListener { startActivity(Intent(ctx, com.kino.app.ui.tv.TvMainActivity::class.java)) }
+            row(this, R.drawable.n_close, cGray, "Выключить режим разработчика", null).view.setOnClickListener {
+                prefs.edit().putBoolean("dev_mode", false).apply(); say("Режим разработчика выключен"); build()
+            }
+        }
+    }
+
+    private fun listsDialog() {
+        val cat = AdBlock.CATALOG
+        val on = AdBlock.enabledIds().toMutableSet()
+        val names = cat.map { "${it.name}  ${"★".repeat(it.level)}\n${it.desc}" }.toTypedArray()
+        val checked = cat.map { it.id in on }.toBooleanArray()
+        MaterialAlertDialogBuilder(ctx).setTitle("Списки фильтров")
+            .setMultiChoiceItems(names, checked) { _, i, c -> if (c) on += cat[i].id else on -= cat[i].id }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Применить") { _, _ ->
+                AdBlock.setEnabledIds(on); say("Загружаю фильтры…")
+                AdBlock.update(ctx) { m -> if (isAdded) { info("Фильтры", m); build() } }
+            }.show()
+    }
+
+    private fun cacheSize(): String {
+        val b = File(ctx.cacheDir, "img").listFiles()?.sumOf { it.length() } ?: 0L
+        return "${b shr 20} МБ"
+    }
+
+    // ---------------- подвал и счётчик нажатий ----------------
+
+    private fun footer(r: LinearLayout) {
+        val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        val ver = pi?.versionName ?: "?"
+        val code = pi?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 0L
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_row)
+            isFocusable = true; isClickable = true
+            addView(ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_movie); imageTintList = ColorStateList.valueOf(color(R.color.accent))
+            }, LinearLayout.LayoutParams(dp(30), dp(30)))
+            addView(TextView(ctx).apply {
+                text = "Kino Player"; textSize = 16f; setTypeface(typeface, Typeface.BOLD)
+                setTextColor(color(R.color.text)); gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
+            })
+            addView(TextView(ctx).apply {
+                text = "Версия $ver · сборка $code" + if (dev()) " · разработчик" else ""
+                textSize = 13f; setTextColor(color(R.color.text2)); gravity = Gravity.CENTER
+            })
+            setOnClickListener { onBuildTap() }
+        }
+        r.addView(box, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) })
+        // ссылка на репозиторий: автор и другие приложения семейства
+        r.addView(TextView(ctx).apply {
+            text = "github.com/Izak701/tvhub\nавтор и другие приложения: Лаунчер, Пульт, Передача, Спектр"
+            textSize = 13f; gravity = Gravity.CENTER; setTextColor(color(R.color.accent))
+            setPadding(dp(16), dp(10), dp(16), dp(24)); isFocusable = true; isClickable = true
+            setOnClickListener {
+                startActivity(android.content.Intent(ctx, WebPlayerActivity::class.java).putExtra("url", REPO_URL))
+            }
+        })
+    }
+
+    private fun onBuildTap() {
+        if (dev()) { say("Режим разработчика уже включён"); return }
+        val now = System.currentTimeMillis()
+        taps = if (now - lastTap > 2000) 1 else taps + 1
+        lastTap = now
+        val left = 10 - taps
+        when {
+            left <= 0 -> {
+                taps = 0
+                prefs.edit().putBoolean("dev_mode", true).apply()
+                say("Вы стали разработчиком!")
+                build()
+                view?.findViewById<android.widget.ScrollView>(R.id.scroll)?.post {
+                    view?.findViewById<android.widget.ScrollView>(R.id.scroll)?.fullScroll(View.FOCUS_DOWN)
+                }
+            }
+            taps >= 5 -> say("До режима разработчика: ${stepWord(left)}")
+        }
+    }
+
+    private fun stepWord(n: Int) = "$n " + when {
+        n % 10 == 1 && n % 100 != 11 -> "нажатие"
+        n % 10 in 2..4 && n % 100 !in 12..14 -> "нажатия"
+        else -> "нажатий"
+    }
+
+    // =====================================================================
+    //                         строительные блоки
+    // =====================================================================
+
+    private class Row(val view: LinearLayout, val sub: TextView)
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun color(id: Int) = ContextCompat.getColor(ctx, id)
+
+    private fun say(s: String) {
+        toast?.cancel()
+        toast = Toast.makeText(ctx, s, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    private fun section(r: LinearLayout, title: String, c: Int = color(R.color.text2)) {
+        r.addView(TextView(ctx).apply {
+            text = title.uppercase(); textSize = 12f; letterSpacing = 0.08f
+            setTypeface(typeface, Typeface.BOLD); setTextColor(c)
+            setPadding(dp(8), dp(24), 0, dp(8))
+        })
+    }
+
+    private fun subTitle(r: LinearLayout, title: String) {
+        r.addView(TextView(ctx).apply {
+            text = title; textSize = 13f; setTextColor(color(R.color.text2))
+            setPadding(dp(8), dp(14), 0, dp(6))
+        })
+    }
+
+    private fun group(r: LinearLayout): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = ContextCompat.getDrawable(ctx, R.drawable.bg_group)
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        r.addView(this)
+    }
+
+    private fun iconTile(icon: Int, tint: Int) = FrameLayout(ctx).apply {
+        // цветная плитка с переливом
+        background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            intArrayOf(androidx.core.graphics.ColorUtils.blendARGB(tint, Color.WHITE, 0.18f),
+                androidx.core.graphics.ColorUtils.blendARGB(tint, Color.parseColor("#B721FF"), 0.45f))).apply { cornerRadius = dp(11).toFloat() }
+        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+        addView(ImageView(ctx).apply {
+            setImageResource(icon); imageTintList = ColorStateList.valueOf(Color.WHITE)
+        }, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+    }
+
+    private fun baseRow(g: LinearLayout, icon: Int, tint: Int, title: String, sub: String?, clickable: Boolean = true): Row {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(60)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            if (clickable) {
+                background = ContextCompat.getDrawable(ctx, R.drawable.bg_row)
+                isFocusable = true; isClickable = true
+            }
+        }
+        row.addView(iconTile(icon, tint))
+        val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
+        texts.addView(TextView(ctx).apply { text = title; textSize = 16f; setTextColor(color(R.color.text)) })
+        val subView = TextView(ctx).apply {
+            text = sub.orEmpty(); textSize = 13f; setTextColor(color(R.color.text2))
+            visibility = if (sub.isNullOrEmpty()) View.GONE else View.VISIBLE
+        }
+        texts.addView(subView)
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        g.addView(row)
+        return Row(row, subView)
+    }
+
+    private fun row(g: LinearLayout, icon: Int, tint: Int, title: String, sub: String?, clickable: Boolean = true): Row {
+        val r = baseRow(g, icon, tint, title, sub, clickable)
+        if (clickable) r.view.addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_chevron); imageTintList = ColorStateList.valueOf(color(R.color.text2))
+        }, LinearLayout.LayoutParams(dp(20), dp(20)))
+        return r
+    }
+
+    private fun switchRow(g: LinearLayout, icon: Int, tint: Int, title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit): Row {
+        val r = baseRow(g, icon, tint, title, sub)
+        val sw = MaterialSwitch(ctx).apply {
+            isChecked = checked; isFocusable = false; isClickable = false
+        }
+        r.view.addView(sw)
+        r.view.setOnClickListener { sw.isChecked = !sw.isChecked; onChange(sw.isChecked) }
+        return r
+    }
+
+    companion object {
+        const val REPO_URL = "https://github.com/Izak701/tvhub"
+        private const val HELP =
+            "• Одна строка — одна серия: «ссылка» или «Название | ссылка».\n\n" +
+                "• Несколько качеств одной серии: «Серия 1 | [1080p]ссылка,[720p]ссылка».\n\n" +
+                "• Ссылка на страницу — плеер сам найдёт видео и качества. Файл вида film_720p.mp4 — сам проверит 1080p, 480p и др.\n\n" +
+                "• Можно вставить M3U-плейлист целиком.\n\n" +
+                "• Прямые ссылки (.mp4, .m3u8, .mkv, .webm, .mpd) играют во встроенном плеере, страницы и iframe-плееры — в веб-плеере.\n\n" +
+                "• Долгое нажатие на серию — выбор плеера и отметка просмотра.\n\n" +
+                "• Referer — если сайт отдаёт видео только со своей страницы.\n\n" +
+                "• Общая ссылка у источника (M3U, JSON, Playerjs, HLS или страница) — приложение само найдёт серии и будет проверять новые.\n\n" +
+                "• Если видео подгружается скриптом после загрузки страницы, вставьте ссылки на серии вручную."
+    }
+}
