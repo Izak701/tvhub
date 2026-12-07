@@ -174,7 +174,8 @@ class LauncherAccessibilityService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         lastKey = SystemClock.uptimeMillis()
-        if (Keys.onKey(this, event)) return true
+        // ошибка в переназначении кнопок не должна ронять лаунчер
+        if (runCatching { Keys.onKey(this, event) }.getOrDefault(false)) return true
         if (event.keyCode != KeyEvent.KEYCODE_HOME || !enabled()) return false
         if (event.action == KeyEvent.ACTION_UP) {
             lastHome = SystemClock.uptimeMillis()
