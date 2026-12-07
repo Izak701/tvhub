@@ -19,8 +19,8 @@ android {
         applicationId = "com.example.peredacha"
         minSdk = 23
         targetSdk = 34
-        versionCode = 22
-        versionName = "3.8"
+        versionCode = 23
+        versionName = "3.9"
     }
     signingConfigs {
         if (keyProps != null) create("main") {
