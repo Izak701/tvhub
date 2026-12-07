@@ -105,7 +105,9 @@ class AppAdapter(
         frame.clipToOutline = true
         v.revealOnFocusHint = false
         val dens = parent.resources.displayMetrics.density
+        val lbl = v.findViewById<TextView>(R.id.label)
         v.setOnFocusChangeListener { view, focused ->
+            lbl.isSelected = focused  // бегущая строка, если подпись не помещается
             val s = if (focused) Anim.focusScale() else 1f
             val lift = if (focused) -Anim.lift() * dens else 0f
             view.animate().cancel()

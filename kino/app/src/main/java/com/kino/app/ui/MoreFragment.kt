@@ -91,6 +91,15 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
 
     private fun build() {
         val r = root ?: return
+        // после изменения настройки остаёмся на том же пункте (фокус и прокрутка не прыгают наверх)
+        val scroll = view?.findViewById<android.widget.ScrollView>(R.id.scroll)
+        val keepY = scroll?.scrollY ?: 0
+        val focusables = ArrayList<View>().also { r.addFocusables(it, View.FOCUS_DOWN) }
+        val keepFocus = focusables.indexOfFirst { it.isFocused || it.hasFocus() }
+        r.post {
+            scroll?.scrollTo(0, keepY)
+            if (keepFocus >= 0) ArrayList<View>().also { r.addFocusables(it, View.FOCUS_DOWN) }.getOrNull(keepFocus)?.requestFocus()
+        }
         r.removeAllViews()
         AdBlock.flushStats()
 

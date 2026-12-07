@@ -40,6 +40,21 @@ object Theme {
         cache = null
     }
 
+    /** Кнопки верхней строки (часы, сеть, Bluetooth, IPTV, настройки): в фокусе — акцентный цвет, а не белый. */
+    fun chip(density: Float, oval: Boolean, radiusDp: Float = 24f): Drawable {
+        fun shape(fill: Int, stroke: Int) = GradientDrawable().apply {
+            shape = if (oval) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+            if (!oval) cornerRadius = radiusDp * density
+            setColor(fill)
+            if (stroke != 0) setStroke((2f * density).toInt(), stroke)
+        }
+        return StateListDrawable().apply {
+            setEnterFadeDuration(140); setExitFadeDuration(260)
+            addState(intArrayOf(android.R.attr.state_focused), shape((accent and 0x00FFFFFF) or 0x55000000, accent))
+            addState(intArrayOf(), shape(0x26FFFFFF, 0))
+        }
+    }
+
     /** Неоновая рамка выбранной плитки: яркая линия и мягкое свечение внутри. */
     fun tileFocus(density: Float): Drawable {
         val cs = cache
