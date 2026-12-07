@@ -225,7 +225,7 @@ object Updater {
                 cn.disconnect()
                 throw java.io.IOException(if (code == 404) "файл не найден (HTTP 404): $url0 — проверьте, что APK приложен к последнему релизу" else "HTTP $code")
             }
-            val need = cn.contentLengthLong
+            val need = if (Build.VERSION.SDK_INT >= 24) cn.contentLengthLong else cn.contentLength.toLong()
             val free = f.parentFile?.usableSpace ?: Long.MAX_VALUE
             if (need > 0 && free < need + 8_000_000) throw java.io.IOException("мало места на устройстве: свободно ${free / 1048576} МБ, нужно ${need / 1048576 + 8} МБ")
             cn.inputStream.use { inp -> f.outputStream().use { o ->

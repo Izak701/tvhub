@@ -33,7 +33,10 @@ object Anim {
     /** Индекс в styleNames. */
     var style = 0
 
-    val enabled: Boolean get() = style != 3
+    /** Облегчённый режим (слабая приставка): без анимаций. */
+    var lite = false
+
+    val enabled: Boolean get() = style != 3 && !lite
 
     fun load(p: SharedPreferences) {
         speed = p.getInt("anim_speed", 1).coerceIn(0, speedNames.size - 1)

@@ -11,6 +11,8 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /** План комнаты: зритель, экран и колонки по результатам замера. +y — к экрану. */
+/** Домашний кинотеатр работает с Android 6 (вход в раздел закрыт на более старых). */
+@android.annotation.TargetApi(23)
 class RoomPlanView(ctx: Context) : View(ctx) {
     var speakers: List<Ht.Spk> = emptyList(); set(v) { field = v; invalidate() }
     var roomW = 0f; var roomL = 0f

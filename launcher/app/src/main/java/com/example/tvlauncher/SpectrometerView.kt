@@ -34,6 +34,9 @@ class SpectrometerView @JvmOverloads constructor(
 ) : View(ctx, attrs) {
 
     companion object {
+        /** Облегчённый режим: 15 кадров в секунду вместо 30. */
+        @JvmStatic var lite = false
+
         const val WN = 96
         const val BN = 48
         const val PN = 36
@@ -367,7 +370,7 @@ class SpectrometerView @JvmOverloads constructor(
 
         val active = now - lastFeed < 1500L || levelC > 0.01f || abs(waveC[WN / 2]) > 0.01f
         if (active) {
-            postInvalidateDelayed(if (effect == 0) 28L else 33L)
+            postInvalidateDelayed(if (lite) 66L else if (effect == 0) 28L else 33L)
         } else {
             loopRunning = false
         }

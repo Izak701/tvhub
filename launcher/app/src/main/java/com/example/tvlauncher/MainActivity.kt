@@ -193,6 +193,7 @@ class MainActivity : Activity() {
     private val smoothNames = listOf(L.t("Резкая"), L.t("Средняя"), L.t("Мягкая"))
 
     private val handler = Handler(Looper.getMainLooper())
+    private var warnedA11y = false
     private val tick = object : Runnable {
         override fun run() {
             if (!saverShown) {
@@ -353,6 +354,7 @@ class MainActivity : Activity() {
         }
 
         Anim.load(prefs)
+        Health.apply(prefs, this)
         Theme.load(prefs)
         applyChips()
         applyBackground()
@@ -374,6 +376,12 @@ class MainActivity : Activity() {
         try { Updater.auto(this, true, true) } catch (e: Throwable) {}
         super.onResume()
         resumed = true
+        if (!warnedA11y && !Health.launcherService(this)) {
+            warnedA11y = true
+            handler.postDelayed({
+                Toast.makeText(this, L.t("Служба лаунчера выключена: «Домой», кнопки пульта и видео с телефона не работают.\nНастройка → Устройство → Состояние системы"), Toast.LENGTH_LONG).show()
+            }, 2500)
+        }
         refresh()
         applyKeepOn()
         resetSaverTimer()
@@ -1150,6 +1158,9 @@ class MainActivity : Activity() {
         add(L.f("Версия {}", appVersion()), "github.com/Izak701/tvhub · " + L.t("автор и другие приложения")) { openRepo() }
 
         head(L.t("Устройство"))
+        add(L.t("Состояние системы"), if (Health.launcherService(this)) L.t("всё ли работает · облегчённый режим") else L.t("⚠ служба лаунчера выключена")) {
+            Health.show(this, prefs, isDefaultLauncher(), { requestHome() }) { openA11ySettings() }
+        }
         add(L.t("Главный экран"), if (isDefaultLauncher()) L.t("этот лаунчер уже главный") else L.t("сделать этот лаунчер главным")) { requestHome() }
         add(L.t("Кнопка «Домой»"), homeKeyLabel()) { showHomeKeyMenu() }
         add(L.t("Кнопки пульта и голос"), Keys.label(this)) { Keys.menu(this) }
@@ -2514,6 +2525,13 @@ class MainActivity : Activity() {
             s.contains(packageName + "/", true) && s.contains("LauncherAccessibilityService")
         } catch (e: Throwable) {
             false
+        }
+    }
+
+    private fun openA11ySettings() {
+        Toast.makeText(this, L.t("Сервисы → «Лаунчер: кнопка «Домой»» → Включить"), Toast.LENGTH_LONG).show()
+        for (x in listOf(Settings.ACTION_ACCESSIBILITY_SETTINGS, Settings.ACTION_SETTINGS)) {
+            if (runCatching { startActivity(Intent(x).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
         }
     }
 

@@ -10,6 +10,12 @@ val keyProps = rootProject.file("keystore.properties").takeIf { it.exists() }?.l
 }
 
 android {
+    // CI: «Проверка совместимости» — сборка падает, если код зовёт то, чего нет на minSdk (как вылет на Android 11)
+    lint {
+        checkOnly.add("NewApi")
+        abortOnError = true
+        ignoreWarnings = true
+    }
     namespace = "com.example.spectrum"
     compileSdk = 36
 

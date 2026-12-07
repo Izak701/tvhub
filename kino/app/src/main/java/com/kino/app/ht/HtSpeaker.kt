@@ -28,6 +28,8 @@ import java.util.concurrent.ConcurrentSkipListMap
  * Это устройство — колонка домашнего кинотеатра.
  * Принимает звук от источника и играет его точно в назначенный момент (часы сверяются по Wi‑Fi).
  */
+/** Домашний кинотеатр работает с Android 6 (вход в раздел закрыт на более старых). */
+@android.annotation.TargetApi(23)
 class HtSpeaker : Service() {
 
     companion object {
@@ -62,7 +64,7 @@ class HtSpeaker : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { stopSelf(); return START_NOT_STICKY }
         if (alive) return START_STICKY
-        val nm = getSystemService(NotificationManager::class.java)
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("ht", "Домашний кинотеатр", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 2, Intent(this, HtSpeaker::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(this, "ht").setSmallIcon(R.drawable.ic_tv)

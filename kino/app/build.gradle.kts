@@ -11,6 +11,12 @@ val keyProps = rootProject.file("keystore.properties").takeIf { it.exists() }?.l
 }
 
 android {
+    // CI: «Проверка совместимости» — сборка падает, если код зовёт то, чего нет на minSdk (как вылет на Android 11)
+    lint {
+        checkOnly.add("NewApi")
+        abortOnError = true
+        ignoreWarnings = true
+    }
     namespace = "com.kino.app"
     compileSdk = 36
 
@@ -18,8 +24,8 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 42
-        versionName = "3.39"
+        versionCode = 43
+        versionName = "3.40"
     }
 
     // x86 (эмуляторы) не нужен — общий APK остаётся ~50 МБ, а не 95

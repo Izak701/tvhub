@@ -88,6 +88,21 @@ jobs:
         if: steps.has.outputs.ok
         run: gradle -p "${{ matrix.dir }}" :app:assembleRelease --stacktrace
 
+      - name: Проверка совместимости со старыми Android
+        if: steps.has.outputs.ok
+        run: gradle -p "${{ matrix.dir }}" :app:lintRelease
+
+      - name: Что нашла проверка
+        if: failure() && steps.has.outputs.ok
+        run: |
+          f="${{ matrix.dir }}/app/build/reports/lint-results-release.xml"
+          [ -f "$f" ] && python3 - "$f" <<'PY' || true
+          import sys, xml.etree.ElementTree as ET
+          for i in ET.parse(sys.argv[1]).getroot().iter("issue"):
+              loc = i.find("location")
+              print(f"::error file={loc.get('file')},line={loc.get('line')}::{i.get('id')}: {i.get('message')}")
+          PY
+
       - name: APK
         if: steps.has.outputs.ok
         run: |

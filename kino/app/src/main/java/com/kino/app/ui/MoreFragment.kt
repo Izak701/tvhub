@@ -169,7 +169,10 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                     com.kino.app.ht.HtSpeaker.running -> "Это устройство — колонка"
                     n > 0 -> "Колонок: $n · калибровка и план комнаты"
                     else -> "Несколько колонок по Wi‑Fi, калибровка микрофоном, план комнаты"
-                }).view.setOnClickListener { startActivity(android.content.Intent(ctx, com.kino.app.ht.HomeTheaterActivity::class.java)) }
+                }).view.setOnClickListener {
+                    if (android.os.Build.VERSION.SDK_INT < 23) android.widget.Toast.makeText(ctx, "Домашний кинотеатр работает с Android 6", android.widget.Toast.LENGTH_LONG).show()
+                    else startActivity(android.content.Intent(ctx, com.kino.app.ht.HomeTheaterActivity::class.java))
+                }
         }
 
         // ---------- плеер ----------

@@ -20,6 +20,8 @@ import java.net.SocketTimeoutException
  * Каждая колонка по очереди играет свип, телефон слушает и узнаёт задержку, громкость, АЧХ и гулкость комнаты.
  * Замер в 4 точках (место, 50 см влево, вправо, вперёд) дополнительно даёт план: где стоят колонки.
  */
+/** Домашний кинотеатр работает с Android 6 (вход в раздел закрыт на более старых). */
+@android.annotation.TargetApi(23)
 class HtCalib(private val ctx: Context, private val ui: Ui) {
 
     interface Ui {

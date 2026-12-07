@@ -25,6 +25,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kino.app.R
 
 /** Настройки → «Домашний кинотеатр»: источник, колонки, калибровка, план комнаты. */
+/** Домашний кинотеатр работает с Android 6 (вход в раздел закрыт на более старых). */
+@android.annotation.TargetApi(23)
 class HomeTheaterActivity : AppCompatActivity() {
 
     private lateinit var root: LinearLayout

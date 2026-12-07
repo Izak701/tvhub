@@ -1,0 +1,64 @@
+# Раз в неделю: вышла новая NewPipe Extractor (разбор YouTube в Kino)? — готовим обновление.
+# YouTube регулярно ломает такие библиотеки, свежая версия чинит «YouTube открывается как сайт».
+# Результат: PR «Kino: NewPipe …» (или задача со ссылкой, если Actions нельзя создавать PR) — останется нажать MERGE.
+name: NewPipe update
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # понедельник, 09:17 МСК
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Версии
+        id: v
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          latest=$(gh api repos/TeamNewPipe/NewPipeExtractor/releases/latest --jq .tag_name)
+          cur=$(grep -oP 'NewPipeExtractor:\K[^"]+' kino/app/build.gradle.kts)
+          echo "latest=$latest" >> $GITHUB_OUTPUT
+          echo "cur=$cur" >> $GITHUB_OUTPUT
+          echo "Сейчас $cur, последняя $latest"
+          if [ -z "$latest" ] || [ "$latest" = "$cur" ]; then echo "same=1" >> $GITHUB_OUTPUT; fi
+          if git ls-remote --exit-code --heads origin "newpipe-$latest" >/dev/null; then echo "same=1" >> $GITHUB_OUTPUT; echo "ветка уже есть"; fi
+
+      - name: Обновить и предложить
+        if: steps.v.outputs.same != '1'
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          LATEST: "${{ steps.v.outputs.latest }}"
+          CUR: "${{ steps.v.outputs.cur }}"
+        run: |
+          f=kino/app/build.gradle.kts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "newpipe-$LATEST"
+          sed -i "s/NewPipeExtractor:$CUR/NewPipeExtractor:$LATEST/" $f
+          code=$(grep -oP 'versionCode\s*=\s*\K\d+' $f)
+          name=$(grep -oP 'versionName\s*=\s*"\K[^"]+' $f)
+          major=${name%%.*}; minor=${name#*.}
+          new="$major.$((10#$minor + 1))"
+          sed -i "s/versionCode = $code/versionCode = $((code + 1))/; s/versionName = \"$name\"/versionName = \"$new\"/" $f
+          python3 - "$new" "$LATEST" <<'PY'
+          import json, sys
+          d = json.load(open("release-notes.json", encoding="utf-8"))
+          d["com.kino.app"] = f"Обновлён разбор YouTube (NewPipe {sys.argv[2]}) — если ролики открывались как сайт, теперь снова в плеере"
+          json.dump(d, open("release-notes.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          open("release-notes.json", "a").write("\n")
+          PY
+          git commit -am "Kino $new: NewPipe Extractor $CUR → $LATEST"
+          git push origin "newpipe-$LATEST"
+          body="Вышла NewPipe Extractor $LATEST (было $CUR). Kino → $new. Нажмите MERGE — релиз выйдет сам."
+          if ! gh pr create --base main --head "newpipe-$LATEST" --title "Kino $new: обновление разбора YouTube (NewPipe $LATEST)" --body "$body"; then
+            gh issue create --title "Kino: готово обновление NewPipe $LATEST" \
+              --body "$body Создать PR: https://github.com/${{ github.repository }}/compare/main...newpipe-$LATEST"
+          fi

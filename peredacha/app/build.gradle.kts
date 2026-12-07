@@ -12,6 +12,12 @@ plugins {
 }
 
 android {
+    // CI: «Проверка совместимости» — сборка падает, если код зовёт то, чего нет на minSdk (как вылет на Android 11)
+    lint {
+        checkOnly.add("NewApi")
+        abortOnError = true
+        ignoreWarnings = true
+    }
     namespace = "com.example.peredacha"
     compileSdk = 34
 
@@ -19,8 +25,8 @@ android {
         applicationId = "com.example.peredacha"
         minSdk = 23
         targetSdk = 34
-        versionCode = 23
-        versionName = "3.9"
+        versionCode = 24
+        versionName = "3.10"
     }
     signingConfigs {
         if (keyProps != null) create("main") {
