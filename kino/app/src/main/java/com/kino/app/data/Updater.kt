@@ -116,6 +116,8 @@ object Updater {
 
     /** Проверка при запуске: не чаще раза в 12 часов, молча, если обновлений нет. */
     fun autoCheck(act: Activity) {
+        // установщик прошлого обновления больше не нужен — не занимаем память
+        Thread { runCatching { File(act.cacheDir, "updates").listFiles()?.forEach { it.delete() } } }.start()
         if (!auto(act) || System.currentTimeMillis() - lastCheck(act) < 12 * 3600_000L) return
         check(act, manual = false)
     }

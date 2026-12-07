@@ -170,6 +170,7 @@ object Updater {
     fun auto(a: Activity, all: Boolean, dialog: Boolean) {
         if (asked) return
         asked = true
+        cleanup(a)
         check(a, if (all) null else a.packageName) { list, _ ->
             if (a.isFinishing || list.isNullOrEmpty()) return@check
             offer(a, list)
@@ -202,7 +203,7 @@ object Updater {
     }
 
     /** Скачивание с ручной обработкой переадресаций (GitHub отдаёт файл с другого адреса) и понятными ошибками. */
-    private fun download(a: Context, url0: String, f: File) {
+    private fun download(a: Context, url0: String, f: File, progress: ((Long, Long) -> Unit)? = null) {
         var url = url0
         var hops = 0
         while (true) {
@@ -227,7 +228,16 @@ object Updater {
             val need = cn.contentLengthLong
             val free = f.parentFile?.usableSpace ?: Long.MAX_VALUE
             if (need > 0 && free < need + 8_000_000) throw java.io.IOException("мало места на устройстве: свободно ${free / 1048576} МБ, нужно ${need / 1048576 + 8} МБ")
-            cn.inputStream.use { inp -> f.outputStream().use { inp.copyTo(it) } }
+            cn.inputStream.use { inp -> f.outputStream().use { o ->
+                val b = ByteArray(65536); var got = 0L; var last = 0L
+                while (true) {
+                    val n = inp.read(b); if (n < 0) break
+                    o.write(b, 0, n); got += n
+                    val now = System.currentTimeMillis()
+                    if (now - last > 200) { last = now; progress?.invoke(got, need) }
+                }
+                progress?.invoke(got, need)
+            } }
             if (need > 0 && f.length() != need) throw java.io.IOException("файл скачался не полностью (${f.length()} из $need байт)")
             return
         }
@@ -236,12 +246,14 @@ object Updater {
     private fun step(a: Activity, l: List<Upd>, i: Int) {
         if (i >= l.size) return
         val u = l[i]
-        Toast.makeText(a, L.f("Скачиваю {}…", u.label), Toast.LENGTH_SHORT).show()
+        val pr = Prog.show(a, if (l.size > 1) "${u.label} ${u.name} · ${i + 1} / ${l.size}" else "${u.label} ${u.name}")
         Thread {
             try {
                 val dir = File(a.cacheDir, "updates").apply { mkdirs() }
                 val f = File(dir, u.pkg + ".apk")
-                download(a, u.url, f)
+                val t0 = System.currentTimeMillis()
+                download(a, u.url, f) { got, total -> ui.post { pr.set(got, total, t0) } }
+                ui.post { pr.text(L.t("Проверяю и устанавливаю…")) }
                 if (u.sha256.isNotBlank()) {
                     val got = java.security.MessageDigest.getInstance("SHA-256").let { md ->
                         f.inputStream().use { inp -> val b = ByteArray(65536); while (true) { val n = inp.read(b); if (n < 0) break; md.update(b, 0, n) } }
@@ -249,9 +261,9 @@ object Updater {
                     }
                     if (!got.equals(u.sha256.trim(), true)) { f.delete(); throw java.io.IOException(L.t("файл повреждён или подменён (контрольная сумма не совпала)")) }
                 }
-                ui.post { install(a, u, f) { step(a, l, i + 1) } }
+                ui.post { install(a, u, f) { pr.close(); f.delete(); step(a, l, i + 1) } }
             } catch (e: Throwable) {
-                ui.post { downloadFailed(a, u, l, i, e) }
+                ui.post { pr.close(); downloadFailed(a, u, l, i, e) }
             }
         }.start()
     }
@@ -324,6 +336,59 @@ object Updater {
         }
     }
 
+    /** Убираем скачанные установщики: после установки они не нужны и только занимают память. */
+    fun cleanup(c: Context) {
+        Thread {
+            val old = System.currentTimeMillis() - 30 * 60_000L
+            runCatching { File(c.cacheDir, "updates").listFiles()?.forEach { it.delete() } }  // при запуске ничего не качается
+            runCatching { File(c.getExternalFilesDir(null), "updates").listFiles()?.forEach { if (it.lastModified() < old) it.delete() } }
+            if (Build.VERSION.SDK_INT >= 29) runCatching {
+                // свои копии в «Загрузки/TvHub» (чужие файлы система удалить не даст)
+                val res = c.contentResolver
+                val coll = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                res.delete(coll, android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND " +
+                    android.provider.MediaStore.MediaColumns.DATE_MODIFIED + " < ?", arrayOf("Download/TvHub%", (old / 1000).toString()))
+            }
+        }.start()
+    }
+
+    /** Окно со шкалой: сколько скачано, скорость, сколько осталось. */
+    class Prog private constructor(private val d: AlertDialog, private val bar: android.widget.ProgressBar, private val info: android.widget.TextView) {
+        fun set(got: Long, total: Long, t0: Long) {
+            val mb = { v: Long -> String.format(java.util.Locale.US, "%.1f", v / 1048576.0).replace('.', ',') }
+            val sec = ((System.currentTimeMillis() - t0) / 1000.0).coerceAtLeast(0.3)
+            val speed = got / sec
+            if (total > 0) {
+                bar.isIndeterminate = false
+                bar.progress = (got * 1000 / total).toInt()
+                val left = ((total - got) / speed.coerceAtLeast(1.0)).toInt()
+                info.text = "${got * 100 / total}%  ·  ${mb(got)} / ${mb(total)} " + L.t("МБ") + "  ·  ${mb(speed.toLong())} " + L.t("МБ/с") +
+                    (if (left > 0) "  ·  " + L.f("ещё {} с", left) else "")
+            } else info.text = "${mb(got)} " + L.t("МБ") + "  ·  ${mb(speed.toLong())} " + L.t("МБ/с")
+        }
+        fun text(t: String) { bar.isIndeterminate = true; info.text = t }
+        fun close() { open.remove(this); runCatching { d.dismiss() } }
+
+        companion object {
+            private val open = ArrayList<Prog>()
+            fun closeAll() { open.toList().forEach { it.close() } }
+            fun show(a: Activity, title: String): Prog {
+                val dn = a.resources.displayMetrics.density
+                val box = android.widget.LinearLayout(a).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    setPadding((24 * dn).toInt(), (16 * dn).toInt(), (24 * dn).toInt(), (8 * dn).toInt())
+                }
+                val bar = android.widget.ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; isIndeterminate = true }
+                val info = android.widget.TextView(a).apply { text = L.t("Соединяюсь…"); textSize = 14f; setPadding(0, (8 * dn).toInt(), 0, 0) }
+                box.addView(bar); box.addView(info)
+                val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle(L.t("Обновление: ") + title).setView(box).setCancelable(false).create()
+                runCatching { if (!a.isFinishing) d.show() }
+                return Prog(d, bar, info).also { open.add(it) }
+            }
+        }
+    }
+
     // ---------- ручная установка: файлы лежат в «Загрузки/TvHub» ----------
 
     class Saved(val u: Upd, val uri: Uri?, val path: String)
@@ -378,6 +443,7 @@ object Updater {
     }
 
     private fun fallback(a: Activity, u: Upd, f: File) {
+        Prog.closeAll()
         if (a.isFinishing) return
         Thread {
             val s = publish(a, u, f)
@@ -392,10 +458,15 @@ object Updater {
             val out = ArrayList<Saved>()
             try {
                 val dir = File(a.cacheDir, "updates").apply { mkdirs() }
-                for (u in list) {
+                for ((k, u) in list.withIndex()) {
                     val f = File(dir, u.pkg + ".apk")
-                    download(a, u.url, f)
+                    val pr = java.util.concurrent.atomic.AtomicReference<Prog?>()
+                    ui.post { pr.set(Prog.show(a, "${u.label} ${u.name} · ${k + 1} / ${list.size}")) }
+                    val t0 = System.currentTimeMillis()
+                    try { download(a, u.url, f) { got, total -> ui.post { pr.get()?.set(got, total, t0) } } }
+                    finally { ui.post { pr.get()?.close() } }
                     out.add(publish(a, u, f))
+                    f.delete()
                 }
             } catch (e: Throwable) {
                 ui.post { downloadFailed(a, null, list, 0, e) }
