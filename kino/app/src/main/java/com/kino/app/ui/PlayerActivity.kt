@@ -1240,6 +1240,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int, referer: String = "",
                  titleId: String? = null, sourceId: String? = null, startAt: Long = -1L) {
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
+                .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                 .putExtra("startAt", startAt)
                 .putStringArrayListExtra("uris", ArrayList(uris))
                 .putStringArrayListExtra("names", ArrayList(names))

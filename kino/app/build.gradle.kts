@@ -18,8 +18,8 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 39
-        versionName = "3.36"
+        versionCode = 40
+        versionName = "3.37"
     }
 
     // x86 (эмуляторы) не нужен — общий APK остаётся ~50 МБ, а не 95
@@ -53,6 +53,7 @@ android {
         }
     }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true // NewPipe Extractor (YouTube) на старых Android
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -68,4 +69,6 @@ dependencies {
     implementation("androidx.media:media:1.7.0") // MediaSession + уведомление-плеер
     // VLC: почти все форматы видео/аудио/субтитров и сетевые протоколы
     implementation("org.videolan.android:libvlc-all:3.7.6")
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.5") // YouTube → наш плеер
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }

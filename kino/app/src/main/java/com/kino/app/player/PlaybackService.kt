@@ -49,7 +49,8 @@ class PlaybackService : Service() {
 
     data class Item(val uri: String, val name: String)
     /** Вариант качества: url — отдельный поток HLS, maxHeight — ограничение для DASH/адаптивных. */
-    data class Quality(val label: String, val url: String? = null, val height: Int = 0, val maxHeight: Int = 0, val bw: Long = 0)
+    data class Quality(val label: String, val url: String? = null, val height: Int = 0, val maxHeight: Int = 0, val bw: Long = 0,
+                       /** отдельная звуковая дорожка (YouTube: видео без звука) */ val audio: String? = null)
 
     interface Listener {
         fun onVlcEvent(ev: MediaPlayer.Event)
@@ -280,6 +281,7 @@ class PlaybackService : Service() {
         media.addOption(":http-user-agent=${Play.currentUa}")
         if (referer.isNotBlank()) media.addOption(":http-referrer=$referer")
         if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
+        q?.audio?.let { media.addOption(":input-slave=$it") }
         if (startMs > 0) media.addOption(":start-time=${startMs / 1000.0}")
         startedAt = startMs
         pendingStart = startMs

@@ -29,6 +29,7 @@ object LinkResolver {
     /** Нужно ли что-то выяснять по сети / разбирать. */
     fun needsResolve(u: String): Boolean {
         if (isMulti(u)) return true
+        if (YouTube.isYoutube(u)) return true
         val l = u.lowercase()
         if (!l.startsWith("http")) return false
         if (l.contains(".m3u8") || l.contains(".mpd")) return true
@@ -40,6 +41,7 @@ object LinkResolver {
 
     fun resolve(url: String, referer: String): List<PlaybackService.Quality> {
         if (isMulti(url)) return multi(url)
+        if (YouTube.isYoutube(url)) return YouTube.qualities(url)
         val l = url.lowercase()
         if (l.contains(".mpd")) return dashCaps()
         if (l.contains(".m3u8")) return hls(url, referer)

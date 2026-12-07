@@ -221,4 +221,18 @@ object HomeRows {
 
     fun set(ctx: Context, v: Set<String>) =
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putStringSet("home_rows", v).apply()
+
+    /** Свой порядок рядов главной (по названиям). Пусто — как задумано. */
+    fun order(ctx: Context): List<String> =
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("home_order", "").orEmpty().split('\n').filter { it.isNotBlank() }
+
+    fun setOrder(ctx: Context, v: List<String>) =
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("home_order", v.joinToString("\n")).apply()
+
+    /** Ряды в выбранном порядке; новых рядов, которых ещё нет в списке, — в конце, как были. */
+    fun <T> sort(ctx: Context, rows: List<T>, title: (T) -> String): List<T> {
+        val o = order(ctx)
+        if (o.isEmpty()) return rows
+        return rows.withIndex().sortedBy { (i, r) -> o.indexOf(title(r)).let { k -> if (k >= 0) k else o.size + i } }.map { it.value }
+    }
 }
