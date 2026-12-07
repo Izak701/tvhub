@@ -33,6 +33,11 @@ object Keys {
         "back" to "назад",
         "recents" to "недавние приложения",
         "play" to "пауза / продолжить",
+        "next" to "следующая серия",
+        "prev" to "предыдущая серия",
+        "ff" to "перемотка вперёд",
+        "rew" to "перемотка назад",
+        "iptv" to "IPTV",
         "mute" to "без звука",
         "power" to "меню питания",
         "saver" to "заставка",
@@ -173,6 +178,11 @@ object Keys {
             a == "back" -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             a == "recents" -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
             a == "play" -> media(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            a == "next" -> media(am, KeyEvent.KEYCODE_MEDIA_NEXT)
+            a == "prev" -> media(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            a == "ff" -> media(am, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            a == "rew" -> media(am, KeyEvent.KEYCODE_MEDIA_REWIND)
+            a == "iptv" -> home(s, "iptv")
             a == "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
             a == "power" -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
             a == "saver" -> if (ClockSaver.active(s)) ClockSaver.launch(s) else SpectrumSaver.launch(s)

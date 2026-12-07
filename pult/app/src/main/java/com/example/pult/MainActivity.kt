@@ -59,9 +59,6 @@ class MainActivity : Activity() {
         Ui.add(root, Ui.row(this, L.t("Приложения автора"), "→", L.t("Лаунчер, Kino, Передача, Спектр: что установлено, установить недостающие")) {
             Updater.family(this)
         }, 8f)
-        Ui.add(root, Ui.row(this, L.t("Алиса: телевизор"), AliceLink.label(this), L.t("Алиса управляет этим устройством как телевизором: громкость, пауза, серии, стрелки. Через MQTT‑мост (wqtt.ru).")) {
-            AliceLink.menu(this)
-        }, 8f)
         Ui.add(root, Ui.row(this, L.t("Облачная синхронизация"), if (CloudLite.connected(this)) "✓" else "→", L.t("Настройки Пульта переносятся на другие устройства через общий аккаунт (подключается в Kino).")) {
             CloudLite.menu(this)
         }, 8f)
