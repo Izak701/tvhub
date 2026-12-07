@@ -213,16 +213,46 @@ object AliceLink {
                 am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
                 am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
             }
-            "channel" -> when {
-                v == "+" || v == "+1" -> key("next")
-                v == "-" || v == "-1" -> key("prev")
-                else -> v.toFloatOrNull()?.toInt()?.let { n -> kino(c, Intent("com.kino.app.CHANNEL").putExtra("n", n)) }
-            }
+            "channel" -> channel(c, v)
             "input" -> INPUTS.firstOrNull { it.first == v.lowercase() }?.let { key(p(c).getString("in_" + it.first, it.second) ?: it.second) }
             "key" -> key(v.lowercase())
             "text" -> PultAccessibility.inst?.input(P.TEXT, v.toByteArray())
             "open" -> kino(c, Intent("com.kino.app.OPEN").putExtra("url", v))
         }
+    }
+
+    /** Что делают кнопки канала: 0 — стрелки вверх/вниз, 1 — влево/вправо, 2 — серии в Kino. */
+    val CH_MODES = listOf("стрелки ▲ ▼", "стрелки ◀ ▶", "серии в Kino")
+    fun chMode(c: Context) = p(c).getInt("ch_mode", 0)
+    private var lastDir = 0
+
+    private fun channel(c: Context, v: String) {
+        val mode = chMode(c)
+        val n = v.toFloatOrNull()?.toInt()
+        if (mode == 2 && n != null && !v.startsWith("+") && !v.startsWith("-")) {
+            kino(c, Intent("com.kino.app.CHANNEL").putExtra("n", n)); return
+        }
+        // Мост присылает номер канала: больше прежнего — «канал +», меньше — «канал −».
+        // Упёрлись в край (номер не изменился) — повторяем прошлое направление.
+        val sp = p(c)
+        val last = sp.getInt("ch_last", -1)
+        val dir = when {
+            v.startsWith("+") -> 1
+            v.startsWith("-") -> -1
+            n == null -> 0
+            last < 0 -> if (n > 1) 1 else -1
+            n > last -> 1
+            n < last -> -1
+            else -> lastDir
+        }
+        if (n != null) sp.edit().putInt("ch_last", n).apply()
+        if (dir == 0) return
+        lastDir = dir
+        key(when (mode) {
+            0 -> if (dir > 0) "nav_up" else "nav_down"
+            1 -> if (dir > 0) "nav_right" else "nav_left"
+            else -> if (dir > 0) "next" else "prev"
+        })
     }
 
     private fun kino(c: Context, i: Intent) {
@@ -252,6 +282,7 @@ object AliceLink {
             L.t("Логин и пароль"),
             L.t("Тема: ") + topic(a),
             L.t("Входы one…ten → кнопки"),
+            L.t("Кнопки канала: ") + L.t(CH_MODES[chMode(a)]),
             L.t("Как настроить")
         )
         AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
@@ -271,7 +302,8 @@ object AliceLink {
                     }
                     3 -> Ui.input(a, L.t("Тема (как в мосте)"), "tv", false) { t -> sp.edit().putString("topic", t.trim('/')).apply(); start(a); menu(a) }
                     4 -> inputsMenu(a)
-                    5 -> AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Как настроить"))
+                    5 -> Ui.pick(a, L.t("Кнопки канала"), CH_MODES.map { L.t(it) }) { k -> sp.edit().putInt("ch_mode", k).apply(); menu(a) }
+                    6 -> AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Как настроить"))
                         .setMessage(HELP.replace("{t}", topic(a))).setPositiveButton(L.t("Понятно")) { _, _ -> menu(a) }.show()
                 }
             }.show()
@@ -294,7 +326,8 @@ object AliceLink {
 
 Что говорить:
 • «Алиса, включи / выключи телевизор», «громче», «тише», «громкость 30», «выключи звук», «пауза», «продолжи»
-• «Алиса, следующий канал» — следующая серия, «включи пятый канал» — 5‑я серия в Kino
+• Кнопки канала ▲ ▼ в приложении «Дом с Алисой» и «Алиса, следующий / предыдущий канал» — стрелки вверх/вниз (или влево/вправо, или серии — в пункте «Кнопки канала»)
+• Источник one…ten — все стрелки, ОК, назад, домой: в «Доме с Алисой» откройте «Источник» и жмите
 • Стрелки: в «Доме с Алисой» сделайте сценарии «Алиса, вниз» → телевизор, источник «два» и т.д. Какие кнопки за какими входами — в пункте «Входы one…ten».
 • Сценарий может слать в {t}/key любую кнопку, в {t}/text — текст, в {t}/open — ссылку для Kino.
 
