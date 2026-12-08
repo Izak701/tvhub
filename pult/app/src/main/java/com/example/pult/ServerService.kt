@@ -214,6 +214,23 @@ class ServerService : Service() {
 
     private fun onMsg(link: Link, type: Int, p: ByteArray) {
         when (type) {
+            P.OPEN -> {
+                val text = String(p, Charsets.UTF_8).trim()
+                val svc: android.content.Context = PultAccessibility.inst ?: this
+                // в буфер обмена ТВ — чтобы вставить где угодно
+                runCatching {
+                    (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("pult", text))
+                }
+                val url = Regex("""(https?|rtsp|rtmp|smb|magnet):\S+""").find(text)?.value
+                val opened = url != null && (
+                    runCatching { svc.startActivity(android.content.Intent("com.kino.app.OPEN").setPackage("com.kino.app")
+                        .putExtra("url", url).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess ||
+                    runCatching { svc.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess)
+                if (!opened) PultAccessibility.inst?.input(P.TEXT, p)
+                link.send(P.NOTICE, if (opened) L.t("Открываю на устройстве") else L.t("Текст вставлен и лежит в буфере обмена устройства"))
+            }
             P.VOICE -> {
                 // команду выполняет лаунчер (открыть приложение, поиск в Kino); нет лаунчера — просто печатаем
                 val text = String(p, Charsets.UTF_8)

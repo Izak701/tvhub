@@ -786,6 +786,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         keysCol.orientation = LinearLayout.VERTICAL
         keysCol.addView(Ui.keys(this, L.t("🎤 Голосом") to { voice(false) }, L.t("🎤 Найти голосом") to { voice(true) }))
         keysCol.addView(Ui.keys(this, L.t("🎙 Команда для ТВ: «открой YouTube», «найди…»") to { voiceCmd = true; voice(false) }))
+        keysCol.addView(Ui.keys(this, L.t("📋 Открыть скопированное на устройстве") to { openClip() }))
         keysCol.addView(kr(L.t("− Тише") to "vol_down", L.t("Без звука") to "mute", L.t("+ Громче") to "vol_up"))
         keysCol.addView(kr("⏮" to "prev", "⏯" to "play_pause", "⏭" to "next"))
         if (isPc) keysCol.addView(kr("Enter" to "enter", "Del" to "delete", "F5" to "f5"))
@@ -985,6 +986,16 @@ class ControlActivity : Activity(), PadView.PadSink {
     private var voiceEnter = false
     /** Голос телефона → команда лаунчеру на ТВ (микрофон пульта ТВ работает только с Google). */
     private var voiceCmd = false
+
+    /** Скопированное на телефоне: ссылка откроется на ТВ (видео — в Kino), текст — вставится и ляжет в буфер ТВ. */
+    private fun openClip() {
+        val t = runCatching {
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+        }.getOrNull()
+        if (t.isNullOrEmpty()) { Ui.toast(this, L.t("Буфер обмена пуст — сначала скопируйте ссылку или текст")); return }
+        link.send(P.OPEN, t)
+        Ui.toast(this, L.f("Отправлено: {}", t.take(60)))
+    }
 
     private fun voice(enter: Boolean) {
         voiceEnter = enter

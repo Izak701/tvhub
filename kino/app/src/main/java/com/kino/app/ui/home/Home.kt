@@ -83,6 +83,7 @@ object HomeData {
         if ("sites" in show) out += HomeRow("Сайты и закреплённое", CardKind.TILE, sites)
 
         val quick = mutableListOf<HomeItem>(
+            HomeItem.Action("clip", "Открыть скопированное", R.drawable.ic_file_open, if (tv) "Скопируйте на телефоне → Пульт «📋»" else "Ссылка из буфера обмена"),
             HomeItem.Action("url", "Открыть ссылку", R.drawable.ic_link, "http, m3u8, rtsp, smb…"),
             HomeItem.Action("files", "Файлы", R.drawable.ic_folder, "Видео на устройстве"),
         )
@@ -276,6 +277,7 @@ object HomeActions {
         val tv = com.kino.app.ui.isTv(a)
         when (id) {
             "url" -> com.kino.app.ui.openUrlDialog(a)
+            "clip" -> com.kino.app.ui.openClipboard(a)
             "add_site" -> siteDialog(a, null, refresh)
             "add" -> a.startActivity(Intent(a, com.kino.app.ui.EditTitleActivity::class.java))
             "search" -> searchDialog(a)
