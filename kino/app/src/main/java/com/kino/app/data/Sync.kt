@@ -143,7 +143,8 @@ object Sync {
             tcp = ss
             while (running) {
                 val c = ss.accept()
-                Thread { serve(c) }.apply { isDaemon = true }.start()
+                // обрыв связи с телефоном (Wi‑Fi, сон) не должен ронять Kino
+                Thread { runCatching { serve(c) } }.apply { isDaemon = true }.start()
             }
         } catch (e: Throwable) {
         } finally {

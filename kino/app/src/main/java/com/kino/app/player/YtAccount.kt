@@ -1,0 +1,165 @@
+package com.kino.app.player
+
+import android.webkit.CookieManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Ваш аккаунт YouTube — тот, под которым вы вошли на youtube.com во встроенном браузере Kino.
+ * Через него: рекомендации «Главная», ваши подписки, подписаться / отписаться так, что YouTube это учтёт.
+ * Пароль Kino не видит: работает сессия браузера (как в приложении YouTube на сайте).
+ */
+object YtAccount {
+    private const val ORIGIN = "https://www.youtube.com"
+    private const val CLIENT_VERSION = "2.20251201.01.00"
+
+    private fun cookies(): String = runCatching { CookieManager.getInstance().getCookie(ORIGIN) }.getOrNull().orEmpty()
+
+    private fun cookie(name: String): String? =
+        cookies().split(';').map { it.trim() }.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
+
+    fun signedIn(): Boolean = (cookie("SAPISID") ?: cookie("__Secure-3PAPISID")) != null
+
+    /** Заголовок, которым сайт YouTube подписывает свои запросы: SAPISIDHASH время_sha1(время SAPISID origin). */
+    private fun auth(): String? {
+        val sid = cookie("SAPISID") ?: cookie("__Secure-3PAPISID") ?: return null
+        val t = System.currentTimeMillis() / 1000
+        val h = MessageDigest.getInstance("SHA-1").digest("$t $sid $ORIGIN".toByteArray()).joinToString("") { "%02x".format(it) }
+        return "SAPISIDHASH ${t}_$h"
+    }
+
+    private fun call(endpoint: String, body: JSONObject): JSONObject {
+        val a = auth() ?: throw IllegalStateException("Войдите в YouTube во встроенном браузере Kino")
+        body.put("context", JSONObject().put("client", JSONObject()
+            .put("clientName", "WEB").put("clientVersion", CLIENT_VERSION).put("hl", "ru").put("gl", "RU")))
+        val c = URL("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 20000
+        c.requestMethod = "POST"; c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.setRequestProperty("Authorization", a)
+        c.setRequestProperty("Cookie", cookies())
+        c.setRequestProperty("Origin", ORIGIN)
+        c.setRequestProperty("X-Origin", ORIGIN)
+        c.setRequestProperty("X-Goog-AuthUser", "0")
+        c.setRequestProperty("X-Youtube-Client-Name", "1")
+        c.setRequestProperty("X-Youtube-Client-Version", CLIENT_VERSION)
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        val code = c.responseCode
+        val text = (if (code >= 400) c.errorStream else c.inputStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        c.disconnect()
+        if (code == 401 || code == 403) throw IllegalStateException("YouTube не принял вход — откройте youtube.com в браузере Kino и войдите заново")
+        if (code >= 400) throw IllegalStateException("YouTube ответил $code")
+        return JSONObject(text)
+    }
+
+    // ---------- рекомендации и подписки ----------
+
+    /** Ваша «Главная» на YouTube — те самые рекомендации. */
+    fun home(): List<YouTube.Vid> = videos(call("browse", JSONObject().put("browseId", "FEwhat_to_watch")))
+
+    /** Новое в подписках прямо с YouTube. */
+    fun subsFeed(): List<YouTube.Vid> = videos(call("browse", JSONObject().put("browseId", "FEsubscriptions")))
+
+    /** Список каналов, на которые вы подписаны в аккаунте. */
+    fun channels(): List<YouTube.Chan> {
+        val out = LinkedHashMap<String, YouTube.Chan>()
+        walk(call("browse", JSONObject().put("browseId", "FEchannels"))) { k, o ->
+            if (k == "channelRenderer") {
+                val id = o.optString("channelId")
+                if (id.startsWith("UC")) out[id] = YouTube.Chan("https://www.youtube.com/channel/$id",
+                    text(o.optJSONObject("title")), thumb(o.optJSONObject("thumbnail"))?.let { fix(it) })
+            }
+        }
+        return out.values.toList()
+    }
+
+    fun subscribe(channelId: String) { call("subscription/subscribe", JSONObject().put("channelIds", JSONArray().put(channelId))) }
+    fun unsubscribe(channelId: String) { call("subscription/unsubscribe", JSONObject().put("channelIds", JSONArray().put(channelId))) }
+
+    /** ID канала (UC…) по любой ссылке на него. */
+    fun channelId(url: String): String? {
+        Regex("""/channel/(UC[\w-]{20,24})""").find(url)?.let { return it.groupValues[1] }
+        return runCatching { YouTube.channelInfoId(url) }.getOrNull()
+    }
+
+    // ---------- разбор ответа сайта (две разметки: старая videoRenderer и новая lockupViewModel) ----------
+
+    private fun videos(root: JSONObject): List<YouTube.Vid> {
+        val out = LinkedHashMap<String, YouTube.Vid>()
+        walk(root) { k, o ->
+            when (k) {
+                "videoRenderer", "gridVideoRenderer" -> {
+                    val id = o.optString("videoId").takeIf { it.length == 11 } ?: return@walk
+                    val owner = o.optJSONObject("ownerText") ?: o.optJSONObject("shortBylineText")
+                    val chId = owner?.optJSONArray("runs")?.optJSONObject(0)?.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+                    val avatar = o.optJSONObject("channelThumbnailSupportedRenderers")?.optJSONObject("channelThumbnailWithLinkRenderer")
+                        ?.optJSONObject("thumbnail")?.let { thumb(it) }
+                    out[id] = YouTube.Vid("https://www.youtube.com/watch?v=$id", text(o.optJSONObject("title")), text(owner),
+                        if (chId.startsWith("UC")) "https://www.youtube.com/channel/$chId" else "",
+                        "https://i.ytimg.com/vi/$id/hqdefault.jpg", dur(text(o.optJSONObject("lengthText"))),
+                        -1, 0, listOf(text(o.optJSONObject("shortViewCountText")), text(o.optJSONObject("publishedTimeText")))
+                            .filter { it.isNotBlank() }.joinToString(" · "), avatar?.let { fix(it) })
+                }
+                "lockupViewModel" -> {
+                    if (o.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return@walk
+                    val id = o.optString("contentId").takeIf { it.length == 11 } ?: return@walk
+                    val meta = o.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+                    val title = meta?.optJSONObject("title")?.optString("content").orEmpty()
+                    var chId = ""
+                    walk(meta ?: JSONObject()) { _, oo ->
+                        oo.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("UC") }?.let { if (chId.isEmpty()) chId = it }
+                    }
+                    val rows = meta?.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")?.optJSONArray("metadataRows")
+                    val texts = ArrayList<String>()
+                    if (rows != null) for (r in 0 until rows.length()) {
+                        val ps = rows.optJSONObject(r)?.optJSONArray("metadataParts") ?: continue
+                        for (p in 0 until ps.length()) ps.optJSONObject(p)?.optJSONObject("text")?.optString("content")?.takeIf { it.isNotBlank() }?.let { texts += it }
+                    }
+                    var duration = -1L
+                    walk(o.optJSONObject("contentImage") ?: JSONObject()) { kk, oo ->
+                        if (kk == "thumbnailBadgeViewModel") dur(oo.optString("text")).takeIf { it > 0 }?.let { duration = it }
+                    }
+                    val avatar = o.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")?.optJSONObject("image")
+                        ?.let { im -> var u: String? = null; walk(im) { _, oo -> oo.optJSONArray("sources")?.optJSONObject(0)?.optString("url")?.let { if (u == null) u = it } }; u }
+                    out[id] = YouTube.Vid("https://www.youtube.com/watch?v=$id", title, texts.firstOrNull().orEmpty(),
+                        if (chId.isNotEmpty()) "https://www.youtube.com/channel/$chId" else "",
+                        "https://i.ytimg.com/vi/$id/hqdefault.jpg", duration, -1, 0, texts.drop(1).joinToString(" · "), avatar?.let { fix(it) })
+                }
+            }
+        }
+        return out.values.filter { it.title.isNotBlank() }
+    }
+
+    /** Обойти весь JSON: для каждого объекта — (ключ, объект). */
+    private fun walk(o: Any?, key: String = "", f: (String, JSONObject) -> Unit) {
+        when (o) {
+            is JSONObject -> { f(key, o); for (k in o.keys()) walk(o.opt(k), k, f) }
+            is JSONArray -> for (i in 0 until o.length()) walk(o.opt(i), key, f)
+        }
+    }
+
+    private fun text(o: JSONObject?): String {
+        if (o == null) return ""
+        o.optString("simpleText").takeIf { it.isNotBlank() }?.let { return it }
+        val runs = o.optJSONArray("runs") ?: return ""
+        return (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text").orEmpty() }
+    }
+
+    private fun thumb(o: JSONObject): String? {
+        val a = o.optJSONArray("thumbnails") ?: return null
+        return a.optJSONObject(a.length() - 1)?.optString("url")
+    }
+
+    private fun fix(u: String) = if (u.startsWith("//")) "https:$u" else u
+
+    private fun dur(t: String): Long {
+        val p = t.trim().split(':').mapNotNull { it.toLongOrNull() }
+        if (p.isEmpty() || p.size != t.trim().split(':').size) return -1
+        return p.fold(0L) { acc, v -> acc * 60 + v }
+    }
+}

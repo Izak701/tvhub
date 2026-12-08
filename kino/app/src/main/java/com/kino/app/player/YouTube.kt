@@ -83,7 +83,8 @@ object YouTube {
 
     /** Ролик в списке. date — мс (0 — неизвестно). */
     data class Vid(val url: String, val title: String, val channel: String, val channelUrl: String,
-                   val thumb: String?, val duration: Long, val views: Long, val date: Long, val dateText: String)
+                   val thumb: String?, val duration: Long, val views: Long, val date: Long, val dateText: String,
+                   val avatar: String? = null)
 
     data class Chan(val url: String, val name: String, val avatar: String?, val subs: Long = -1)
 
@@ -94,7 +95,8 @@ object YouTube {
         i.url, i.name, i.uploaderName.orEmpty(), i.uploaderUrl.orEmpty(), best(i.thumbnails),
         i.duration, i.viewCount,
         runCatching { i.uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L }.getOrDefault(0L),
-        i.textualUploadDate.orEmpty()
+        i.textualUploadDate.orEmpty(),
+        best(i.uploaderAvatars)
     )
 
     private fun yt(): org.schabi.newpipe.extractor.StreamingService { init(); return NewPipe.getService(0) }
@@ -121,6 +123,14 @@ object YouTube {
         val ti = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(s, tab)
         return ch to ti.relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>().map { vid(it) }
     }
+
+    /** ID канала (UC…) по ссылке вида /@имя. */
+    fun channelInfoId(url: String): String = org.schabi.newpipe.extractor.channel.ChannelInfo.getInfo(yt(), url).id
+
+    /** Аватар канала (для подписок из выгрузки Google, где его нет). */
+    fun channelAvatar(url: String): String? = runCatching {
+        best(org.schabi.newpipe.extractor.channel.ChannelInfo.getInfo(yt(), url).avatars)
+    }.getOrNull()
 
     /** Новое в подписках: лента каждого канала (быстрый RSS), параллельно, свежие сверху. */
     fun feed(channels: List<String>): List<Vid> {
