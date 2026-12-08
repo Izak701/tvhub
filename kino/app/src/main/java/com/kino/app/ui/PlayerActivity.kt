@@ -225,7 +225,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> playBtn.setImageResource(R.drawable.ic_play)
             MediaPlayer.Event.Buffering -> buffering(ev.buffering < 100f)
             MediaPlayer.Event.LengthChanged -> {
-                totalTime.text = if (ev.lengthChanged > 0) fmt(ev.lengthChanged) else "LIVE"
+                totalTime.text = if (ev.lengthChanged > 0) fmt(ev.lengthChanged)
+                    else if (svc?.current()?.uri?.let { com.kino.app.player.YouTube.isYoutube(it) } == true) "--:--" else "LIVE"
                 seek.isEnabled = ev.lengthChanged > 0
             }
             MediaPlayer.Event.TimeChanged -> if (!userSeeking && keySeek < 0) {
