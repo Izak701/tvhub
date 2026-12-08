@@ -287,7 +287,7 @@ object HomeActions {
         }
     }
 
-    fun long(a: Activity, item: HomeItem, refresh: () -> Unit, move: (() -> Unit)? = null) {
+    fun long(a: Activity, item: HomeItem, move: (() -> Unit)? = null, refresh: () -> Unit) {
         when (item) {
             is HomeItem.Video -> recentMenu(a, item.r, refresh)
             is HomeItem.Site -> {
@@ -673,7 +673,7 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
             adapter = RowAdapter(row.kind, tv,
                 onClick = { HomeActions.click(act, it) { refresh() } },
                 // у плиток сайтов — сразу меню (удалить, изменить…), «Переместить ряд» — там же
-                onLong = { if (it is HomeItem.Site) HomeActions.long(act, it, { refresh() }) { startMove(row.title, it) } else startMove(row.title, it) },
+                onLong = { if (it is HomeItem.Site) HomeActions.long(act, it, { startMove(row.title, it) }) { refresh() } else startMove(row.title, it) },
                 onFocus = { item ->
                     onFocusItem(item)
                     // первый ряд — показать шапку целиком
