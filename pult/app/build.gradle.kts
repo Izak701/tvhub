@@ -25,8 +25,8 @@ android {
         applicationId = "com.example.pult"
         minSdk = 24
         targetSdk = 34
-        versionCode = 32
-        versionName = "3.10"
+        versionCode = 33
+        versionName = "3.11"
     }
     signingConfigs {
         if (keyProps != null) create("main") {

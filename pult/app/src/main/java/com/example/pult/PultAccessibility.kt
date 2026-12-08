@@ -353,7 +353,12 @@ class PultAccessibility : AccessibilityService() {
                     }
                 }
             }
-            P.TEXT -> typeText(String(p, Charsets.UTF_8))
+            P.TEXT -> {
+                val t = String(p, Charsets.UTF_8)
+                // заодно в буфер обмена устройства: на ТВ иначе не скопировать
+                runCatching { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("pult", t)) }
+                typeText(t)
+            }
             P.KEY -> key(String(p, Charsets.UTF_8))
         }
     }

@@ -200,10 +200,37 @@ fun openUrlDialog(ctx: Context) {
     com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
         .setTitle("Открыть ссылку").setView(box)
         .setNegativeButton("Отмена", null)
-        .setPositiveButton("Играть") { _, _ ->
+        .setPositiveButton("Открыть") { _, _ ->
             val u = input.text.toString().trim()
-            if (u.contains("://")) PlayerActivity.open(ctx, listOf(u), listOf(u.substringAfterLast('/').ifBlank { u }), 0)
+            if (!u.contains("://")) return@setPositiveButton
+            // YouTube — разбор в наш плеер; остальное, как раньше, сразу в плеер (потоки, файлы, smb)
+            if (com.kino.app.player.YouTube.isYoutube(u)) openLink(ctx, u)
+            else PlayerActivity.open(ctx, listOf(u), listOf(u.substringAfterLast('/').ifBlank { u }), 0)
         }.show()
+}
+
+/** Ссылка любого вида: YouTube и видео — в плеер, страница — во встроенный браузер. */
+fun openLink(ctx: Context, url: String) {
+    if (!url.startsWith("http")) PlayerActivity.open(ctx, listOf(url), listOf(url.substringAfterLast('/').ifBlank { url }), 0)
+    else ctx.startActivity(Intent(ctx, OpenLinkActivity::class.java).putExtra("url", url))
+}
+
+/**
+ * «Открыть скопированное». На ТВ буфер обмена заполняет Пульт: скопируйте на телефоне
+ * и нажмите в Пульте «📋 Открыть скопированное на устройстве» (или просто отправьте текст).
+ */
+fun openClipboard(ctx: Context) {
+    val t = runCatching {
+        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+            .primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim()
+    }.getOrNull().orEmpty()
+    val url = Regex("""(https?|rtsp|rtmp|smb|magnet)://\S+""").find(t)?.value
+    if (url != null) { openLink(ctx, url); return }
+    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+        .setTitle(if (t.isEmpty()) "Буфер обмена пуст" else "В буфере нет ссылки")
+        .setMessage((if (t.isEmpty()) "" else "Скопировано: «${t.take(80)}»\n\n") +
+            "На телевизоре: скопируйте ссылку на телефоне и в приложении Пульт нажмите «📋 Открыть скопированное на устройстве» — ссылка откроется здесь сразу.")
+        .setPositiveButton("Понятно", null).show()
 }
 
 /** На широких экранах (планшет/TV) — сетка из нескольких колонок. */
