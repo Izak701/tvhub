@@ -191,6 +191,12 @@ class WebPlayerActivity : AppCompatActivity() {
 
             override fun onPageCommitVisible(view: WebView, url: String?) = inject()
 
+            // YouTube — одностраничный сайт: переход к ролику меняет адрес без загрузки страницы
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (url != null) youtubeHandoff(url)
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
                 progress.visibility = View.GONE
                 inject(); updateHeader(); web.evaluateJavascript(MEDIA_JS, null)
@@ -430,6 +436,27 @@ class WebPlayerActivity : AppCompatActivity() {
                 web.postDelayed(handoff, 700) // ждём master-плейлист / все варианты
             }
         }
+    }
+
+    private var lastYt = ""
+    private var ytQuietUntil = 0L
+
+    /** Открыли ролик на сайте YouTube — играем его в плеере Kino (с лентой похожих), страницу возвращаем назад. */
+    private fun youtubeHandoff(url: String) {
+        if (stayOnSite || !com.kino.app.player.YouTube.isYoutube(url)) return
+        if (!Regex("""youtube\.com/(watch\?|shorts/|live/)|youtu\.be/""").containsMatchIn(url)) return
+        if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("yt_player", true)) return
+        val key = com.kino.app.data.Repo.bare(url)
+        if (key == lastYt || System.currentTimeMillis() < ytQuietUntil) return
+        lastYt = key
+        web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){try{v.pause()}catch(e){}})", null)
+        startActivity(Intent(this, OpenLinkActivity::class.java).putExtra("url", url))
+        // вернувшись из плеера — снова на списке роликов
+        web.postDelayed({
+            ytQuietUntil = System.currentTimeMillis() + 3000 // «назад» может попасть на прошлый ролик — его не открываем
+            if (web.canGoBack()) web.goBack()
+            lastYt = ""
+        }, 1500)
     }
 
     /** не переносить видео в плеер Kino (он уже не справился с этим сайтом) */

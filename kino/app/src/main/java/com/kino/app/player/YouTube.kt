@@ -141,6 +141,13 @@ object YouTube {
         } finally { pool.shutdownNow() }
     }
 
+    /** Похожие ролики (как «дальше» на YouTube) — для бесконечной ленты в плеере. */
+    fun related(url: String): List<Vid> = runCatching {
+        info(url).relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
+            .filter { !it.isShortFormContent && it.streamType != org.schabi.newpipe.extractor.stream.StreamType.LIVE_STREAM }
+            .map { vid(it) }
+    }.getOrDefault(emptyList())
+
     /** «Главная» без аккаунта: популярное из доступных подборок YouTube. */
     fun trending(): List<Vid> {
         val s = yt()

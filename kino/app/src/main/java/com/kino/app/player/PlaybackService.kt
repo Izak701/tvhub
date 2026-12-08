@@ -253,6 +253,7 @@ class PlaybackService : Service() {
                         }
                         qualities = q; qualityIdx = preferredQuality(q)
                         startMedia(it, start)
+                        extendYoutube(it)
                         if (qualityMode() == "ask" && q.count { v -> v.url != null || v.maxHeight > 0 } > 1) listener?.onAskQuality()
                     }
                 }.start()
@@ -345,6 +346,21 @@ class PlaybackService : Service() {
         hw = on
         prefs().edit().putBoolean("hw", on).apply()
         playCurrent(mp.time, keepQuality = true)
+    }
+
+    /**
+     * YouTube как в приложении: дошли до последнего ролика очереди — дописываем похожие,
+     * и «дальше» (▼ на пульте, свайп вверх) всегда есть куда листать.
+     */
+    private fun extendYoutube(cur: Item) {
+        if (!YouTube.isYoutube(cur.uri) || index < items.lastIndex) return
+        Thread {
+            val have = items.map { Repo.bare(it.uri) }.toHashSet()
+            val more = YouTube.related(cur.uri).filter { Repo.bare(it.url) !in have }.take(15)
+            if (more.isNotEmpty()) handler.post {
+                if (current()?.uri == cur.uri) { items.addAll(more.map { Item(it.url, it.title) }); listener?.onStateChanged() }
+            }
+        }.start()
     }
 
     // ---------------- видео «стоит»: картинки нет, время не идёт ----------------

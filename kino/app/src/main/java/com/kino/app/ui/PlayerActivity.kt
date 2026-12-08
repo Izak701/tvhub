@@ -603,6 +603,20 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     /** ⏮/⏭: по списку воспроизведения, а у видео с сайта — по сериям со страницы. */
+    /** Сейчас играет YouTube — работает лента «следующее / предыдущее». */
+    private fun ytFeed() = svc?.current()?.uri?.let { com.kino.app.player.YouTube.isYoutube(it) } == true
+
+    private fun feedNext() {
+        val s = svc ?: return
+        if (s.index < s.items.lastIndex) { info("▼  " + s.items[s.index + 1].name); s.next() }
+        else info("Подбираю похожие видео…")
+    }
+
+    private fun feedPrev() {
+        val s = svc ?: return
+        if (s.index > 0) { info("▲  " + s.items[s.index - 1].name); s.prev() } else s.seekTo(0)
+    }
+
     private fun navNext() {
         val s = svc ?: return
         if (s.index < s.items.lastIndex) s.next() else if (!navEpisode(true)) info("Это последняя серия")
@@ -932,6 +946,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    // YouTube: свайп вверх по середине экрана — следующее видео, вниз — предыдущее
+                    if (drag == Drag.NONE && e.actionMasked == MotionEvent.ACTION_UP && ytFeed()) {
+                        val dx = e.x - startX; val dy = startY - e.y
+                        if (abs(dy) > v.height * 0.18f && abs(dy) > abs(dx) * 1.5f) { if (dy > 0) feedNext() else feedPrev() }
+                    }
                     if (drag == Drag.SEEK) svc?.seekTo(target)
                     drag = Drag.NONE
                 }
@@ -965,7 +984,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 // панель скрыта — пауза/продолжить и показать панель; на строке перемотки «ОК» — тоже пауза
                 if (!controlsVisible) { togglePlay(); setControls(true); return true }
                 else if (currentFocus === seek) { togglePlay(); scheduleHide(); return true }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO ->
+            // YouTube: ▼ — следующее видео, ▲ — предыдущее (как лента в приложении YouTube)
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (!controlsVisible && ytFeed()) { feedNext(); return true } else if (!controlsVisible) { setControls(true); return true }
+            KeyEvent.KEYCODE_DPAD_UP -> if (!controlsVisible && ytFeed()) { feedPrev(); return true } else if (!controlsVisible) { setControls(true); return true }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO ->
                 if (!controlsVisible) { setControls(true); return true }
             KeyEvent.KEYCODE_BACK -> if (controlsVisible && isTv()) { setControls(false); return true }
         }
