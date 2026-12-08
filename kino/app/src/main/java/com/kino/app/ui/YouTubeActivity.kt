@@ -280,7 +280,8 @@ class YouTubeActivity : AppCompatActivity() {
     private fun show(t: Tab) {
         tab = t; channel = null; query = null
         tabs.visibility = View.VISIBLE; chanBar.visibility = View.GONE
-        for (i in 0 until tabs.childCount) styleChip(tabs.getChildAt(i) as TextView, Tab.values()[i] == t)
+        // в ряду, кроме вкладок, есть кнопка аккаунта — красим только вкладки
+        for (i in Tab.values().indices) styleChip(tabs.getChildAt(i) as TextView, Tab.values()[i] == t)
         when (t) {
             Tab.SUBS -> {
                 if (YtAccount.signedIn()) {
@@ -380,7 +381,7 @@ class YouTubeActivity : AppCompatActivity() {
         if (q.isEmpty()) return
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
         query = q; channel = null
-        for (i in 0 until tabs.childCount) styleChip(tabs.getChildAt(i) as TextView, false)
+        for (i in Tab.values().indices) styleChip(tabs.getChildAt(i) as TextView, false)
         // ссылка на ролик или канал — сразу открываем
         if (YouTube.isYoutube(q)) {
             if (Regex("/(@|channel/|c/|user/)").containsMatchIn(q)) openChannel(YouTube.Chan(q, "", null))
