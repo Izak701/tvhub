@@ -232,7 +232,10 @@ class DownloadService : Service() {
 
     // ---------------- YouTube: кусками по 10 МБ (целиком YouTube отдаёт медленно) + склейка ----------------
 
+    @Volatile private var currentName = ""
+
     private fun youtube(job: Job): Pair<Uri, String> {
+        currentName = job.name
         notify(progressNotif(job.name, -1, "Получаю ссылки YouTube…"))
         val (v, a, hgt) = YouTube.downloadPair(job.url, job.ytHeight.takeIf { it > 0 } ?: 1080)
         val tmpV = File(cacheDir, "dl_v.mp4"); val tmpA = File(cacheDir, "dl_a.m4a"); val tmpOut = File(cacheDir, "dl_out.mp4")
@@ -315,19 +318,30 @@ class DownloadService : Service() {
                 mx.addTrack(ex.getTrackFormat(t))
             }
             mx.start()
+            // кадры видео и звука — вперемешку по времени: если записать сначала всё видео, а потом звук,
+            // MediaMuxer на части устройств ждёт звук и «зависает» на 98 %
             val buf = java.nio.ByteBuffer.allocate(4 * 1024 * 1024)
             val info = android.media.MediaCodec.BufferInfo()
-            exs.forEachIndexed { k, ex ->
-                while (true) {
-                    if (cancelled) error("отменено")
-                    info.offset = 0
-                    info.size = ex.readSampleData(buf, 0)
-                    if (info.size < 0) break
-                    info.presentationTimeUs = ex.sampleTime
-                    @Suppress("WrongConstant")
-                    info.flags = if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                    mx.writeSampleData(tracks[k], buf, info)
-                    ex.advance()
+            val done = BooleanArray(exs.size)
+            val totalUs = exs.maxOf { ex -> runCatching { ex.getTrackFormat(0).getLong(android.media.MediaFormat.KEY_DURATION) }.getOrDefault(0L) }.coerceAtLeast(1)
+            var lastN = 0L
+            while (!done.all { it }) {
+                if (cancelled) error("отменено")
+                var k = -1; var best = Long.MAX_VALUE
+                exs.forEachIndexed { i, ex -> if (!done[i]) { val t = ex.sampleTime; if (t < 0) done[i] = true else if (t < best) { best = t; k = i } } }
+                if (k < 0) break
+                val ex = exs[k]
+                info.offset = 0
+                info.size = ex.readSampleData(buf, 0)
+                if (info.size < 0) { done[k] = true; continue }
+                info.presentationTimeUs = ex.sampleTime
+                @Suppress("WrongConstant")
+                info.flags = if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                mx.writeSampleData(tracks[k], buf, info)
+                if (!ex.advance()) done[k] = true
+                if (System.currentTimeMillis() - lastN > 1000) {
+                    lastN = System.currentTimeMillis()
+                    notify(progressNotif(currentName, 98, "Склеиваю видео и звук… " + (best * 100 / totalUs).coerceIn(0, 100) + " %"))
                 }
             }
             mx.stop()

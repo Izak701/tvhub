@@ -183,6 +183,11 @@ object Sync {
                     val play = req.optJSONObject("play")
                     if (play != null) main.post { receivePlay(play, req.optString("from")) }
                 }
+                "together" -> {
+                    reply(JSONObject().put("ok", true), true)
+                    val play = req.optJSONObject("play")
+                    if (play != null) main.post { receiveInvite(play, req.optString("from")) }
+                }
                 "full" -> {
                     val b = req.optJSONObject("bundle")
                     if (b != null) onMain { applyFull(b) }
@@ -454,6 +459,47 @@ object Sync {
         sourceId?.let { play.put("sourceId", it) }
         val st = onMain { state() }
         call(d, JSONObject().put("op", "play").put("from", name()).put("state", st).put("play", play))
+    }
+
+    /**
+     * «Смотреть вместе»: пригласить устройство. Там появится вопрос «Присоединиться?», после «Да» видео
+     * откроется и пойдёт синхронно с ведущим. Вызывать не из главного потока.
+     */
+    fun inviteTogether(d: Device, uri: String, name: String, page: String, posMs: Long) {
+        val myIp = DatagramSocket().use { it.connect(InetAddress.getByName(d.host), d.port); it.localAddress.hostAddress }
+        val play = JSONObject().put("uri", uri).put("name", name).put("page", page).put("pos", posMs)
+            .put("ip", myIp).put("ua", com.kino.app.ui.Play.currentUa)
+        call(d, JSONObject().put("op", "together").put("from", name()).put("play", play))
+    }
+
+    private fun receiveInvite(p: JSONObject, from: String) {
+        val uri = p.optString("uri"); val ip = p.optString("ip")
+        if (uri.isBlank() || ip.isBlank()) return
+        p.optString("ua").takeIf { it.isNotBlank() }?.let { com.kino.app.ui.Play.currentUa = it }
+        val play = Intent(app, PlayerActivity::class.java)
+            .putStringArrayListExtra("uris", arrayListOf(uri))
+            .putStringArrayListExtra("names", arrayListOf(p.optString("name").ifBlank { "Видео" }))
+            .putExtra("index", 0).putExtra("referer", p.optString("page"))
+            .putExtra("startAt", p.optLong("pos")).putExtra("wt_host", ip)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val ask = Intent(app, com.kino.app.ui.TogetherInviteActivity::class.java)
+            .putExtra("from", from).putExtra("title", p.optString("name")).putExtra("play", play)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // вопрос — окном (если Kino открыт или можно открыть поверх), и всегда уведомлением
+        val shown = if (started > 0) runCatching { app.startActivity(ask) }.isSuccess else Background.launch(app, ask)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26)
+            nm.createNotificationChannel(NotificationChannel("together", "Смотреть вместе", NotificationManager.IMPORTANCE_HIGH))
+        val pi = PendingIntent.getActivity(app, 78, play, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(app, "together")
+            .setSmallIcon(R.drawable.ic_play)
+            .setContentTitle("👥 «$from» зовёт смотреть вместе")
+            .setContentText(p.optString("name") + " — нажмите, чтобы присоединиться")
+            .setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(10 * 60_000)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(0, "Присоединиться", pi)
+            .build()
+        if (!shown || started == 0) runCatching { nm.notify(78, n) }
     }
 
     // ---------------- состояние и слияние (только главный поток) ----------------

@@ -65,4 +65,11 @@
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
+    <!-- окно-вопрос поверх всего («Смотреть вместе?») -->
+    <style name="Theme.Kino.Dialogish" parent="Theme.Kino">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>
