@@ -79,7 +79,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private val mp: MediaPlayer? get() = svc?.mp
     private val duration: Long get() = svc?.durationMs ?: 0L
     private var keySeek = -1L
-    private val doKeySeek = Runnable { if (keySeek >= 0) { svc?.seekTo(keySeek); keySeek = -1L } }
+    private val doKeySeek = Runnable { if (keySeek >= 0) { noteSeek(keySeek); svc?.seekTo(keySeek); keySeek = -1L } }
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -229,6 +229,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 totalTime.text = if (ev.lengthChanged > 0) fmt(ev.lengthChanged)
                     else if (svc?.current()?.uri?.let { com.kino.app.player.YouTube.isYoutube(it) } == true) "--:--" else "LIVE"
                 seek.isEnabled = ev.lengthChanged > 0
+                seek.post { drawSegments() }
             }
             MediaPlayer.Event.TimeChanged -> if (!userSeeking && keySeek < 0) {
                 // пока поток догружается после перемотки, полоса показывает цель, а не старое время
@@ -492,23 +493,156 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val t = svc?.mp?.time ?: return
         introPrefs().edit().putLong(k, t).apply()
         info("Запомнил: заставка кончается на ${fmt(t)}.\nВ следующих сериях появится «Пропустить заставку»")
+        drawSegments()
     }
 
     private var skipChip: android.widget.TextView? = null
     private var introChecked = ""
+    /** отрезки из глав самого видео (Opening, Intro, Заставка, Титры…) */
+    private var chapterSegs: List<com.kino.app.player.Segments.Seg> = emptyList()
+    private var chaptersFor = ""
+    private val skippedAsk = HashSet<Long>()
 
-    /** Кнопка «Пропустить заставку» в начале серии, если для сериала отмечен конец заставки. */
+    /** Заставка сериала (отмеченная или выученная): начало..конец. */
+    private fun introSeg(): com.kino.app.player.Segments.Seg? {
+        val k = introKey() ?: return null
+        val end = introPrefs().getLong(k, 0).takeIf { it > 0 } ?: return null
+        return com.kino.app.player.Segments.Seg(introPrefs().getLong("$k#s", 0), end, "intro")
+    }
+
+    /** Все отрезки текущего видео для шкалы и кнопки: SponsorBlock + главы + заставка сериала. */
+    private fun allSegs(): List<com.kino.app.player.Segments.Seg> {
+        val s = svc ?: return emptyList()
+        val sb = s.sponsor.map { com.kino.app.player.Segments.Seg(it.first, it.second, it.third) }
+        if (sb.isNotEmpty()) return sb
+        if (com.kino.app.player.Segments.introMode(this) == com.kino.app.player.Segments.OFF) return emptyList()
+        return chapterSegs.ifEmpty { listOfNotNull(introSeg()) }
+    }
+
+    private fun segMode(seg: com.kino.app.player.Segments.Seg): String =
+        if (svc?.sponsor?.isNotEmpty() == true) com.kino.app.player.Segments.mode(this, seg.cat)
+        else com.kino.app.player.Segments.introMode(this)
+
+    /** Кнопка «Пропустить …»: показываем, пока идёт отрезок; «Пропускать сразу» — без вопроса (один раз). */
     private fun checkIntro(t: Long) {
-        val k = introKey() ?: return
-        val end = introPrefs().getLong(k, 0)
         val chip = skipChip ?: return
-        val show = end > 0 && t < end - 2000 && t < 6 * 60_000
-        if (show && getSharedPreferences("settings", MODE_PRIVATE).getBoolean("intro_auto", false) && introChecked != svc?.current()?.uri) {
-            introChecked = svc?.current()?.uri.orEmpty(); svc?.seekTo(end); info("Заставка пропущена"); return
+        checkChapters()
+        val seg = allSegs().firstOrNull { t >= it.start - 500 && t < it.end - 1500 && segMode(it) in setOf(com.kino.app.player.Segments.ASK, com.kino.app.player.Segments.AUTO) }
+        if (seg != null && segMode(seg) == com.kino.app.player.Segments.AUTO && svc?.sponsor.isNullOrEmpty()) {
+            val key = svc?.current()?.uri.orEmpty() + "@" + seg.start
+            if (introChecked != key) { introChecked = key; svc?.seekTo(seg.end); info("Заставка пропущена") }
+            chip.visibility = View.GONE; return
+        }
+        val show = seg != null && segMode(seg) == com.kino.app.player.Segments.ASK && seg.start !in skippedAsk
+        if (show && chip.visibility != View.VISIBLE) {
+            chip.text = "⏭  Пропустить: " + com.kino.app.player.Segments.name(seg!!.cat).lowercase() +
+                if (isTv(this)) "  (ОК)" else ""
         }
         chip.visibility = if (show) View.VISIBLE else View.GONE
-        chip.tag = end
+        chip.tag = seg?.end
+        chip.setTag(R.id.root, seg?.start)
     }
+
+    /** Нажали «Пропустить» (или ОК на пульте, пока кнопка видна). */
+    private fun skipNow(): Boolean {
+        val chip = skipChip ?: return false
+        if (chip.visibility != View.VISIBLE) return false
+        (chip.getTag(R.id.root) as? Long)?.let { skippedAsk += it }
+        (chip.tag as? Long)?.let { svc?.seekTo(it) }
+        chip.visibility = View.GONE
+        return true
+    }
+
+    /** Главы внутри видео («Opening», «Intro», «Заставка», «Ending», «Титры») — та же кнопка, без ручной отметки. */
+    private fun checkChapters() {
+        val s = svc ?: return
+        val uri = s.current()?.uri ?: return
+        if (chaptersFor == uri || duration <= 0) return
+        chaptersFor = uri; skippedAsk.clear(); chapterSegs = emptyList()
+        chapterSegs = runCatching {
+            val ch = s.mp.getChapters(-1) ?: return@runCatching emptyList()
+            ch.indices.mapNotNull { i ->
+                val c = ch[i]; val name = c.name.orEmpty()
+                val end = if (i + 1 < ch.size) ch[i + 1].timeOffset else duration
+                val cat = when {
+                    Regex("(?i)\\b(op|opening|intro)\\b|заставк|вступлен|начальн|опенинг").containsMatchIn(name) -> "intro"
+                    Regex("(?i)\\b(ed|ending|outro|credits)\\b|титры|эндинг|концовк").containsMatchIn(name) -> "outro"
+                    Regex("(?i)preview|превью|анонс|next episode|следующ").containsMatchIn(name) -> "preview"
+                    else -> null
+                } ?: return@mapNotNull null
+                com.kino.app.player.Segments.Seg(c.timeOffset, end, cat).takeIf { it.end - it.start in 5_000..600_000 }
+            }
+        }.getOrDefault(emptyList())
+        if (chapterSegs.isNotEmpty()) drawSegments()
+    }
+
+    // --- «сам анализирует»: учится по вашим перемоткам. Перемотали в начале серии вперёд на 40 с – 3 мин
+    // в двух сериях одного сериала примерно с того же места на то же — это заставка: запоминаем и дальше предлагаем пропустить.
+    private var seekFrom = -1L
+    private var seekTo = -1L
+    private val seekDone = Runnable { learnFromSeek() }
+
+    private fun noteSeek(to: Long) {
+        val s = svc ?: return
+        if (seekFrom < 0) seekFrom = s.mp.time
+        seekTo = to
+        handler.removeCallbacks(seekDone); handler.postDelayed(seekDone, 3000)
+    }
+
+    private fun learnFromSeek() {
+        val from = seekFrom; val to = seekTo
+        seekFrom = -1L; seekTo = -1L
+        if (svc?.sponsor?.isNotEmpty() == true || from < 0) return
+        val k = introKey() ?: return
+        if (introPrefs().getLong(k, 0) > 0) return
+        val jump = to - from
+        if (from > 6 * 60_000 || jump !in 40_000..180_000) return
+        val ep = svc?.current()?.uri.orEmpty()
+        val cand = introPrefs().getString("$k#cand", null)?.split('|')
+        if (cand != null && cand.size == 3 && cand[2] != ep) {
+            val cf = cand[0].toLong(); val ct = cand[1].toLong()
+            if (abs(cf - from) < 25_000 && abs(ct - to) < 25_000) {
+                val st = minOf(cf, from); val en = maxOf(ct, to)
+                introPrefs().edit().putLong(k, en).putLong("$k#s", st).remove("$k#cand").apply()
+                info("Похоже, это заставка (${fmt(st)}–${fmt(en)}). В следующих сериях предложу её пропустить")
+                drawSegments()
+                return
+            }
+        }
+        introPrefs().edit().putString("$k#cand", "$from|$to|$ep").apply()
+    }
+
+    // --- цветные отметки на шкале (как в SmartTube)
+    private var segOverlay: android.graphics.drawable.Drawable? = null
+
+    private fun drawSegments() {
+        if (!::seek.isInitialized) return
+        segOverlay?.let { seek.overlay.remove(it) }; segOverlay = null
+        val segs = allSegs().filter { segMode(it) != com.kino.app.player.Segments.OFF }
+        if (segs.isEmpty() || duration <= 0) return
+        val dur = duration
+        val d = resources.displayMetrics.density
+        val dr = object : android.graphics.drawable.Drawable() {
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun draw(c: android.graphics.Canvas) {
+                val l = seek.paddingLeft.toFloat(); val r = (seek.width - seek.paddingRight).toFloat()
+                val cy = seek.height / 2f; val hh = 2.5f * d
+                for (sg in segs) {
+                    p.color = com.kino.app.player.Segments.color(sg.cat)
+                    val x0 = l + (r - l) * sg.start / dur; val x1 = l + (r - l) * sg.end.coerceAtMost(dur) / dur
+                    c.drawRect(x0, cy - hh, maxOf(x1, x0 + 2 * d), cy + hh, p)
+                }
+            }
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+            @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        }
+        dr.setBounds(0, 0, seek.width, seek.height)
+        seek.overlay.add(dr); segOverlay = dr
+        seek.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> segOverlay?.setBounds(0, 0, v.width, v.height) }
+    }
+
+    override fun onSegments() { runOnUiThread { drawSegments() } }
 
     // ---------------- смотреть вместе ----------------
 
@@ -1012,6 +1146,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         if (duration <= 0) return
         val t = (s.mp.time + ms).coerceIn(0, duration - 1000)
+        noteSeek(t)
         s.seekTo(t)
         info((if (ms > 0) "+" else "−") + "${abs(ms) / 1000} с  (${fmt(t)})")
     }
@@ -1036,7 +1171,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             setPadding((18 * d).toInt(), (10 * d).toInt(), (18 * d).toInt(), (10 * d).toInt())
             background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 24 * d; setColor(android.graphics.Color.WHITE) }
             isFocusable = true; isClickable = true; visibility = View.GONE
-            setOnClickListener { (tag as? Long)?.let { svc?.seekTo(it) }; visibility = View.GONE }
+            setOnClickListener { skipNow() }
         }
         findViewById<FrameLayout>(R.id.root).addView(skipChip, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END or android.view.Gravity.BOTTOM).apply {
             val d = resources.displayMetrics.density; rightMargin = (24 * d).toInt(); bottomMargin = (110 * d).toInt()
@@ -1091,7 +1226,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             override fun onStartTrackingTouch(sb: SeekBar) { userSeeking = true; handler.removeCallbacks(hideControls) }
             override fun onStopTrackingTouch(sb: SeekBar) {
                 userSeeking = false
-                if (duration > 0) svc?.seekTo(sb.progress * duration / 1000)
+                if (duration > 0) { noteSeek(sb.progress * duration / 1000); svc?.seekTo(sb.progress * duration / 1000) }
                 scheduleHide()
             }
         })
@@ -1226,7 +1361,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                         val dx = e.x - startX; val dy = startY - e.y
                         if (dy > v.height * 0.18f && abs(dy) > abs(dx) * 1.5f) showNextPanel(null)
                     }
-                    if (drag == Drag.SEEK) svc?.seekTo(target)
+                    if (drag == Drag.SEEK) { noteSeek(target); svc?.seekTo(target) }
                     drag = Drag.NONE
                 }
             }
@@ -1278,7 +1413,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { navPrev(); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
                 // панель скрыта — пауза/продолжить и показать панель; на строке перемотки «ОК» — тоже пауза
-                if (!controlsVisible) { togglePlay(); setControls(true); return true }
+                if (!controlsVisible && skipNow()) return true
+                else if (!controlsVisible) { togglePlay(); setControls(true); return true }
                 else if (currentFocus === seek) { togglePlay(); scheduleHide(); return true }
             // YouTube: ▼ — следующее видео, ▲ — предыдущее (как лента в приложении YouTube)
             // YouTube: ▼ — панель «Дальше» (очередь и похожие), выбираете сами

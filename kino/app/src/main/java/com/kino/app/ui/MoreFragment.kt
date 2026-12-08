@@ -163,6 +163,10 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 "SponsorBlock, как в SmartTube: спонсоры, самореклама, «подпишитесь», заставки", prefs.getBoolean("sponsorblock", true)) {
                 prefs.edit().putBoolean("sponsorblock", it).apply()
             }
+            row(this, R.drawable.ic_edit, cBlue, "SponsorBlock: что пропускать",
+                com.kino.app.player.Segments.CATS.keys.count { com.kino.app.player.Segments.mode(ctx, it) == com.kino.app.player.Segments.AUTO }.let { n ->
+                    "Сразу — $n из ${com.kino.app.player.Segments.CATS.size}; остальное — кнопкой «Пропустить» или отметкой на шкале" }
+            ).view.setOnClickListener { sponsorDialog() }
             switchRow(this, R.drawable.ic_play, cBlue, "Автопереход к следующему",
                 "Выкл — после ролика появится «Дальше», и вы выберете сами", prefs.getBoolean("yt_autoplay", false)) {
                 prefs.edit().putBoolean("yt_autoplay", it).apply()
@@ -188,9 +192,19 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             switchRow(this, R.drawable.ic_history, cYellow, "Уведомлять о новых сериях",
                 "Сериалы, которые вы смотрели, проверяются раз в 12 часов (${com.kino.app.data.NewEpisodes.followed(ctx).size})",
                 prefs.getBoolean("ep_notify", true)) { prefs.edit().putBoolean("ep_notify", it).apply() }
-            switchRow(this, R.drawable.ic_speed, cYellow, "Автопропуск заставки",
-                "Если для сериала отмечен конец заставки (⋮ в плеере → «Отметить конец заставки»)",
-                prefs.getBoolean("intro_auto", false)) { prefs.edit().putBoolean("intro_auto", it).apply() }
+            run {
+                val modes = listOf(com.kino.app.player.Segments.ASK to "Спрашивать — кнопка «Пропустить»",
+                    com.kino.app.player.Segments.AUTO to "Пропускать сразу", com.kino.app.player.Segments.OFF to "Выключено")
+                val cur = com.kino.app.player.Segments.introMode(ctx)
+                val rr = row(this, R.drawable.ic_speed, cYellow, "Заставки сериалов: " + (modes.firstOrNull { it.first == cur }?.second ?: ""),
+                    "Kino узнаёт заставку по главам видео и по вашим перемоткам в двух сериях; можно отметить вручную (⋮ → «Отметить конец заставки»)")
+                rr.view.setOnClickListener {
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx).setTitle("Заставки сериалов")
+                        .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), modes.indexOfFirst { it.first == cur }) { d, w ->
+                            prefs.edit().putString("intro_mode", modes[w].first).apply(); d.dismiss(); build()
+                        }.show()
+                }
+            }
             if (!isTv(ctx)) switchRow(this, R.drawable.ic_tv, cYellow, "Картинка в картинке",
                 "Вышли на главный экран во время просмотра — видео в маленьком окне", prefs.getBoolean("pip", true)) { prefs.edit().putBoolean("pip", it).apply() }
             row(this, R.drawable.ic_edit, cYellow, "Субтитры: размер, цвет, фон", "Применится при следующем запуске видео").view.setOnClickListener { subtitleDialog() }
@@ -694,6 +708,26 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 }.start()
             }
         }.start()
+    }
+
+    /** Как в SmartTube: для каждой категории SponsorBlock — что делать; цвет — как на шкале плеера. */
+    private fun sponsorDialog() {
+        val ctx = requireContext()
+        val S = com.kino.app.player.Segments
+        val cats = S.CATS.keys.toList()
+        fun label(c: String): CharSequence {
+            val sp = android.text.SpannableString("●  " + S.name(c) + " — " + S.modeName(S.mode(ctx, c)).substringBefore(" ("))
+            sp.setSpan(android.text.style.ForegroundColorSpan(S.color(c)), 0, 1, 0)
+            return sp
+        }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx).setTitle("SponsorBlock: что пропускать")
+            .setItems(cats.map { label(it) }.toTypedArray()) { _, w ->
+                val c = cats[w]
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx).setTitle(S.name(c))
+                    .setSingleChoiceItems(S.MODES.map { it.second }.toTypedArray(), S.MODES.indexOfFirst { it.first == S.mode(ctx, c) }) { d, m ->
+                        S.setMode(ctx, c, S.MODES[m].first); d.dismiss(); build(); sponsorDialog()
+                    }.show()
+            }.setPositiveButton("Готово", null).show()
     }
 
     private fun subtitleDialog() {

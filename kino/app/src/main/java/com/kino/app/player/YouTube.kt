@@ -204,9 +204,10 @@ object YouTube {
     }.getOrDefault(emptyList())
 
     /** SponsorBlock: отрезки с рекламой спонсора, самопиаром, просьбами подписаться, заставками (как в SmartTube). */
-    fun sponsorSegments(url: String): List<Triple<Long, Long, String>> = runCatching {
+    fun sponsorSegments(url: String, wanted: List<String>): List<Triple<Long, Long, String>> = runCatching {
         val id = com.kino.app.data.Repo.bare(url).removePrefix("youtube:").takeIf { it.length == 11 } ?: return emptyList()
-        val cats = java.net.URLEncoder.encode("[\"sponsor\",\"selfpromo\",\"interaction\",\"intro\",\"outro\",\"music_offtopic\"]", "UTF-8")
+        if (wanted.isEmpty()) return emptyList()
+        val cats = java.net.URLEncoder.encode(org.json.JSONArray(wanted).toString(), "UTF-8")
         val c = URL("https://sponsor.ajay.app/api/skipSegments?videoID=$id&categories=$cats").openConnection() as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 8000
         if (c.responseCode != 200) return emptyList()
@@ -217,10 +218,7 @@ object YouTube {
         }.filter { it.second - it.first > 1000 }
     }.getOrDefault(emptyList())
 
-    fun sponsorName(cat: String) = when (cat) {
-        "sponsor" -> "реклама спонсора"; "selfpromo" -> "самореклама"; "interaction" -> "просьба подписаться"
-        "intro" -> "заставка"; "outro" -> "концовка"; "music_offtopic" -> "не музыка"; else -> "вставка"
-    }
+    fun sponsorName(cat: String) = Segments.name(cat).lowercase()
 
     private val relCache = HashMap<String, Pair<Long, List<Vid>>>()
 
