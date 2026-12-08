@@ -283,7 +283,9 @@ class PlaybackService : Service() {
         // видео с сайта — через посредника: куки, Origin/Referer плеера, снятие маскировки кусков
         val viaProxy = raw.startsWith("http") && referer.startsWith("http") && !YouTube.isYoutube(raw) && !YouTube.isYoutube(referer) &&
             prefs().getBoolean("proxy", true)
-        val url = if (viaProxy) StreamProxy.wrap(raw, ref) else raw
+        // YouTube: файл целиком отдаётся медленно — берём кусками через посредника (полная скорость)
+        fun ytChunk(u: String) = u.contains("googlevideo.com/videoplayback") && prefs().getBoolean("yt_chunks", true)
+        val url = if (viaProxy) StreamProxy.wrap(raw, ref) else if (ytChunk(raw)) StreamProxy.wrapYoutube(raw) else raw
         val media = runCatching {
             when {
                 url.startsWith("content://") -> {
@@ -299,7 +301,7 @@ class PlaybackService : Service() {
         media.addOption(":http-user-agent=${Play.currentUa}")
         if (ref.isNotBlank() && !viaProxy) media.addOption(":http-referrer=$ref")
         if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
-        q?.audio?.let { media.addOption(":input-slave=$it") }
+        q?.audio?.let { a -> media.addOption(":input-slave=" + if (ytChunk(a)) StreamProxy.wrapYoutube(a) else a) }
         if (startMs > 0) media.addOption(":start-time=${startMs / 1000.0}")
         startedAt = startMs
         pendingStart = startMs
