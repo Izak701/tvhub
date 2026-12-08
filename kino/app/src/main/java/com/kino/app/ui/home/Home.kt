@@ -79,7 +79,8 @@ object HomeData {
         }
 
         val sites = (if (kids) emptyList() else listOf(HomeItem.Action("youtube", "YouTube", R.drawable.ic_youtube, "Подписки, поиск, каналы — в плеере Kino"))) +
-            Sites.all(ctx).filter { !kids || com.kino.app.data.Profiles.kidsAllowed(it.url) }.map { HomeItem.Site(it) } + HomeItem.Action("add_site", "Добавить сайт", R.drawable.ic_add, "Ссылка на сайт или папку")
+            // главная страница YouTube как «сайт» не нужна — есть встроенный YouTube (плитка выше)
+            Sites.all(ctx).filter { (!kids || com.kino.app.data.Profiles.kidsAllowed(it.url)) && !isYoutubeHome(it.url) }.map { HomeItem.Site(it) } + HomeItem.Action("add_site", "Добавить сайт", R.drawable.ic_add, "Ссылка на сайт или папку")
         if ("sites" in show) out += HomeRow("Сайты и закреплённое", CardKind.TILE, sites)
 
         val quick = mutableListOf<HomeItem>(
@@ -139,7 +140,7 @@ object HomeData {
         val pos = if (p != null && p.duration > 0 && !p.watched) "${PlayerActivity.fmt(p.position)} из ${PlayerActivity.fmt(p.duration)}"
         else if (p?.watched == true) "Просмотрено" else ""
         val src = if (r.page.startsWith("http")) host(r.page) else if (r.uri.startsWith("/") || r.uri.startsWith("content:")) "Файл" else host(r.uri)
-        return listOf(src, pos, DateUtils.getRelativeTimeSpanString(r.time).toString()).filter { it.isNotBlank() }.joinToString("  ·  ")
+        return listOf(src, pos, com.kino.app.ui.Ago.ru(r.time)).filter { it.isNotBlank() }.joinToString("  ·  ")
     }
 
     fun continueText(t: Title): String {
@@ -350,6 +351,7 @@ object HomeActions {
     }
 
     fun openSite(a: Context, s: Sites.Site) {
+        if (isYoutubeHome(s.url)) { a.startActivity(Intent(a, com.kino.app.ui.YouTubeActivity::class.java)); return }
         if (s.web) a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", s.url))
         else a.startActivity(Intent(a, SiteActivity::class.java).putExtra("url", s.url).putExtra("name", s.name))
     }
@@ -565,7 +567,7 @@ class RowAdapter(
                 }
             }
             is HomeItem.Video -> {
-                h.sub.text = HomeData.videoMeta(item.r).substringBefore("  ·  " + DateUtils.getRelativeTimeSpanString(item.r.time))
+                h.sub.text = HomeData.videoMeta(item.r).substringBefore("  ·  " + com.kino.app.ui.Ago.ru(item.r.time))
                 h.icon.visibility = View.VISIBLE
                 h.icon.setImageResource(R.drawable.ic_play)
                 h.icon.setColorFilter(0x66FFFFFF)
@@ -817,4 +819,11 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
         val rv = rowViews.values.firstOrNull()?.second ?: return
         rv.postDelayed({ rv.getChildAt(0)?.requestFocus() }, 300)
     }
+}
+
+/** Главная страница YouTube (не конкретный ролик/канал) — её заменяет встроенный YouTube Kino. */
+internal fun isYoutubeHome(url: String): Boolean {
+    val u = android.net.Uri.parse(url.trim())
+    val host = u.host.orEmpty().lowercase().removePrefix("www.").removePrefix("m.")
+    return host == "youtube.com" && u.path.orEmpty().trim('/').isEmpty() && u.query.isNullOrBlank()
 }
