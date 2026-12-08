@@ -170,6 +170,12 @@ class WebPlayerActivity : AppCompatActivity() {
                     runOnUiThread { blocked() }
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
+                // настоящий «откуда» запроса (адрес плеера сайта) — без него сервер не отдаёт видео нашему плееру
+                val us = u.toString().lowercase()
+                if (us.contains(".m3u8") || us.contains(".mpd") || us.contains(".mp4"))
+                    com.kino.app.player.StreamHeaders.note(u.toString(),
+                        request.requestHeaders["Referer"] ?: request.requestHeaders["referer"]
+                            ?: (request.requestHeaders["Origin"] ?: request.requestHeaders["origin"])?.let { "$it/" })
                 sniff(u.toString())
                 return null
             }
