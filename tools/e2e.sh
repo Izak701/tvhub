@@ -15,6 +15,8 @@ cat > /tmp/settings.xml <<'X'
 <map>
     <string name="ui_mode">tv</string>
     <boolean name="yt_autoplay" value="false" />
+    <string name="quality_mode">auto</string>
+    <int name="qualityH" value="720" />
 </map>
 X
 adb push /tmp/settings.xml /data/local/tmp/settings.xml
@@ -37,13 +39,13 @@ key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT; shot 11_yt_focus 2
 
 echo "== 3. Плеер: YouTube"
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-shot 20_yt_play_10s 10; shot 21_yt_play_30s 20; shot 22_yt_play_60s 30
+shot 20_yt_play_10s 10; key KEYCODE_DPAD_CENTER; shot 21_yt_controls 2; shot 22_yt_play_40s 28; shot 23_yt_play_70s 30
 adb shell dumpsys media_session | grep -iE "state=|package=com.kino" > $OUT/media_session_yt.txt
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
 echo "== 4. Плеер: другое видео YouTube (короткое)"
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
-shot 23_yt2_play_25s 25; shot 24_yt2_play_45s 20
+shot 24_yt2_25s 25
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
 echo "== 5. Плеер: обычный mp4 (https и http)"

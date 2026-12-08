@@ -100,7 +100,10 @@ class PlaybackService : Service() {
     private fun prefs() = getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     private val saver = object : Runnable {
-        override fun run() { savePos(); handler.postDelayed(this, 10_000) }
+        override fun run() {
+            savePos(); handler.postDelayed(this, 10_000)
+            runCatching { android.util.Log.i("KinoYT", "pos ${mp.time}/${durationMs} playing=${mp.isPlaying} q=$qualityIdx/${qualities.size}") }
+        }
     }
 
     private val focusRequest by lazy {
