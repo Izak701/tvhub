@@ -1162,6 +1162,7 @@ class MainActivity : Activity() {
         add(L.f("Версия {}", appVersion()), "github.com/Izak701/tvhub · " + L.t("автор и другие приложения")) { openRepo() }
 
         head(L.t("Устройство"))
+        add(L.t("Сообщить об ошибке"), L.t("описание + журнал → GitHub, Telegram или скопировать")) { CrashLog.report(this) }
         add(L.t("Состояние системы"), if (Health.launcherService(this)) L.t("всё ли работает · облегчённый режим") else L.t("⚠ служба лаунчера выключена")) {
             Health.show(this, prefs, isDefaultLauncher(), { requestHome() }) { openA11ySettings() }
         }

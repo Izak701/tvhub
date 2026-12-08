@@ -256,6 +256,8 @@ class MainActivity : Activity(), TransferUi {
             LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
         root.addView(button(L.f("Проверить обновления (версия {})", ver)) { Updater.run(this, false) },
             LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
+        root.addView(button(L.t("Сообщить об ошибке")) { CrashLog.report(this) },
+            LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
         root.addView(label(L.t("Автор и другие приложения: github.com/Izak701/tvhub"), 14f, Color.parseColor("#99FFFFFF"), false).also { v ->
             v.setPadding(0, dp(12f), 0, 0)
             v.paintFlags = v.paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG

@@ -155,11 +155,27 @@ object YouTube {
     }
 
     /** Похожие ролики (как «дальше» на YouTube) — для бесконечной ленты в плеере. */
-    fun related(url: String): List<Vid> = runCatching {
-        info(url).relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
-            .filter { !it.isShortFormContent && it.streamType != org.schabi.newpipe.extractor.stream.StreamType.LIVE_STREAM }
-            .map { vid(it) }
-    }.getOrDefault(emptyList())
+    private val relCache = HashMap<String, Pair<Long, List<Vid>>>()
+
+    /**
+     * Похожие ролики. Только страница ролика, без разбора ссылок на видео: полный разбор (расшифровка
+     * подписи) тяжёлый — на слабой приставке несколько таких подряд вешали экран и роняли Kino по памяти.
+     */
+    fun related(url: String): List<Vid> {
+        val k = url.trim()
+        synchronized(relCache) { relCache[k]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.let { return it.second } }
+        val r = runCatching {
+            val s = yt()
+            val ex = s.getStreamExtractor(k)
+            ex.fetchPage()
+            val items = ex.relatedItems?.items.orEmpty()
+            items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
+                .filter { !it.isShortFormContent && it.streamType != org.schabi.newpipe.extractor.stream.StreamType.LIVE_STREAM }
+                .map { vid(it) }
+        }.getOrDefault(emptyList())
+        synchronized(relCache) { relCache[k] = System.currentTimeMillis() to r; if (relCache.size > 40) relCache.remove(relCache.keys.first()) }
+        return r
+    }
 
     /** «Главная» без аккаунта: популярное из доступных подборок YouTube. */
     fun trending(): List<Vid> {

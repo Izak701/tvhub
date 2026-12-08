@@ -151,6 +151,7 @@ class SettingsPanel(
         section("Приложение")
         toggle("Проверять обновления", { cfg.autoUpdate }) { cfg.autoUpdate = it }
         box.addView(button("Проверить обновления") { extra.checkUpdates() }, full())
+        box.addView(button("Сообщить об ошибке") { CrashLog.report(act) }, full())
         box.addView(button(if (CloudLite.connected(act)) "Облачная синхронизация · подключена" else "Облачная синхронизация (общий аккаунт Kino)") { cfg.save(); CloudLite.menu(act) }, full())
         box.addView(button("Сбросить все настройки") {
             AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Сбросить настройки?")

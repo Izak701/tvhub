@@ -23,6 +23,7 @@ class DiagActivity : Activity() {
         body.setTextIsSelectable(true)
         body.background = Ui.glass(this, 18f, Color.parseColor("#26FFFFFF"))
         body.setPadding(Ui.dp(this, 14f), Ui.dp(this, 12f), Ui.dp(this, 14f), Ui.dp(this, 12f))
+        Ui.add(root, Ui.button(this, "Сообщить об ошибке…") { CrashLog.report(this) }, 12f)
         Ui.add(root, Ui.button(this, "Скопировать всё") {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("pult", report()))
             Ui.toast(this, "Скопировано")

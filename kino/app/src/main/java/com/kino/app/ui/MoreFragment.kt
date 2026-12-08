@@ -407,6 +407,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             u.view.setOnClickListener { com.kino.app.data.Updater.check(requireActivity(), manual = true) { if (isAdded) build() } }
             switchRow(this, R.drawable.ic_download, cGreen, "Проверять автоматически", "При запуске, через GitHub",
                 com.kino.app.data.Updater.auto(ctx)) { prefs.edit().putBoolean("upd_auto", it).apply() }
+            row(this, R.drawable.ic_info, cGreen, "Сообщить об ошибке", "Описание + журнал приложения → GitHub, Telegram или скопировать")
+                .view.setOnClickListener { com.kino.app.CrashLog.report(requireActivity()) }
         }
 
         // ---------- дополнительно: редко нужное (каталог, аккаунты TMDB/Trakt, справка) ----------
