@@ -287,20 +287,24 @@ object HomeActions {
         }
     }
 
-    fun long(a: Activity, item: HomeItem, refresh: () -> Unit) {
+    fun long(a: Activity, item: HomeItem, refresh: () -> Unit, move: (() -> Unit)? = null) {
         when (item) {
             is HomeItem.Video -> recentMenu(a, item.r, refresh)
             is HomeItem.Site -> {
                 val s = item.s
-                val opts = arrayOf("Открыть в браузере", "Открыть как папку", "Изменить", "Удалить")
-                MaterialAlertDialogBuilder(a).setTitle(s.name).setItems(opts) { _, w ->
-                    when (w) {
-                        0 -> a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", s.url))
-                        1 -> a.startActivity(Intent(a, SiteActivity::class.java).putExtra("url", s.url).putExtra("name", s.name))
-                        2 -> siteDialog(a, s, refresh)
-                        3 -> { Sites.remove(a, s.url); refresh() }
-                    }
-                }.show()
+                val opts = mutableListOf<Pair<String, () -> Unit>>(
+                    "🗑  Удалить с главной" to {
+                        MaterialAlertDialogBuilder(a).setTitle("Удалить «${s.name}»?")
+                            .setMessage("Плитка исчезнет с главной Kino. Сам сайт и история просмотра не пострадают.")
+                            .setNegativeButton("Отмена", null)
+                            .setPositiveButton("Удалить") { _, _ -> Sites.remove(a, s.url); refresh() }.show()
+                        Unit
+                    },
+                    "✎  Изменить" to { siteDialog(a, s, refresh) },
+                    "🌐  Открыть в браузере" to { a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", s.url)) },
+                    "📁  Открыть как папку" to { a.startActivity(Intent(a, SiteActivity::class.java).putExtra("url", s.url).putExtra("name", s.name)) })
+                if (move != null) opts += "↕  Переместить ряд" to move
+                MaterialAlertDialogBuilder(a).setTitle(s.name).setItems(opts.map { it.first }.toTypedArray()) { _, w -> opts[w].second() }.show()
             }
             is HomeItem.TitleCard -> openTitle(a, item.t)
             is HomeItem.News -> newsDialog(a, item.n, refresh)
@@ -668,7 +672,8 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
             descendantFocusability = FOCUS_AFTER_DESCENDANTS
             adapter = RowAdapter(row.kind, tv,
                 onClick = { HomeActions.click(act, it) { refresh() } },
-                onLong = { startMove(row.title, it) },
+                // у плиток сайтов — сразу меню (удалить, изменить…), «Переместить ряд» — там же
+                onLong = { if (it is HomeItem.Site) HomeActions.long(act, it, { refresh() }) { startMove(row.title, it) } else startMove(row.title, it) },
                 onFocus = { item ->
                     onFocusItem(item)
                     // первый ряд — показать шапку целиком

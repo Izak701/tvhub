@@ -837,7 +837,8 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
     private fun moreMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
             val pinned = com.kino.app.data.Sites.all(this@WebPlayerActivity).any { s -> s.url == web.url }
-            menu.add(0, 14, 0, if (pinned) "📌 Уже на главной Kino" else "📌 Закрепить на главной Kino")
+            menu.add(0, 14, 0, if (pinned) "📌 Изменить плитку на главной" else "📌 Закрепить на главной Kino")
+            if (pinned) menu.add(0, 15, 0, "🗑 Убрать с главной Kino")
             menu.add(0, 10, 0, "Вид страницы: ${modes.firstOrNull { it.first == mode }?.second ?: ""}")
             menu.add(0, 11, 0, "Полный экран")
             menu.add(0, 13, 0, "Скачать видео")
@@ -853,6 +854,7 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     14 -> pinPage()
+                    15 -> { web.url?.let { u -> com.kino.app.data.Sites.remove(this@WebPlayerActivity, u) }; Toast.makeText(this@WebPlayerActivity, "Убрано с главной", Toast.LENGTH_SHORT).show() }
                     10 -> chooseMode()
                     11 -> setFull(true)
                     13 -> downloadFromPage()
