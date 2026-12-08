@@ -244,7 +244,7 @@ class PlaybackService : Service() {
             if (LinkResolver.needsResolve(it.uri)) {
                 // сначала читаем master-плейлист, чтобы сразу стартовать в нужном качестве
                 Thread {
-                    val r = runCatching { LinkResolver.resolve(it.uri, referer) }
+                    val r = runCatching { LinkResolver.resolve(it.uri, StreamHeaders.referer(it.uri, referer)) }
                     val q = r.getOrDefault(emptyList())
                     handler.post {
                         if (token != loadToken) return@post
@@ -282,7 +282,8 @@ class PlaybackService : Service() {
 
         media.setHWDecoderEnabled(hw && !swDecode, false)
         media.addOption(":http-user-agent=${Play.currentUa}")
-        if (referer.isNotBlank()) media.addOption(":http-referrer=$referer")
+        val ref = StreamHeaders.referer(url, referer)
+        if (ref.isNotBlank()) media.addOption(":http-referrer=$ref")
         if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
         q?.audio?.let { media.addOption(":input-slave=$it") }
         if (startMs > 0) media.addOption(":start-time=${startMs / 1000.0}")
