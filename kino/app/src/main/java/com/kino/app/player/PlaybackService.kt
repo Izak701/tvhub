@@ -566,7 +566,11 @@ class PlaybackService : Service() {
                     }
                 }
             }
-            MediaPlayer.Event.EncounteredError -> { android.util.Log.e("KinoYT", "vlc error q=$qualityIdx/${qualities.size}"); listener?.onError("Ошибка воспроизведения") }
+            MediaPlayer.Event.EncounteredError -> {
+                val u = qualities.getOrNull(qualityIdx)?.url ?: current()?.uri
+                Thread { android.util.Log.e("KinoYT", "vlc error q=$qualityIdx/${qualities.size} url=${u?.take(120)} check=${YouTube.check(u)}") }.start()
+                listener?.onError("Ошибка воспроизведения")
+            }
         }
         listener?.onVlcEvent(ev)
     }

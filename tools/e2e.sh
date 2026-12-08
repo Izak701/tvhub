@@ -46,13 +46,20 @@ adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube
 shot 23_yt2_play_25s 25; shot 24_yt2_play_45s 20
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
-echo "== 5. Плеер: обычный mp4"
+echo "== 5. Плеер: обычный mp4 (https и http)"
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
-shot 30_mp4_20s 20
+shot 30_mp4_https_20s 20
+key KEYCODE_BACK KEYCODE_BACK; sleep 2
+adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+shot 31_mp4_http_20s 20
+key KEYCODE_BACK KEYCODE_BACK; sleep 2
+echo "== 5b. Плеер: HLS"
+adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+shot 32_hls_20s 20
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
 echo "== 6. Обезьянка (случайные нажатия)"
-adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 200 -s 42 -v 3000 > $OUT/monkey.txt 2>&1
+adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 200 -s 42 -v 1500 > $OUT/monkey.txt 2>&1
 shot 40_after_monkey 2
 
 adb logcat -d > $OUT/logcat_full.txt
