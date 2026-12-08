@@ -21,6 +21,9 @@ import java.net.URLEncoder
 object StreamProxy {
     @Volatile private var server: ServerSocket? = null
     private var port = 0
+    /** Секрет в каждой ссылке: другие приложения на устройстве не смогут ходить через посредника с нашими куки. */
+    private val secret: String = java.security.SecureRandom().let { r -> ByteArray(16).also { r.nextBytes(it) } }
+        .joinToString("") { "%02x".format(it) }
 
     @Synchronized private fun ensure(): Int {
         server?.takeIf { !it.isClosed }?.let { return port }
@@ -37,7 +40,7 @@ object StreamProxy {
 
     /** Ссылка через посредника. */
     fun wrap(url: String, referer: String): String = runCatching {
-        "http://127.0.0.1:${ensure()}/s?u=" + enc(url) + "&r=" + enc(referer)
+        "http://127.0.0.1:${ensure()}/s?t=$secret&u=" + enc(url) + "&r=" + enc(referer)
     }.getOrDefault(url)
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
@@ -54,9 +57,10 @@ object StreamProxy {
         }
         val path = first.split(' ').getOrNull(1) ?: return
         val q = Uri.parse("http://x$path")
-        val url = q.getQueryParameter("u") ?: return
-        val ref = q.getQueryParameter("r").orEmpty()
         val out = c.getOutputStream()
+        if (q.getQueryParameter("t") != secret) { status(out, 403, "text/plain", 0); return }
+        val url = q.getQueryParameter("u")?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+        val ref = q.getQueryParameter("r").orEmpty()
 
         var u = url
         var conn: HttpURLConnection? = null
