@@ -1,0 +1,164 @@
+package com.kino.app.player
+
+import android.net.Uri
+import android.webkit.CookieManager
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * Посредник между плеером и сервером видео сайта (только на этом устройстве, 127.0.0.1).
+ * Серверы пиратских плееров отдают видео лишь «своему» браузеру: нужны куки сайта, Origin и Referer
+ * плеера, а куски видео часто замаскированы под картинки (в начале — PNG/JPEG). VLC так не умеет —
+ * посредник добавляет куки и заголовки, переписывает плейлисты на себя и срезает маскировку.
+ */
+object StreamProxy {
+    @Volatile private var server: ServerSocket? = null
+    private var port = 0
+
+    @Synchronized private fun ensure(): Int {
+        server?.takeIf { !it.isClosed }?.let { return port }
+        val ss = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        server = ss; port = ss.localPort
+        Thread {
+            while (!ss.isClosed) {
+                val c = runCatching { ss.accept() }.getOrNull() ?: break
+                Thread { runCatching { serve(c) }; runCatching { c.close() } }.apply { isDaemon = true }.start()
+            }
+        }.apply { isDaemon = true; name = "kino-proxy" }.start()
+        return port
+    }
+
+    /** Ссылка через посредника. */
+    fun wrap(url: String, referer: String): String = runCatching {
+        "http://127.0.0.1:${ensure()}/s?u=" + enc(url) + "&r=" + enc(referer)
+    }.getOrDefault(url)
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    private fun serve(c: Socket) {
+        c.soTimeout = 30000
+        val inp = BufferedInputStream(c.getInputStream())
+        val first = readLine(inp) ?: return
+        val headers = HashMap<String, String>()
+        while (true) {
+            val l = readLine(inp) ?: break
+            if (l.isEmpty()) break
+            val i = l.indexOf(':'); if (i > 0) headers[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim()
+        }
+        val path = first.split(' ').getOrNull(1) ?: return
+        val q = Uri.parse("http://x$path")
+        val url = q.getQueryParameter("u") ?: return
+        val ref = q.getQueryParameter("r").orEmpty()
+        val out = c.getOutputStream()
+
+        var u = url
+        var conn: HttpURLConnection? = null
+        for (hop in 0..5) {
+            val cn = URL(u).openConnection() as HttpURLConnection
+            cn.instanceFollowRedirects = false
+            cn.connectTimeout = 15000; cn.readTimeout = 30000
+            cn.setRequestProperty("User-Agent", com.kino.app.ui.Play.currentUa)
+            if (ref.isNotBlank()) {
+                cn.setRequestProperty("Referer", ref)
+                Uri.parse(ref).let { r -> if (r.scheme != null && r.host != null) cn.setRequestProperty("Origin", "${r.scheme}://${r.host}") }
+            }
+            runCatching { CookieManager.getInstance().getCookie(u) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { cn.setRequestProperty("Cookie", it) }
+            headers["range"]?.let { cn.setRequestProperty("Range", it) }
+            val code = cn.responseCode
+            if (code in 300..399) {
+                val loc = cn.getHeaderField("Location"); cn.disconnect()
+                if (loc == null) break
+                u = URL(URL(u), loc).toString(); continue
+            }
+            conn = cn; break
+        }
+        val cn = conn ?: return
+        val code = cn.responseCode
+        val ct = cn.contentType.orEmpty().lowercase()
+        val body: InputStream = (if (code >= 400) cn.errorStream else cn.inputStream) ?: run { status(out, code, "text/plain", null); return }
+        val buf = BufferedInputStream(body, 65536)
+        val head = ByteArray(65536)
+        var n = 0
+        while (n < head.size) { val r = buf.read(head, n, head.size - n); if (r < 0) break; n += r; if (n >= 4096 && !maybePlaylist(head, n, ct, u) && !isImg(head)) break }
+        val text = String(head, 0, minOf(n, 64), Charsets.UTF_8)
+
+        if (text.trimStart().startsWith("#EXTM3U")) {
+            // плейлист: все адреса внутри — тоже через посредника
+            val rest = buf.readBytes()
+            val full = String(head, 0, n, Charsets.UTF_8) + String(rest, Charsets.UTF_8)
+            val rewritten = rewrite(full, u, ref).toByteArray(Charsets.UTF_8)
+            status(out, code, "application/vnd.apple.mpegurl", rewritten.size.toLong())
+            out.write(rewritten); out.flush(); return
+        }
+
+        // кусок видео: срезаем «картинку» в начале, если за ней — поток MPEG‑TS
+        val skip = disguise(head, n)
+        if (skip > 0) {
+            status(out, if (code == 206) 200 else code, "video/mp2t", null)
+            out.write(head, skip, n - skip)
+        } else {
+            val len = cn.getHeaderField("Content-Length")?.toLongOrNull()
+            val extra = StringBuilder()
+            cn.getHeaderField("Content-Range")?.let { extra.append("Content-Range: $it\r\n") }
+            cn.getHeaderField("Accept-Ranges")?.let { extra.append("Accept-Ranges: $it\r\n") }
+            status(out, code, ct.ifBlank { "application/octet-stream" }, len, extra.toString())
+            out.write(head, 0, n)
+        }
+        val b = ByteArray(65536)
+        while (true) { val r = buf.read(b); if (r < 0) break; out.write(b, 0, r) }
+        out.flush()
+        cn.disconnect()
+    }
+
+    private fun maybePlaylist(h: ByteArray, n: Int, ct: String, u: String): Boolean =
+        ct.contains("mpegurl") || u.lowercase().contains(".m3u8") || String(h, 0, minOf(n, 64), Charsets.UTF_8).trimStart().startsWith("#EXTM3U")
+
+    private fun isImg(h: ByteArray) = (h[0] == 0x89.toByte() && h[1] == 'P'.code.toByte()) || (h[0] == 0xFF.toByte() && h[1] == 0xD8.toByte()) ||
+        (h[0] == 'G'.code.toByte() && h[1] == 'I'.code.toByte()) || (h[0] == 'B'.code.toByte() && h[1] == 'M'.code.toByte())
+
+    /** Смещение начала MPEG‑TS после поддельной картинки (PNG/JPEG/GIF/BMP), иначе 0. */
+    private fun disguise(h: ByteArray, n: Int): Int {
+        if (n < 400) return 0
+        val img = (h[0] == 0x89.toByte() && h[1] == 'P'.code.toByte()) || (h[0] == 0xFF.toByte() && h[1] == 0xD8.toByte()) ||
+            (h[0] == 'G'.code.toByte() && h[1] == 'I'.code.toByte()) || (h[0] == 'B'.code.toByte() && h[1] == 'M'.code.toByte())
+        if (!img) return 0
+        for (k in 1 until n - 376) if (h[k] == 0x47.toByte() && h[k + 188] == 0x47.toByte() && h[k + 376] == 0x47.toByte()) return k
+        return 0
+    }
+
+    private fun rewrite(m3u: String, base: String, ref: String): String = m3u.lines().joinToString("\n") { line ->
+        val t = line.trim()
+        when {
+            t.isEmpty() -> line
+            t.startsWith("#") -> Regex("""URI="([^"]+)"""").replace(line) { m -> "URI=\"" + wrap(abs(base, m.groupValues[1]), ref) + "\"" }
+            else -> wrap(abs(base, t), ref)
+        }
+    }
+
+    private fun abs(base: String, u: String) = runCatching { URL(URL(base), u).toString() }.getOrDefault(u)
+
+    private fun status(out: OutputStream, code: Int, type: String, len: Long?, extra: String = "") {
+        val msg = when (code) { 200 -> "OK"; 206 -> "Partial Content"; 403 -> "Forbidden"; 404 -> "Not Found"; else -> "Status" }
+        val h = StringBuilder("HTTP/1.1 $code $msg\r\nContent-Type: $type\r\nConnection: close\r\n")
+        if (len != null && len >= 0) h.append("Content-Length: $len\r\n")
+        h.append(extra).append("\r\n")
+        out.write(h.toString().toByteArray())
+    }
+
+    private fun readLine(i: InputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val b = i.read()
+            if (b < 0) return if (sb.isEmpty()) null else sb.toString()
+            if (b == '\n'.code) return sb.toString().trimEnd('\r')
+            sb.append(b.toChar())
+        }
+    }
+}

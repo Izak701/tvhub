@@ -182,6 +182,10 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 "Выключите, если видео зелёное или идёт рывками", prefs.getBoolean("hw", true)) {
                 prefs.edit().putBoolean("hw", it).apply()
             }
+            switchRow(this, R.drawable.ic_shield, cYellow, "Посредник для видео сайтов",
+                "Помогает, когда видео с сайта в плеере не грузится (чёрный экран): передаёт куки и снимает маскировку", prefs.getBoolean("proxy", true)) {
+                prefs.edit().putBoolean("proxy", it).apply()
+            }
             val qModes = listOf("best" to "Наилучшее", "ask" to "Спрашивать", "remember" to "Как в прошлый раз", "data" to "Экономия трафика")
             fun qCur() = qModes.indexOfFirst { it.first == prefs.getString("quality_mode", "best") }.coerceAtLeast(0)
             val q = row(this, R.drawable.ic_layers, cYellow, "Качество видео", qModes[qCur()].second)
