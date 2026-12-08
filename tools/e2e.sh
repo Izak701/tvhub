@@ -7,6 +7,7 @@ APK=$(ls kino/app/build/outputs/apk/debug/*.apk | head -1)
 shot() { sleep "${2:-0}"; adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.6; done; }
 adb install -r -g "$APK" || exit 1
+adb shell pm disable-user --user 0 com.google.android.apps.messaging >/dev/null 2>&1
 adb logcat -c
 # настройки: ТВ-интерфейс, без вопросов первого запуска
 adb shell am start -W -n $PKG/.ui.tv.TvMainActivity >/dev/null; sleep 4; adb shell am force-stop $PKG
@@ -31,7 +32,8 @@ key KEYCODE_DPAD_CENTER; shot 04_files 4
 key KEYCODE_DPAD_LEFT; shot 05_files_rail 1
 key KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER; shot 06_recent 3
 key KEYCODE_DPAD_LEFT KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER; shot 07_more 3
-key KEYCODE_DPAD_RIGHT; for i in 1 2 3 4 5; do key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN; shot 07_more_$i 1; done
+adb shell am start -W -n $PKG/.ui.MainActivity --es tab more; shot 07_more_0 4
+for i in 1 2 3 4 5 6; do adb shell input swipe 900 1500 900 500 400; shot 07_more_$i 1; done
 key KEYCODE_BACK; shot 08_back_home 3
 
 echo "== 2. YouTube"
