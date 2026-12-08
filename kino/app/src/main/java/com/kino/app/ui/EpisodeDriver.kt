@@ -309,13 +309,56 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     /** Только получить ссылку на поток серии (для скачивания сезона), не переключая текущую. */
     fun fetch(ep: Ep, done: (String?) -> Unit) = start(ep, done)
 
+    /** Включить серию; не вышло — перезагрузить страницу и попробовать ещё раз. */
     private fun start(ep: Ep, done: (String?) -> Unit) {
+        startOnce(ep, 22_000) { u ->
+            if (u != null) { done(u); return@startOnce }
+            loaded = ""; seen.clear()   // страница могла «зависнуть» или потерять отметки серий — с чистого листа
+            startOnce(ep, 28_000, done)
+        }
+    }
+
+    /**
+     * Найти серию на странице заново по названию (и сезону): после перезагрузки страницы или встроенного плеера
+     * старые номера/адрес кадра могли поменяться — тогда нажималась не та серия или ничего.
+     */
+    private fun locate(ep: Ep, cb: (Ep) -> Unit) {
+        val w = web ?: return cb(ep)
+        if (ep.index < 0 || (ep.href.isNotBlank() && ep.frame.isEmpty())) return cb(ep)
+        val seasonLabel = seasons.firstOrNull { it.index == ep.season }?.label
+        fun match(o: JSONObject, frame: String): Ep? {
+            val arr = o.optJSONArray("eps") ?: return null
+            val sa = o.optJSONArray("seasons")
+            for (i in 0 until arr.length()) {
+                val e = arr.getJSONObject(i)
+                if (e.optString("t") != ep.label) continue
+                val s = e.optInt("s", -1)
+                if (seasonLabel != null && sa != null && s in 0 until sa.length() &&
+                    sa.getJSONObject(s).optString("t") != seasonLabel) continue
+                return ep.copy(index = e.getInt("i"), season = s, frame = frame)
+            }
+            return null
+        }
+        var tries = 0
+        fun attempt() {
+            w.evaluateJavascript(FIND_JS) { r ->
+                val top = runCatching { JSONObject(org.json.JSONTokener(r).nextValue().toString()) }.getOrNull()
+                val hit = top?.let { runCatching { match(it, "") }.getOrNull() }
+                    ?: frameReports.entries.toList().firstNotNullOfOrNull { (f, j) -> runCatching { match(JSONObject(j), f) }.getOrNull() }
+                if (hit != null || tries++ >= 10) cb(hit ?: ep) else h.postDelayed({ attempt() }, 500)
+            }
+        }
+        attempt()
+    }
+
+    private fun startOnce(ep0: Ep, timeout: Long, done: (String?) -> Unit) {
         busy = true
         var finished = false
         val finish: (String?) -> Unit = { u -> if (!finished) { finished = true; busy = false; waiting = null; done(u) } }
-        val target = ep.href.ifBlank { page }
+        val target = ep0.href.ifBlank { page }
         if (target != loaded) seen.clear()
-        open(target) {
+        open(target) { locate(ep0) { ep ->
+            if (finished) return@locate
             waiting = { u -> finish(u) }
             if (ep.frame.isNotEmpty()) {
                 // серия во встроенном плеере: просим его скрипт нажать (сначала сезон, потом серию)
@@ -338,8 +381,8 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
             // заставка или реклама перед видео — нажимаем ещё раз
             h.postDelayed({ if (!finished) tapPlayer() }, 6000)
             h.postDelayed({ if (!finished) tapPlayer() }, 12000)
-        }
-        h.postDelayed({ finish(null) }, 30_000)
+        } }
+        h.postDelayed({ finish(null) }, timeout)
     }
 
     /** Нажать в центр плеера на странице (работает и для встроенного плеера другого сайта). */

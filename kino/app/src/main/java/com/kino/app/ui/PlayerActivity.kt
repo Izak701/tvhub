@@ -369,7 +369,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (isFinishing) return@play
             if (url == null) {
                 MaterialAlertDialogBuilder(this).setTitle("Не удалось включить «${ep.label}»")
-                    .setMessage("Сайт не отдал видео этой серии. Откройте её на сайте.")
+                    .setMessage("Сайт не отдал видео этой серии (пробовали дважды). Можно повторить или открыть её на сайте.")
+                    .setNeutralButton("Повторить") { _, _ -> playEpisode(ep) }
                     .setPositiveButton("Открыть источник") { _, _ ->
                         startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", ep.href.ifBlank { page })); finish()
                     }.setNegativeButton("Закрыть", null).show()
