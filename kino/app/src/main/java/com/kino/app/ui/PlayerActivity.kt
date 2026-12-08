@@ -609,6 +609,21 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     // ---------------- YouTube: панель «Дальше» ----------------
 
     private var nextPanel: android.view.View? = null
+    private var nextRv: androidx.recyclerview.widget.RecyclerView? = null
+
+    /** Фокус на карточку панели «Дальше» (◀ ▶ ОК выбирают ролик, а не перематывают видео). */
+    private fun focusPanel(): Boolean {
+        val rv = nextRv ?: return false
+        val lm = rv.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
+        val first = lm?.findFirstVisibleItemPosition()?.takeIf { it >= 0 } ?: 0
+        return rv.findViewHolderForAdapterPosition(first)?.itemView?.requestFocus() ?: rv.getChildAt(0)?.requestFocus() ?: false
+    }
+
+    private fun inPanel(v: android.view.View?): Boolean {
+        var x: android.view.View? = v
+        while (x != null) { if (x === nextPanel) return true; x = x.parent as? android.view.View }
+        return false
+    }
 
     override fun onYoutubeEnded() = showNextPanel("Видео закончилось — что смотрим дальше?")
 
@@ -713,8 +728,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         root.addView(box, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
         box.translationY = px(80f).toFloat(); box.alpha = 0f
         box.animate().translationY(0f).alpha(1f).setDuration(180).start()
-        nextPanel = box
-        if (cards.isNotEmpty()) rv.post { rv.getChildAt(0)?.requestFocus() }
+        nextPanel = box; nextRv = rv
+        rv.isFocusable = false; rv.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+        if (cards.isNotEmpty()) rv.post { focusPanel() }
         // похожие ролики
         val cur = s.current()?.uri ?: return
         Thread {
@@ -727,7 +743,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 adapter.notifyItemRangeInserted(start, rel.size)
                 empty.text = "Похожих не нашлось"
                 empty.visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
-                if (start == 0 && cards.isNotEmpty()) rv.post { rv.getChildAt(0)?.requestFocus() }
+                if (start == 0 && cards.isNotEmpty()) rv.post { focusPanel() }
             }
         }.start()
     }
@@ -738,7 +754,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun hideNextPanel() {
         val p = nextPanel ?: return
-        nextPanel = null
+        nextPanel = null; nextRv = null
         p.animate().translationY(p.height.toFloat() / 3).alpha(0f).setDuration(150).withEndAction { (p.parent as? android.view.ViewGroup)?.removeView(p) }.start()
     }
 
@@ -1090,6 +1106,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     // ---------------- пульт / клавиатура ----------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // панель «Дальше» открыта: стрелки и ОК — для карточек; фокуса там нет — ставим его, видео не трогаем
+        if (nextPanel != null && event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_DOWN) && !inPanel(currentFocus)) {
+            if (event.action == KeyEvent.ACTION_DOWN) focusPanel()
+            return true
+        }
         if (nextPanel != null && event.action == KeyEvent.ACTION_UP &&
             (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) { hideNextPanel(); return true }
         if (nextPanel != null && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) return true
@@ -1101,6 +1123,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (nextPanel != null) return super.onKeyDown(keyCode, event) // не перематывать, пока выбираем ролик
         if (locked && keyCode != KeyEvent.KEYCODE_BACK) {
             unlockBtn.visibility = View.VISIBLE; unlockBtn.requestFocus(); return true
         }
