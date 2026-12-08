@@ -608,6 +608,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     // ---------------- YouTube: панель «Дальше» ----------------
 
     private var nextPanel: android.view.View? = null
+    private var nextBtns: android.view.ViewGroup? = null
     private var nextRv: androidx.recyclerview.widget.RecyclerView? = null
 
     /** Фокус на карточку панели «Дальше» (◀ ▶ ОК выбирают ролик, а не перематывают видео). */
@@ -615,8 +616,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val rv = nextRv ?: return false
         val lm = rv.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
         val first = lm?.findFirstVisibleItemPosition()?.takeIf { it >= 0 } ?: 0
-        return rv.findViewHolderForAdapterPosition(first)?.itemView?.requestFocus() ?: rv.getChildAt(0)?.requestFocus() ?: false
+        return rv.findViewHolderForAdapterPosition(first)?.itemView?.requestFocus() ?: rv.getChildAt(0)?.requestFocus()
+            ?: nextBtns?.getChildAt(0)?.requestFocus() ?: false
     }
+
+    private fun inBtns(v: android.view.View?): Boolean { var x = v; while (x != null) { if (x === nextBtns) return true; x = x.parent as? android.view.View }; return false }
 
     private fun inPanel(v: android.view.View?): Boolean {
         var x: android.view.View? = v
@@ -624,7 +628,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return false
     }
 
-    override fun onYoutubeEnded() = showNextPanel("Видео закончилось — что смотрим дальше?")
+    override fun onYoutubeEnded() { buffering(false); showNextPanel("Видео закончилось — что смотрим дальше?") }
 
     /** Очередь и похожие ролики карточками — вы выбираете, ничего не включается само. */
     private fun showNextPanel(title: String?) {
@@ -714,6 +718,22 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
         }
         box.addView(empty)
+        // кнопки — чтобы из панели всегда был выход, даже если похожих нет
+        val btns = android.widget.LinearLayout(c).apply { orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(0, px(10f), 0, 0) }
+        fun btn(t: String, act: () -> Unit) = android.widget.TextView(c).apply {
+            text = t; setTextColor(android.graphics.Color.WHITE); textSize = 15f
+            setPadding(px(18f), px(10f), px(18f), px(10f))
+            isFocusable = true; isClickable = true
+            val bg = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(20f).toFloat(); setColor(0x33FFFFFF) }
+            background = bg
+            setOnFocusChangeListener { _, f -> bg.setColor(if (f) accent else 0x33FFFFFF) }
+            setOnClickListener { act() }
+            btns.addView(this, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10f) })
+        }
+        btn("↻ Сначала") { hideNextPanel(); s.playIndex(s.index) }
+        btn("✕ Закрыть") { hideNextPanel() }
+        btn("⏏ Выйти") { finish() }
+        box.addView(btns)
         // смахнуть вниз — закрыть
         var y0 = 0f
         box.setOnTouchListener { _, e ->
@@ -724,19 +744,23 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             true
         }
         val root = findViewById<android.view.ViewGroup>(android.R.id.content)
-        root.addView(box, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
-        box.translationY = px(80f).toFloat(); box.alpha = 0f
-        box.animate().translationY(0f).alpha(1f).setDuration(180).start()
-        nextPanel = box; nextRv = rv
+        // подложка на весь экран: касание мимо панели закрывает её (видео под ней не реагирует)
+        val scrim = android.widget.FrameLayout(c).apply { isClickable = true; setOnClickListener { hideNextPanel() } }
+        scrim.addView(box, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
+        root.addView(scrim, android.widget.FrameLayout.LayoutParams(-1, -1))
+        box.translationY = px(80f).toFloat(); scrim.alpha = 0f
+        box.animate().translationY(0f).setDuration(180).start()
+        scrim.animate().alpha(1f).setDuration(180).start()
+        nextPanel = scrim; nextRv = rv; nextBtns = btns
         rv.isFocusable = false; rv.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
-        if (cards.isNotEmpty()) rv.post { focusPanel() }
+        if (cards.isNotEmpty()) rv.post { focusPanel() } else btns.post { btns.getChildAt(0)?.requestFocus() }
         // похожие ролики
         val cur = s.current()?.uri ?: return
         Thread {
             val have = s.items.map { com.kino.app.data.Repo.bare(it.uri) }.toHashSet()
             val rel = com.kino.app.player.YouTube.related(cur).filter { com.kino.app.data.Repo.bare(it.url) !in have }
             runOnUiThread {
-                if (nextPanel !== box) return@runOnUiThread
+                if (nextPanel !== scrim) return@runOnUiThread
                 val start = cards.size
                 rel.forEach { v -> cards += Card(v.url, v.title, listOf(v.channel, if (v.duration > 0) fmt(v.duration * 1000) else "").filter { it.isNotBlank() }.joinToString(" · "), v.thumb, -1) }
                 adapter.notifyItemRangeInserted(start, rel.size)
@@ -753,7 +777,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun hideNextPanel() {
         val p = nextPanel ?: return
-        nextPanel = null; nextRv = null
+        nextPanel = null; nextRv = null; nextBtns = null
         p.animate().translationY(p.height.toFloat() / 3).alpha(0f).setDuration(150).withEndAction { (p.parent as? android.view.ViewGroup)?.removeView(p) }.start()
     }
 
@@ -1118,6 +1142,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (event.action == KeyEvent.ACTION_DOWN) focusPanel()
             return true
         }
+        // со строки кнопок вверх — к карточкам (если они есть), а не закрытие
+        if (nextPanel != null && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && inBtns(currentFocus) && (nextRv?.childCount ?: 0) > 0)
+            return super.dispatchKeyEvent(event)
         if (nextPanel != null && event.action == KeyEvent.ACTION_UP &&
             (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) { hideNextPanel(); return true }
         if (nextPanel != null && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) return true

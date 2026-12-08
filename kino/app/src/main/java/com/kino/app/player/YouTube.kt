@@ -207,7 +207,11 @@ object YouTube {
             items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
                 .filter { !it.isShortFormContent && it.streamType != org.schabi.newpipe.extractor.stream.StreamType.LIVE_STREAM }
                 .map { vid(it) }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).ifEmpty {
+            // новая разметка YouTube (lockupViewModel) экстрактор не понимает — берём со страницы сами
+            val id = Regex("""(?:v=|youtu\.be/|shorts/|embed/|youtube:)([\w-]{11})""").find(k)?.groupValues?.get(1)
+            if (id == null) emptyList() else runCatching { YtAccount.related(id) }.getOrDefault(emptyList())
+        }
         synchronized(relCache) { relCache[k] = System.currentTimeMillis() to r; if (relCache.size > 40) relCache.remove(relCache.keys.first()) }
         return r
     }

@@ -31,16 +31,21 @@ object YtAccount {
         return "SAPISIDHASH ${t}_$h"
     }
 
-    private fun call(endpoint: String, body: JSONObject): JSONObject {
-        val a = auth() ?: throw IllegalStateException("Войдите в YouTube во встроенном браузере Kino")
+    private fun call(endpoint: String, body: JSONObject): JSONObject =
+        call(endpoint, body, auth() ?: throw IllegalStateException("Войдите в YouTube во встроенном браузере Kino"))
+
+    /** Похожие ролики со страницы просмотра (работает и без входа). */
+    fun related(videoId: String): List<YouTube.Vid> =
+        videos(call("next", JSONObject().put("videoId", videoId), auth())).filter { !it.url.endsWith(videoId) }
+
+    private fun call(endpoint: String, body: JSONObject, a: String?): JSONObject {
         body.put("context", JSONObject().put("client", JSONObject()
             .put("clientName", "WEB").put("clientVersion", CLIENT_VERSION).put("hl", "ru").put("gl", "RU")))
         val c = URL("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 20000
         c.requestMethod = "POST"; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
-        c.setRequestProperty("Authorization", a)
-        c.setRequestProperty("Cookie", cookies())
+        if (a != null) { c.setRequestProperty("Authorization", a); c.setRequestProperty("Cookie", cookies()) }
         c.setRequestProperty("Origin", ORIGIN)
         c.setRequestProperty("X-Origin", ORIGIN)
         c.setRequestProperty("X-Goog-AuthUser", "0")
@@ -51,7 +56,7 @@ object YtAccount {
         val code = c.responseCode
         val text = (if (code >= 400) c.errorStream else c.inputStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
         c.disconnect()
-        if (code == 401 || code == 403) throw IllegalStateException("YouTube не принял вход — откройте youtube.com в браузере Kino и войдите заново")
+        if (a != null && (code == 401 || code == 403)) throw IllegalStateException("YouTube не принял вход — откройте youtube.com в браузере Kino и войдите заново")
         if (code >= 400) throw IllegalStateException("YouTube ответил $code")
         return JSONObject(text)
     }
@@ -112,7 +117,7 @@ object YtAccount {
         val out = LinkedHashMap<String, YouTube.Vid>()
         walk(root) { k, o ->
             when (k) {
-                "videoRenderer", "gridVideoRenderer" -> {
+                "videoRenderer", "gridVideoRenderer", "compactVideoRenderer" -> {
                     val id = o.optString("videoId").takeIf { it.length == 11 } ?: return@walk
                     val owner = o.optJSONObject("ownerText") ?: o.optJSONObject("shortBylineText")
                     val chId = owner?.optJSONArray("runs")?.optJSONObject(0)?.optJSONObject("navigationEndpoint")
