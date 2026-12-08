@@ -103,6 +103,11 @@ class WebPlayerActivity : AppCompatActivity() {
 
         val url = intent.getStringExtra("url") ?: run { finish(); return }
         referer = intent.getStringExtra("referer").orEmpty()
+        // плеер Kino не смог показать поток этого сайта — смотрим на сайте, не перекидываем обратно
+        if (intent.getBooleanExtra("stay", false)) {
+            stayOnSite = true
+            Toast.makeText(this, "Смотрите прямо на сайте: наш плеер не получил видео с этого сервера", Toast.LENGTH_LONG).show()
+        }
         startHost = baseHost(Uri.parse(url).host)
         pageHost = startHost
         pageJs = runCatching { assets.open("kino.js").bufferedReader().readText() }.getOrDefault("")
@@ -414,12 +419,15 @@ class WebPlayerActivity : AppCompatActivity() {
             updatePlayButton()
             // видео на сайте запустилось — переносим поток в наш плеер
             val userStarted = System.currentTimeMillis() - lastTouch < 15_000
-            if (autoPlayer && userStarted && url !in handed && adLike.none { lower.contains(it) }) {
+            if (autoPlayer && !stayOnSite && userStarted && url !in handed && adLike.none { lower.contains(it) }) {
                 web.removeCallbacks(handoff)
                 web.postDelayed(handoff, 700) // ждём master-плейлист / все варианты
             }
         }
     }
+
+    /** не переносить видео в плеер Kino (он уже не справился с этим сайтом) */
+    private var stayOnSite = false
 
     private fun handOff() {
         val fresh = found.keys.filter { it !in handed && adLike.none { a -> it.lowercase().contains(a) } }

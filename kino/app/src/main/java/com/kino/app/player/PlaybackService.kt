@@ -57,10 +57,12 @@ class PlaybackService : Service() {
         fun onStateChanged()
         fun onError(msg: String)
         fun onClosed()
-        /** ссылка — страница, видео достаётся только через браузер */
-        fun onNeedWeb(url: String) {}
+        /** ссылка — страница, видео достаётся только через браузер; stay — смотреть на сайте, не возвращаться в плеер */
+        fun onNeedWeb(url: String, stay: Boolean = false) {}
         /** режим «Спрашивать качество»: найдено несколько вариантов */
         fun onAskQuality() {}
+        /** короткое сообщение поверх видео */
+        fun onInfo(msg: String) {}
     }
 
     var listener: Listener? = null
@@ -237,6 +239,7 @@ class PlaybackService : Service() {
         resumeAsk = if (startAtMs < 0 && start > 0) start else 0L
         val token = ++loadToken
         if (!keepQuality) {
+            stallStep = 0; swDecode = false
             qualities = emptyList(); qualityIdx = 0
             if (LinkResolver.needsResolve(it.uri)) {
                 // сначала читаем master-плейлист, чтобы сразу стартовать в нужном качестве
@@ -277,7 +280,7 @@ class PlaybackService : Service() {
             }
         }.getOrElse { e -> listener?.onError("Не удалось открыть: ${e.message}"); return }
 
-        media.setHWDecoderEnabled(hw, false)
+        media.setHWDecoderEnabled(hw && !swDecode, false)
         media.addOption(":http-user-agent=${Play.currentUa}")
         if (referer.isNotBlank()) media.addOption(":http-referrer=$referer")
         if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
@@ -296,6 +299,8 @@ class PlaybackService : Service() {
         Repo.touchRecent(it.uri, it.name, referer)
         catalogTitle()?.let { t -> t.lastEpisodeUrl = it.uri; t.lastWatchedAt = System.currentTimeMillis(); Repo.save() }
         handler.removeCallbacks(saver); handler.postDelayed(saver, 10_000)
+        stallSince = 0L; lastTime = -1L
+        handler.removeCallbacks(stallCheck); handler.postDelayed(stallCheck, 3000)
         updateSession()
         listener?.onStateChanged()
     }
@@ -341,8 +346,58 @@ class PlaybackService : Service() {
         playCurrent(mp.time, keepQuality = true)
     }
 
+    // ---------------- видео «стоит»: картинки нет, время не идёт ----------------
+
+    private var stallSince = 0L
+    private var lastTime = -1L
+    private var stallStep = 0
+    /** программное декодирование только для этого видео (не меняет настройку) */
+    private var swDecode = false
+
+    /**
+     * Играет, а время стоит 15 с: пробуем по очереди — качество ниже, программное декодирование,
+     * страницу сайта во встроенном браузере. Чтобы не сидеть перед чёрным экраном без объяснений.
+     */
+    private val stallCheck = object : Runnable {
+        override fun run() {
+            handler.postDelayed(this, 2000)
+            val t = runCatching { mp.time }.getOrDefault(0L)
+            val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+            if (!playing || t != lastTime) { lastTime = t; stallSince = 0L; if (t > 5000) stallStep = 0; return }
+            val now = System.currentTimeMillis()
+            if (stallSince == 0L) { stallSince = now; return }
+            if (now - stallSince < 15_000) return
+            stallSince = 0L
+            val curH = qualities.getOrNull(qualityIdx)?.let { maxOf(it.height, it.maxHeight) } ?: 0
+            val lower = qualities.withIndex().filter { (i, q) -> i != qualityIdx && maxOf(q.height, q.maxHeight) in 1 until curH }
+                .maxByOrNull { maxOf(it.value.height, it.value.maxHeight) }?.index
+            when {
+                stallStep == 0 && lower != null -> {
+                    stallStep = 1
+                    listener?.onInfo("Видео не идёт — пробую качество ${qualities[lower].label}")
+                    qualityIdx = lower; playCurrent(t, keepQuality = true)
+                }
+                stallStep <= 1 && hw && !swDecode -> {
+                    stallStep = 2; swDecode = true
+                    listener?.onInfo("Видео не идёт — пробую программное декодирование")
+                    playCurrent(t, keepQuality = true)
+                }
+                stallStep <= 2 && referer.startsWith("http") -> {
+                    stallStep = 3
+                    listener?.onInfo("Плеер не получает видео — открываю страницу сайта")
+                    listener?.onNeedWeb(referer, stay = true)
+                }
+                stallStep <= 2 -> {
+                    stallStep = 3
+                    listener?.onError("Видео не идёт: сервер не отдаёт поток. Попробуйте другое качество или источник.")
+                }
+            }
+        }
+    }
+
     /** Остановить и убрать уведомление. */
     fun close() {
+        handler.removeCallbacks(stallCheck)
         savePos()
         handler.removeCallbacks(saver)
         runCatching { mp.stop() }
