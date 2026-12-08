@@ -52,6 +52,9 @@ object Updater {
 
     // ---------------- поиск ----------------
 
+    /** Метка времени в адресе: иначе GitHub до 5 минут отдаёт старый файл из кэша, и новая версия «не появляется». */
+    private fun fresh(u: String) = u + (if ('?' in u) "&" else "?") + "t=" + System.currentTimeMillis() / 1000
+
     private fun get(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10000; c.readTimeout = 15000
@@ -71,7 +74,7 @@ object Updater {
 
     private fun fetchLatest(ctx: Context): Release? {
         runCatching {
-            val o = JSONObject(get(manifestUrl(ctx)))
+            val o = JSONObject(get(fresh(manifestUrl(ctx))))
             // общий файл семейства приложений
             o.optJSONArray("apps")?.let { apps ->
                 for (i in 0 until apps.length()) {
