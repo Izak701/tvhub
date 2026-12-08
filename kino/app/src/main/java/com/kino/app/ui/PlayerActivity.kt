@@ -882,6 +882,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun download() {
         val s = svc ?: return
         val it = s.current() ?: return
+        // YouTube: качаем со страницы ролика — видео+звук кусками и склейка в один mp4 (до выбранного качества)
+        if (com.kino.app.player.YouTube.isYoutube(it.uri)) {
+            val hq = s.qualities.getOrNull(s.qualityIdx)?.height?.takeIf { h -> h > 0 } ?: 1080
+            com.kino.app.player.DownloadService.start(this, it.uri, it.name, "", ytHeight = minOf(hq, 1080))
+            return
+        }
         val url = s.streamUrl() ?: return
         val q = s.qualities.getOrNull(s.qualityIdx)?.takeIf { s.qualities.size > 1 }?.label?.substringBefore(" ·")
         com.kino.app.player.DownloadService.start(this, url, it.name + (q?.let { l -> " [$l]" } ?: ""), s.referer)
