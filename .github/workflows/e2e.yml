@@ -44,13 +44,16 @@ jobs:
           echo "---- crash buffer"; head -80 e2e-out/logcat_crash.txt || true
           echo "---- crash.txt"; head -60 e2e-out/crash.txt || true
           echo "---- media"; cat e2e-out/media_session_yt.txt || true
-          echo "---- monkey"; tail -30 e2e-out/monkey.txt || true
+          echo "---- monkey"; grep -nE "CRASH|NOT RESPONDING|Long Msg|Short Msg|ANR in|Reason|aborted" e2e-out/monkey.txt | head -20 || true
+          grep -n -A40 -m1 -E "// CRASH|NOT RESPONDING" e2e-out/monkey.txt | head -60 || true
+          echo "---- AndroidRuntime/ANR"; grep -hE "AndroidRuntime|ANR in|am_anr|FATAL" e2e-out/logcat_full.txt | head -60 || true
       - name: Скриншоты в журнал (уменьшенные, base64)
         if: always()
         run: |
+          python3 -m pip install -q pillow 2>/dev/null || pip install -q --break-system-packages pillow
           for f in e2e-out/*.png; do
             n=$(basename "$f" .png)
-            convert "$f" -resize 900x -quality 55 "/tmp/$n.jpg" 2>/dev/null || continue
+            python3 -c "import sys;from PIL import Image;i=Image.open(sys.argv[1]).convert('RGB');i.thumbnail((960,960));i.save(sys.argv[2],quality=55)" "$f" "/tmp/$n.jpg" || continue
             echo "IMG-BEGIN $n"; base64 -w 0 "/tmp/$n.jpg"; echo; echo "IMG-END $n"
           done
       - uses: actions/upload-artifact@v4

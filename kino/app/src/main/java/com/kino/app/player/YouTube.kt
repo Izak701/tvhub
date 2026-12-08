@@ -39,7 +39,16 @@ object YouTube {
         val key = url.trim()
         synchronized(cache) { cache[key]?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000L }?.let { return it.info } }
         init()
-        val i = StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key)
+        val i = try {
+            StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key)
+        } catch (e: Exception) {
+            // «Подтвердите, что вы не робот» — с вашим входом в YouTube (куки браузера Kino) обычно пускает
+            val bot = e.javaClass.simpleName.contains("SignInConfirmNotBot") || (e.message ?: "").contains("not a bot", true)
+            if (!bot || !YtAccount.signedIn()) throw e
+            android.util.Log.w("KinoYT", "bot check — retry with account cookies")
+            withAccount.set(true)
+            try { StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key) } finally { withAccount.set(false) }
+        }
         synchronized(cache) { cache[key] = Cached(System.currentTimeMillis(), i) }
         return i
     }
@@ -273,6 +282,9 @@ object YouTube {
     private fun label(h: Int, fps: Int) = (if (h >= 2160) "4K" else "${h}p") + (if (fps > 30) " $fps" else "")
 
     /** Сеть для NewPipe на обычном HttpURLConnection — без лишних библиотек. */
+    /** запросы этого потока идут с куки аккаунта YouTube */
+    private val withAccount = ThreadLocal<Boolean>()
+
     private object Http : Downloader() {
         override fun execute(request: Request): Response {
             var u = request.url()
@@ -287,6 +299,10 @@ object YouTube {
                 // Раньше мы ставили свой UA и ДОБАВЛЯЛИ их — получался склеенный UA, и YouTube отказывал в видео.
                 val hs = request.headers()
                 for ((k, vs) in hs) vs.forEachIndexed { i, v -> if (i == 0) c.setRequestProperty(k, v) else c.addRequestProperty(k, v) }
+                if (withAccount.get() == true && java.net.URL(u).host.endsWith("youtube.com")) {
+                    YtAccount.cookies().takeIf { it.isNotBlank() }?.let { c.setRequestProperty("Cookie", it) }
+                    YtAccount.auth()?.let { a -> c.setRequestProperty("Authorization", a); c.setRequestProperty("X-Origin", "https://www.youtube.com") }
+                }
                 if (hs.keys.none { it.equals("User-Agent", true) })
                     c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
                 request.dataToSend()?.let { body ->

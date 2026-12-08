@@ -16,7 +16,7 @@ object YtAccount {
     private const val ORIGIN = "https://www.youtube.com"
     private const val CLIENT_VERSION = "2.20251201.01.00"
 
-    private fun cookies(): String = runCatching { CookieManager.getInstance().getCookie(ORIGIN) }.getOrNull().orEmpty()
+    internal fun cookies(): String = runCatching { CookieManager.getInstance().getCookie(ORIGIN) }.getOrNull().orEmpty()
 
     private fun cookie(name: String): String? =
         cookies().split(';').map { it.trim() }.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
@@ -24,7 +24,7 @@ object YtAccount {
     fun signedIn(): Boolean = (cookie("SAPISID") ?: cookie("__Secure-3PAPISID")) != null
 
     /** Заголовок, которым сайт YouTube подписывает свои запросы: SAPISIDHASH время_sha1(время SAPISID origin). */
-    private fun auth(): String? {
+    internal fun auth(): String? {
         val sid = cookie("SAPISID") ?: cookie("__Secure-3PAPISID") ?: return null
         val t = System.currentTimeMillis() / 1000
         val h = MessageDigest.getInstance("SHA-1").digest("$t $sid $ORIGIN".toByteArray()).joinToString("") { "%02x".format(it) }

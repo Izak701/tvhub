@@ -542,7 +542,10 @@ class PlaybackService : Service() {
         when (ev.type) {
             MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> updateSession()
             MediaPlayer.Event.LengthChanged -> { durationMs = ev.lengthChanged; updateSession() }
-            MediaPlayer.Event.TimeChanged -> { if (ev.timeChanged > maxTime) maxTime = ev.timeChanged; applyPendingStart() }
+            MediaPlayer.Event.TimeChanged -> {
+                if (maxTime - startedAt < 3000 && ev.timeChanged - startedAt >= 3000) android.util.Log.i("KinoYT", "playing ok t=${ev.timeChanged} q=$qualityIdx/${qualities.size}")
+                if (ev.timeChanged > maxTime) maxTime = ev.timeChanged; applyPendingStart()
+            }
             MediaPlayer.Event.EndReached -> {
                 // «закончилось», так и не начав играть — это сбой загрузки, а не конец ролика
                 if (maxTime - startedAt < 3000 && (durationMs <= 0 || durationMs > 10_000)) {
@@ -563,7 +566,7 @@ class PlaybackService : Service() {
                     }
                 }
             }
-            MediaPlayer.Event.EncounteredError -> listener?.onError("Ошибка воспроизведения")
+            MediaPlayer.Event.EncounteredError -> { android.util.Log.e("KinoYT", "vlc error q=$qualityIdx/${qualities.size}"); listener?.onError("Ошибка воспроизведения") }
         }
         listener?.onVlcEvent(ev)
     }
