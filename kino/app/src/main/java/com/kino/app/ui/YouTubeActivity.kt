@@ -69,16 +69,88 @@ class YouTubeActivity : AppCompatActivity() {
     private lateinit var chanBar: LinearLayout
     private val adapter = Adapter()
 
+    /** Файл: архив Takeout (.zip) целиком или отдельный .csv. */
     private val pickTakeout = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
+        importAsync { readUri(uri) }
+    }
+
+    /** Распакованная папка Takeout — ищем нужные файлы во всех вложенных папках. */
+    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        importAsync { readTree(uri) }
+    }
+
+    private fun importAsync(read: () -> List<Pair<String, String>>) {
+        loading.visibility = View.VISIBLE
         Thread {
-            val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            val files = runCatching(read).getOrDefault(emptyList())
+            val r = YtStore.importFiles(this, files)
             ui.post {
-                val n = if (text != null) YtStore.importTakeout(this, text) else -1
-                Toast.makeText(this, if (n >= 0) "Добавлено каналов: $n" else "Не удалось прочитать файл", Toast.LENGTH_LONG).show()
+                loading.visibility = View.GONE
+                val msg = when {
+                    files.isEmpty() -> "Не удалось прочитать — выберите папку Takeout или архив .zip"
+                    r.files == 0 -> "В выбранном не нашлось подписок (subscriptions.csv / подписки.csv)"
+                    else -> "Готово: каналов +${r.subs}" + if (r.later > 0) ", «Смотреть позже» +${r.later}" else ""
+                }
+                MaterialAlertDialogBuilder(this).setTitle("Перенос из Google").setMessage(msg).setPositiveButton("ОК", null).show()
+                YtStore.feedDirty = true
                 show(Tab.SUBS)
+                if (r.later > 0) YtStore.fillTitles(this) { }
             }
         }.start()
+    }
+
+    private val wanted = Regex("""(?i)\.(csv)$""")
+
+    private fun readUri(uri: android.net.Uri): List<Pair<String, String>> {
+        val name = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull().orEmpty()
+        val head = contentResolver.openInputStream(uri)?.use { i -> ByteArray(2).also { i.read(it) } } ?: return emptyList()
+        // zip: «PK»
+        if (head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()) {
+            val out = ArrayList<Pair<String, String>>()
+            contentResolver.openInputStream(uri)?.use { raw ->
+                java.util.zip.ZipInputStream(raw).use { z ->
+                    while (true) {
+                        val e = z.nextEntry ?: break
+                        if (!e.isDirectory && wanted.containsMatchIn(e.name) && e.size < 20_000_000)
+                            out += e.name to z.readBytes().toString(Charsets.UTF_8)
+                    }
+                }
+            }
+            return out
+        }
+        val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return emptyList()
+        return listOf(name.ifBlank { "subscriptions.csv" } to text)
+    }
+
+    private fun readTree(tree: android.net.Uri): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        val rootId = android.provider.DocumentsContract.getTreeDocumentId(tree)
+        fun walk(docId: String, path: String, depth: Int) {
+            if (depth > 8 || out.size > 200) return
+            val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+            contentResolver.query(kids, arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0); val name = c.getString(1).orEmpty(); val mime = c.getString(2).orEmpty()
+                    if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) walk(id, "$path/$name", depth + 1)
+                    else if (wanted.containsMatchIn(name)) {
+                        val u = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                        runCatching { contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+                            ?.let { out += "$path/$name" to it }
+                    }
+                }
+            }
+        }
+        walk(rootId, "", 0)
+        return out
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -176,10 +248,15 @@ class YouTubeActivity : AppCompatActivity() {
                 val cached = YtStore.cachedFeed(this)
                 if (cached.isNotEmpty()) set(cached.map { Cell.V(it) }, "")
                 if (cached.isEmpty() || YtStore.feedDirty || YtStore.feedAge(this) > 20 * 60_000L)
-                    load(quiet = cached.isNotEmpty()) { YouTube.feed(subs.map { it.url }).also { YtStore.saveFeed(this, it) }.map { Cell.V(it) } }
+                    load(quiet = cached.isNotEmpty(), emptyText = "Каналов: ${subs.size}, но YouTube не отдал их ролики.\nПроверьте интернет и откройте вкладку ещё раз; список каналов — во вкладке «Каналы».") {
+                        YouTube.feed(subs.map { it.url }).also { if (it.isNotEmpty()) YtStore.saveFeed(this, it) }.map { Cell.V(it) }
+                    }
             }
             Tab.HOME -> load { YouTube.trending().map { Cell.V(it) } }
-            Tab.LATER -> set(YtStore.later(this).map { Cell.V(it) }, "Здесь будут ролики, отложенные на потом.\nДолгое нажатие на ролик → «Смотреть позже».")
+            Tab.LATER -> {
+                set(YtStore.later(this).map { Cell.V(it) }, "Здесь будут ролики, отложенные на потом.\nДолгое нажатие на ролик → «Смотреть позже».")
+                YtStore.fillTitles(this) { ui.post { if (tab == Tab.LATER && channel == null && query == null) set(YtStore.later(this).map { Cell.V(it) }, "") } }
+            }
             Tab.HISTORY -> set(Repo.recent.filter { YouTube.isYoutube(it.uri) }.map { r ->
                 Cell.V(YouTube.Vid(r.uri, r.name, "", "", thumbOf(r.uri), -1, -1, r.time, ""))
             }, "Здесь будет то, что вы смотрели на YouTube в Kino.")
@@ -249,7 +326,7 @@ class YouTubeActivity : AppCompatActivity() {
         if (tv) grid.post { grid.getChildAt(0)?.requestFocus() }
     }
 
-    private fun load(quiet: Boolean = false, f: () -> List<Cell>) {
+    private fun load(quiet: Boolean = false, emptyText: String = "Ничего не нашлось", f: () -> List<Cell>) {
         val my = ++token
         if (!quiet) { cells = emptyList(); adapter.notifyDataSetChanged(); loading.visibility = View.VISIBLE }
         empty.visibility = View.GONE
@@ -258,7 +335,7 @@ class YouTubeActivity : AppCompatActivity() {
             ui.post {
                 if (my != token || isFinishing) return@post
                 loading.visibility = View.GONE
-                r.onSuccess { l -> set(l, "Ничего не нашлось") }
+                r.onSuccess { l -> set(l, emptyText) }
                 r.onFailure { e ->
                     if (!quiet) set(emptyList(), "YouTube не ответил: ${e.message ?: e.javaClass.simpleName}\nПроверьте интернет. Если не проходит — обновите Kino: YouTube мог поменять сайт.")
                 }
@@ -303,8 +380,9 @@ class YouTubeActivity : AppCompatActivity() {
         when (id) {
             "takeout" -> {
                 MaterialAlertDialogBuilder(this).setTitle("Подписки из Google")
-                    .setMessage("1. На телефоне откройте takeout.google.com\n2. Снимите все галочки, оставьте «YouTube и YouTube Music» → «Все данные» → только «Подписки»\n3. Скачайте архив, распакуйте\n4. Выберите здесь файл subscriptions.csv")
-                    .setPositiveButton("Выбрать файл") { _, _ -> runCatching { pickTakeout.launch(arrayOf("text/*", "text/csv", "application/octet-stream", "*/*")) } }
+                    .setMessage("1. На телефоне откройте takeout.google.com\n2. Снимите все галочки, оставьте «YouTube и YouTube Music»\n3. Скачайте архив\n4. Выберите здесь сам архив .zip или распакованную папку — Kino сам найдёт подписки и «Смотреть позже»")
+                    .setPositiveButton("Выбрать папку") { _, _ -> runCatching { pickFolder.launch(null) } }
+                    .setNeutralButton("Архив или файл") { _, _ -> runCatching { pickTakeout.launch(arrayOf("application/zip", "application/x-zip-compressed", "text/*", "text/csv", "application/octet-stream", "*/*")) } }
                     .setNegativeButton("Отмена", null).show()
             }
             "addlink" -> {
@@ -378,7 +456,7 @@ class YouTubeActivity : AppCompatActivity() {
         fun bind(v: YouTube.Vid, p: Int) {
             ImageLoader.load(img, v.thumb ?: thumbOf(v.url))
             dur.text = time(v.duration); dur.visibility = if (v.duration > 0) View.VISIBLE else View.GONE
-            title.text = v.title
+            title.text = v.title.ifBlank { "Видео YouTube" }
             sub.text = listOf(v.channel, if (v.views > 0) count(v.views) + " просм." else "", v.dateText.ifBlank { ago(v.date) })
                 .filter { it.isNotBlank() }.joinToString(" · ")
             // сколько уже посмотрено
