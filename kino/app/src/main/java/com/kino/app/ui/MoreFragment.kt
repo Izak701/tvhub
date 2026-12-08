@@ -396,7 +396,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             group(r).apply {
                 row(this, R.drawable.ic_info, cGray, "Устройство: " + com.kino.app.data.DeviceTier.label(ctx),
                     if (com.kino.app.data.DeviceTier.strong(ctx)) "Ссылки с сайтов обновляются заранее, параллельно с запуском видео"
-                    else "Слабое устройство: ссылки с сайтов обновляются только при необходимости, без картинок, память сразу освобождается",
+                    else "Слабое устройство: облегчённый режим — картинки меньше и экономнее, ссылки с сайтов обновляются только при необходимости",
                     clickable = false)
                 switchRow(this, R.drawable.ic_speed, cYellow, "Аппаратное декодирование",
                     "Выключите, если видео зелёное или идёт рывками", prefs.getBoolean("hw", true)) {

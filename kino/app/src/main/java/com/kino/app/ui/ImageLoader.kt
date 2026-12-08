@@ -18,13 +18,16 @@ import java.util.concurrent.Executors
 object ImageLoader {
     private lateinit var diskDir: File
     private val main = Handler(Looper.getMainLooper())
-    private val pool = Executors.newFixedThreadPool(4)
-    private val mem = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+    /** слабое устройство: картинки поменьше и в 16-битном цвете (вдвое меньше памяти), меньше потоков */
+    @Volatile private var lite = false
+    private val pool by lazy { Executors.newFixedThreadPool(if (lite) 2 else 4) }
+    private val mem by lazy { object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / (if (lite) 12 else 8)).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
-    }
+    } }
 
     fun init(ctx: Context) {
         diskDir = File(ctx.cacheDir, "img").apply { mkdirs() }
+        lite = !com.kino.app.data.DeviceTier.strong(ctx)
     }
 
     fun load(iv: ImageView, url: String?) {
@@ -56,8 +59,12 @@ object ImageLoader {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         var sample = 1
-        while (opts.outWidth / (sample * 2) >= 400) sample *= 2
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        val maxW = if (lite) 280 else 400
+        while (opts.outWidth / (sample * 2) >= maxW) sample *= 2
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            if (lite) inPreferredConfig = Bitmap.Config.RGB_565
+        })
     }
 
     private fun download(url: String): ByteArray {
