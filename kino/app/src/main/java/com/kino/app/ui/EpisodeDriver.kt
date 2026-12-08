@@ -186,6 +186,21 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
             }.onFailure { episodes = emptyList(); seasons = emptyList() }
     }
 
+    /** Сверить «активную» серию с названием текущего видео («Сезон 2, Серия 4»): сайт мог пометить не ту. */
+    fun alignActive(name: String?) {
+        if (name.isNullOrBlank() || episodes.isEmpty()) return
+        fun n(t: String, re: String) = Regex(re, RegexOption.IGNORE_CASE).find(t)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
+        val epN = n(name, "серия\\s*(\\d{1,3})|(\\d{1,3})\\s*-?\\s*(?:я\\s*)?серия|episode\\s*(\\d{1,3})") ?: return
+        val seN = n(name, "сезон\\s*(\\d{1,2})|(\\d{1,2})\\s*-?\\s*(?:й\\s*)?сезон|season\\s*(\\d{1,2})")
+        fun num(t: String) = Regex("\\d+").find(t)?.value?.toIntOrNull()
+        val season = seN?.let { s -> seasons.firstOrNull { num(it.label) == s }?.index }
+            ?: seasons.firstOrNull { it.active }?.index
+        val pool = if (season != null && seasons.size > 1) episodes.filter { it.season == season } else episodes
+        val hit = pool.firstOrNull { num(it.label) == epN } ?: return
+        episodes = episodes.map { it.copy(active = it === hit) }
+        if (hit.season >= 0) seasons = seasons.map { it.copy(active = it.index == hit.season) }
+    }
+
     // ---------------- субтитры и озвучка на странице ----------------
 
     /** Найти на странице субтитры и выбор озвучки. */
@@ -515,8 +530,11 @@ function(){
  var out=[], n=0, seen={};
  groups.forEach(function(g, gi){
    var visible=g.some(function(e){return e.offsetParent!==null;});
+   // нумерация с нуля (индексы вместо номеров) — сдвигаем на 1
+   var bare=g.filter(function(e){return /^\d{1,3}$/.test(txt(e));});
+   var zero=bare.length===g.length && bare.some(function(e){return txt(e)==='0';}) ? 1 : 0;
    g.forEach(function(e){
-     var t=txt(e); if(/^\d{1,3}$/.test(t)) t='Серия '+t;
+     var t=txt(e); if(/^\d{1,3}$/.test(t)) t='Серия '+(parseInt(t)+zero);
      var h=href(e), s=seasonOf(e, gi), key=s+'|'+t+'|'+h; if(seen[key])return; seen[key]=1;
      e.setAttribute('data-kino-ep', n);
      out.push({i:n,t:t,a:isAct(e)&&(visible||!seasons.length),h:h,s:s}); n++;

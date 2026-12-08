@@ -331,6 +331,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     .setNegativeButton("Закрыть", null).show()
                 return@load
             }
+            d.alignActive(svc?.current()?.name)
             updateEpButton()
             val cur = d.seasons.firstOrNull { it.active }?.index ?: eps.firstOrNull { it.active }?.season ?: d.seasons.firstOrNull()?.index ?: -1
             showSeason(d, cur)
@@ -1116,6 +1117,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val d = driver() ?: return
         d.load { eps ->
             if (isFinishing) return@load
+            d.alignActive(s.current()?.name)
             updateEpButton()
             // запомнить сериал для уведомлений о новых сериях
             val maxNum = eps.mapNotNull { Regex("\\d+").find(it.label)?.value?.toIntOrNull() }.maxOrNull() ?: eps.size
