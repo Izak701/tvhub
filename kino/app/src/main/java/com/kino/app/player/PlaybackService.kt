@@ -315,6 +315,7 @@ class PlaybackService : Service() {
         handler.removeCallbacks(saver); handler.postDelayed(saver, 10_000)
         stallSince = 0L; lastTime = -1L
         handler.removeCallbacks(stallCheck); handler.postDelayed(stallCheck, 3000)
+        if (YouTube.isYoutube(it.uri)) youtubeExtras(it)
         updateSession()
         listener?.onStateChanged()
     }
@@ -358,6 +359,55 @@ class PlaybackService : Service() {
         hw = on
         prefs().edit().putBoolean("hw", on).apply()
         playCurrent(mp.time, keepQuality = true)
+    }
+
+    // ---------------- YouTube: субтитры, пропуск спонсоров, история в аккаунте (как в SmartTube) ----------------
+
+    @Volatile private var sponsor: List<Triple<Long, Long, String>> = emptyList()
+    private val skipped = HashSet<Long>()
+
+    private fun youtubeExtras(item: Item) {
+        sponsor = emptyList(); skipped.clear()
+        handler.removeCallbacks(sponsorCheck)
+        val u = item.uri
+        Thread {
+            // субтитры YouTube — дорожками в меню «Субтитры»
+            val subs = YouTube.subtitles(u)
+            if (subs.isNotEmpty()) handler.post {
+                if (current()?.uri != u) return@post
+                subs.forEach { (_, url) -> runCatching { mp.addSlave(org.videolan.libvlc.interfaces.IMedia.Slave.Type.Subtitle, Uri.parse(url), false) } }
+            }
+            // SponsorBlock
+            if (prefs().getBoolean("sponsorblock", true)) {
+                val seg = YouTube.sponsorSegments(u)
+                if (seg.isNotEmpty()) handler.post { if (current()?.uri == u) { sponsor = seg; handler.post(sponsorCheck) } }
+            }
+        }.start()
+        // история в аккаунте YouTube: посмотрели 15 секунд — отмечаем
+        handler.removeCallbacks(markWatched)
+        handler.postDelayed(markWatched, 15_000)
+    }
+
+    private val sponsorCheck = object : Runnable {
+        override fun run() {
+            val seg = sponsor
+            if (seg.isEmpty()) return
+            val t = runCatching { mp.time }.getOrDefault(0L)
+            for ((a, b, cat) in seg) if (t in a until b - 500 && a !in skipped) {
+                skipped += a
+                runCatching { mp.time = b }
+                listener?.onInfo("Пропущено: " + YouTube.sponsorName(cat))
+                break
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    private val markWatched = Runnable {
+        val u = current()?.uri ?: return@Runnable
+        if (!YouTube.isYoutube(u) || !prefs().getBoolean("yt_history", true)) return@Runnable
+        val id = Repo.bare(u).removePrefix("youtube:").takeIf { it.length == 11 } ?: return@Runnable
+        Thread { runCatching { if (YtAccount.signedIn()) YtAccount.markWatched(id) } }.start()
     }
 
     // ---------------- видео «стоит»: картинки нет, время не идёт ----------------
@@ -412,6 +462,7 @@ class PlaybackService : Service() {
     /** Остановить и убрать уведомление. */
     fun close() {
         handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(sponsorCheck); handler.removeCallbacks(markWatched)
         savePos()
         handler.removeCallbacks(saver)
         runCatching { mp.stop() }

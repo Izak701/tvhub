@@ -73,6 +73,7 @@ class YouTubeActivity : AppCompatActivity() {
     private lateinit var chanBar: LinearLayout
     private lateinit var accountItem: LinearLayout
     private lateinit var sectionTitle: TextView
+    private lateinit var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
     private val railTabs = ArrayList<Pair<Tab, LinearLayout>>()
     private var syncedAccount = false
     private val adapter = Adapter()
@@ -187,6 +188,7 @@ class YouTubeActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(-1, -2))
         tabs.addView(railItem(R.drawable.ic_search, "Поиск") { search.requestFocus(); showKeyboard() })
         for (t in Tab.values()) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
+        tabs.addView(railItem(R.drawable.ic_refresh, "Обновить") { refresh() })
         tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // аккаунт — внизу меню
         accountItem = railItem(R.drawable.ic_key, "Войти") { accountMenu() }
         tabs.addView(accountItem)
@@ -244,7 +246,13 @@ class YouTubeActivity : AppCompatActivity() {
                 }
             }
         }
-        box.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        // на телефоне — потянуть ленту вниз, чтобы обновить
+        swipe = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this).apply {
+            setColorSchemeColors(accent); setProgressBackgroundColorSchemeColor(0xFF232327.toInt())
+            setOnRefreshListener { refresh() }
+            addView(grid, ViewGroup.LayoutParams(-1, -1))
+        }
+        box.addView(swipe, FrameLayout.LayoutParams(-1, -1))
         loading = ProgressBar(this).apply { visibility = View.GONE }
         box.addView(loading, FrameLayout.LayoutParams(px(48f), px(48f), Gravity.CENTER))
         empty = TextView(this).apply { setTextColor(0xAAFFFFFF.toInt()); textSize = 15f; gravity = Gravity.CENTER; visibility = View.GONE; setPadding(px(24f), 0, px(24f), 0) }
@@ -258,6 +266,12 @@ class YouTubeActivity : AppCompatActivity() {
                     channel != null -> { channel = null; show(tab) }
                     query != null -> { query = null; search.setText(""); show(tab) }
                     tab != Tab.HOME -> show(Tab.HOME)
+                    // открыли из лаунчера — «Назад» ведёт в Kino, а не обратно в лаунчер
+                    isTaskRoot -> {
+                        (packageManager.getLeanbackLaunchIntentForPackage(packageName) ?: packageManager.getLaunchIntentForPackage(packageName))
+                            ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        finish()
+                    }
                     else -> finish()
                 }
             }
@@ -466,9 +480,22 @@ class YouTubeActivity : AppCompatActivity() {
         }.also { styleChip(it, !subbed) })
     }
 
+    /** Обновить то, что на экране: ленту, канал, поиск — заново с YouTube, без кэша. */
+    private fun refresh() {
+        YtStore.feedDirty = true
+        YouTube.forgetCaches()
+        when {
+            channel != null -> openChannel(channel!!)
+            query != null -> doSearch()
+            else -> show(tab)
+        }
+        Toast.makeText(this, "Обновляю…", Toast.LENGTH_SHORT).show()
+    }
+
     private fun set(list: List<Cell>, emptyText: String) {
         token++
         loading.visibility = View.GONE
+        if (::swipe.isInitialized) swipe.isRefreshing = false
         cells = list; adapter.notifyDataSetChanged()
         empty.text = emptyText; empty.visibility = if (list.isEmpty() && emptyText.isNotEmpty()) View.VISIBLE else View.GONE
         // на ТВ — фокус на первый ролик, но только если вы не листаете список и не в меню слева
@@ -490,6 +517,7 @@ class YouTubeActivity : AppCompatActivity() {
             ui.post {
                 if (my != token || isFinishing) return@post
                 loading.visibility = View.GONE
+                swipe.isRefreshing = false
                 r.onSuccess { l -> set(l, emptyText) }
                 r.onFailure { e ->
                     if (!quiet) set(emptyList(), "YouTube не ответил: ${e.message ?: e.javaClass.simpleName}\nПроверьте интернет. Если не проходит — обновите Kino: YouTube мог поменять сайт.")

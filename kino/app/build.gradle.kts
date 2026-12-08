@@ -24,8 +24,8 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 58
-        versionName = "3.55"
+        versionCode = 59
+        versionName = "3.56"
     }
 
     // x86 (эмуляторы) не нужен — общий APK остаётся ~50 МБ, а не 95
@@ -70,7 +70,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("androidx.fragment:fragment-ktx:1.6.2")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
-    implementation("androidx.webkit:webkit:1.12.1") // скрипт во все окна страницы — ловить видео плееров сайтов
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0") // «потянуть, чтобы обновить» в YouTube // скрипт во все окна страницы — ловить видео плееров сайтов
     implementation("com.google.android.material:material:1.11.0")
     implementation("androidx.leanback:leanback:1.0.0") // интерфейс Android TV
     implementation("androidx.media:media:1.7.0") // MediaSession + уведомление-плеер

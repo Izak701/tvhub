@@ -248,6 +248,14 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                     val sp = ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
                     sp.edit().putBoolean("yt_player", !sp.getBoolean("yt_player", true)).apply(); build()
                 }
+            switchRow(this, R.drawable.ic_skip_next, cBlue, "YouTube: пропускать рекламу спонсоров",
+                "SponsorBlock, как в SmartTube: спонсоры, самореклама, «подпишитесь», заставки", prefs.getBoolean("sponsorblock", true)) {
+                prefs.edit().putBoolean("sponsorblock", it).apply()
+            }
+            switchRow(this, R.drawable.ic_history, cBlue, "YouTube: история в аккаунте",
+                "Просмотренное в Kino появляется в истории YouTube (если вы вошли на youtube.com в браузере Kino)", prefs.getBoolean("yt_history", true)) {
+                prefs.edit().putBoolean("yt_history", it).apply()
+            }
             val modeNames = listOf("auto" to "Автоматически (${if (com.kino.app.ui.autoTv(ctx)) "телевизор" else "телефон"})",
                 "tv" to "Телевизор / проектор", "phone" to "Телефон / планшет")
             val curMode = com.kino.app.ui.UiMode.get(ctx)
