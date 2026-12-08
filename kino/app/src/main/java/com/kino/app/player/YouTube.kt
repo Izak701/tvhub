@@ -55,8 +55,6 @@ object YouTube {
     fun qualities(url: String): List<PlaybackService.Quality> {
         val i = info(url)
         val out = ArrayList<PlaybackService.Quality>()
-        // эфир / HLS — одна адаптивная ссылка со звуком
-        if (!i.hlsUrl.isNullOrBlank()) out += PlaybackService.Quality("Авто", i.hlsUrl)
         val audio = i.audioStreams
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
             // основная дорожка (не дубляж), лучшая по битрейту; m4a надёжнее webm на старых ТВ
@@ -81,8 +79,12 @@ object YouTube {
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.height > 0 }
             .sortedByDescending { it.height }
             .forEach { v -> if (seen.add(v.height)) out += PlaybackService.Quality(label(v.height, v.fps), v.content, v.height) }
-        if (out.isEmpty()) throw LinkResolver.NoVideo()
-        return out.sortedByDescending { if (it.height == 0) 99999 else it.height }
+        // HLS — только запасной вариант в конце: у обычных роликов звук в нём отдельной группой,
+        // и VLC такой плейлист часто не открывает. У прямых эфиров других ссылок нет.
+        val sorted = out.sortedByDescending { it.height }.toMutableList()
+        if (!i.hlsUrl.isNullOrBlank()) sorted += PlaybackService.Quality(if (sorted.isEmpty()) "Авто" else "Авто (HLS, запасной)", i.hlsUrl)
+        if (sorted.isEmpty()) throw LinkResolver.NoVideo()
+        return sorted
     }
 
     // ---------- обзор: поиск, каналы, подписки ----------
@@ -196,6 +198,21 @@ object YouTube {
      * Похожие ролики. Только страница ролика, без разбора ссылок на видео: полный разбор (расшифровка
      * подписи) тяжёлый — на слабой приставке несколько таких подряд вешали экран и роняли Kino по памяти.
      */
+    /** Проверка ссылки на поток для отчёта: код ответа или причина, почему нет связи. */
+    fun check(url: String?): String {
+        if (url.isNullOrBlank()) return "нет ссылки"
+        return runCatching {
+            val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 10000
+            c.setRequestProperty("Range", "bytes=0-1000")
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+            val code = c.responseCode; c.disconnect()
+            "HTTP $code"
+        }.getOrElse { e -> e.javaClass.simpleName + (e.message?.let { ": " + it.take(80) } ?: "") }
+    }
+
+    fun clientOf(url: String?): String = url?.let { android.net.Uri.parse(it).getQueryParameter("c") } ?: "?"
+
     fun videoId(url: String): String? = Regex("""(?:v=|youtu\.be/|shorts/|embed/|youtube:)([\w-]{11})""").find(url)?.groupValues?.get(1)
 
     fun related(url: String): List<Vid> {

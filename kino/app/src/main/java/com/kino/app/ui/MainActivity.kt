@@ -23,8 +23,9 @@ class MainActivity : AppCompatActivity() {
         if (launched && !UiMode.chosen(this)) UiMode.askFirstRun(this) { tv -> if (tv) openTvHome() else if (autoTv(this)) recreate() }
         onBackPressedDispatcher.addCallback(this, backStep)
         val bottom = findViewById<BottomNavigationView>(R.id.bottomNav)
-        // на ТВ — меню сбоку (слева или справа), на телефоне — снизу
-        val nav: com.google.android.material.navigation.NavigationBarView = if (isTv(this)) buildRail(bottom) else bottom
+        // на ТВ — то же меню слева, что и на главной ТВ (TvRail), на телефоне — снизу
+        if (isTv(this)) { setupTv(bottom, savedInstanceState); return }
+        val nav: com.google.android.material.navigation.NavigationBarView = bottom
         navView = nav
         nav.setOnItemSelectedListener { item ->
             if (isTv(this) && UiMode.chosen(this) && item.itemId == R.id.nav_main) { openTvHome(); return@setOnItemSelectedListener false }
@@ -70,7 +71,7 @@ class MainActivity : AppCompatActivity() {
             val homeId = if (isTv(a)) R.id.nav_files else R.id.nav_main
             val homeTag = if (isTv(a)) "files" else "main"
             when {
-                isTv(a) && UiMode.chosen(a) -> openTvHome()
+                isTv(a) -> openTvHome()
                 curTab.isNotEmpty() && curTab != homeTag -> { if (navView?.selectedItemId != homeId) navView?.selectedItemId = homeId else show(homeTag) }
                 else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
             }
@@ -83,24 +84,32 @@ class MainActivity : AppCompatActivity() {
         finish()
     }
 
-    /** Боковое меню для ТВ вместо нижнего. */
-    private fun buildRail(bottom: BottomNavigationView): com.google.android.material.navigation.NavigationBarView {
+    private var tvRail: com.kino.app.ui.tv.TvRail? = null
+
+    /** ТВ: разделы внутри, меню — как на главной ТВ; «Главная» возвращает на главную ТВ. */
+    private fun setupTv(bottom: BottomNavigationView, saved: Bundle?) {
         val root = bottom.parent as android.widget.LinearLayout
         bottom.visibility = android.view.View.GONE
         root.orientation = android.widget.LinearLayout.HORIZONTAL
+        root.setBackgroundColor(androidx.core.content.ContextCompat.getColor(this, R.color.bg))
         val container = findViewById<android.view.View>(R.id.container)
         container.layoutParams = android.widget.LinearLayout.LayoutParams(0, -1, 1f)
-        val rail = com.google.android.material.navigationrail.NavigationRailView(this).apply {
-            inflateMenu(R.menu.bottom_nav)
-            setBackgroundColor(0xF2141220.toInt())
-            itemIconTintList = androidx.core.content.ContextCompat.getColorStateList(context, R.color.nav_item)
-            itemTextColor = androidx.core.content.ContextCompat.getColorStateList(context, R.color.nav_item)
-            labelVisibilityMode = com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_LABELED
-            menuGravity = android.view.Gravity.CENTER
+        val start = intent.getStringExtra("tab")?.takeIf { it in setOf("files", "recent", "bookmarks", "more", "home") } ?: "files"
+        val railId = { t: String -> if (t == "home") "catalog" else t }
+        val rail = com.kino.app.ui.tv.TvRail(this, railId(start)) { id ->
+            when (id) {
+                "home" -> openTvHome()
+                "files", "recent", "bookmarks", "more" -> { show(id); tvRail?.select(id) }
+                "catalog" -> com.kino.app.ui.home.HomeActions.action(this, "catalog") {}
+                else -> com.kino.app.ui.home.HomeActions.action(this, id) { refreshVisible() }
+            }
         }
-        val lp = android.widget.LinearLayout.LayoutParams(-2, -1)
-        if (UiMode.railRight(this)) root.addView(rail, lp) else root.addView(rail, 0, lp)
-        return rail
+        tvRail = rail
+        root.addView(rail.view, 0, android.widget.LinearLayout.LayoutParams(-2, -1))
+        if (saved == null) {
+            show(start)
+            com.kino.app.data.Updater.autoCheck(this)
+        } else show(curTab.ifEmpty { start })
     }
 
     private var curTab = ""
