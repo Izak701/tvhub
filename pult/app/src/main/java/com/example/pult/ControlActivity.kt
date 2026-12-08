@@ -785,6 +785,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         val keysCol = LinearLayout(this)
         keysCol.orientation = LinearLayout.VERTICAL
         keysCol.addView(Ui.keys(this, L.t("🎤 Голосом") to { voice(false) }, L.t("🎤 Найти голосом") to { voice(true) }))
+        keysCol.addView(Ui.keys(this, L.t("🎙 Команда для ТВ: «открой YouTube», «найди…»") to { voiceCmd = true; voice(false) }))
         keysCol.addView(kr(L.t("− Тише") to "vol_down", L.t("Без звука") to "mute", L.t("+ Громче") to "vol_up"))
         keysCol.addView(kr("⏮" to "prev", "⏯" to "play_pause", "⏭" to "next"))
         if (isPc) keysCol.addView(kr("Enter" to "enter", "Del" to "delete", "F5" to "f5"))
@@ -982,6 +983,8 @@ class ControlActivity : Activity(), PadView.PadSink {
     // ---------- голосовой ввод: говорите в телефон — текст печатается на устройстве ----------
     private val REQ_VOICE = 78
     private var voiceEnter = false
+    /** Голос телефона → команда лаунчеру на ТВ (микрофон пульта ТВ работает только с Google). */
+    private var voiceCmd = false
 
     private fun voice(enter: Boolean) {
         voiceEnter = enter
@@ -1002,6 +1005,13 @@ class ControlActivity : Activity(), PadView.PadSink {
         super.onActivityResult(req, res, data)
         if (req == REQ_VOICE) {
             val text = data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (res == RESULT_OK && !text.isNullOrEmpty() && voiceCmd) {
+                voiceCmd = false
+                link.send(P.VOICE, text)
+                Ui.toast(this, L.f("На ТВ: {}", text))
+                return
+            }
+            voiceCmd = false
             if (res == RESULT_OK && !text.isNullOrEmpty()) {
                 link.send(P.TEXT, text)
                 if (voiceEnter) ui.postDelayed({ key("enter") }, 250)

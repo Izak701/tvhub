@@ -60,7 +60,14 @@
                 <action android:name="com.kino.app.SEARCH" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- поиск Android TV / Google: «Искать в Kino» -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="android.app.searchable" android:resource="@xml/searchable" />
         </activity>
+        <provider android:name=".data.SearchProvider" android:authorities="com.kino.app.search" android:exported="true" />
         <activity android:name=".ui.tv.TvGridActivity" android:theme="@style/Theme.Kino.TvGrid" />
 
         <activity android:name=".ui.TitleActivity" />
@@ -198,6 +205,12 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- результат голосового поиска Android TV: kino://title/t/<id> или kino://title/r/<ссылка> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="kino" android:host="title" />
             </intent-filter>
             <!-- Kino как плеер по умолчанию для ссылок на видео (YouTube, VK Видео): «Открыть с помощью» → Kino -->
             <intent-filter>

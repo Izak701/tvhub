@@ -20,6 +20,19 @@ class OpenLinkActivity : Activity() {
                 finish(); return
             }
         }
+        // результат голосового поиска Android TV
+        intent.data?.takeIf { it.scheme == "kino" }?.let { d ->
+            val rest = d.toString().substringAfter("kino://title/")
+            val id = android.net.Uri.decode(rest.substringAfter('/'))
+            when {
+                rest.startsWith("t/") -> com.kino.app.data.Repo.titles.firstOrNull { it.id == id }?.let { openTitle(this, it) }
+                rest.startsWith("r/") -> com.kino.app.data.Repo.recent.firstOrNull { it.uri == id }?.let { r ->
+                    val at = com.kino.app.data.Repo.savedPosition(r.uri, r.name, r.page)?.position ?: 0L
+                    PlayerActivity.open(this, listOf(r.uri), listOf(r.name), 0, referer = r.page, startAt = at)
+                }
+            }
+            finish(); return
+        }
         val url = (intent.getStringExtra("url") ?: intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT))
             ?.let { Regex("""https?://\S+""").find(it)?.value }
         // ссылка на канал YouTube — раздел YouTube в Kino

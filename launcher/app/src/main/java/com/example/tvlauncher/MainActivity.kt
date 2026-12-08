@@ -355,6 +355,7 @@ class MainActivity : Activity() {
 
         Anim.load(prefs)
         Health.apply(prefs, this)
+        Keys.migrate(this)
         Theme.load(prefs)
         applyChips()
         applyBackground()

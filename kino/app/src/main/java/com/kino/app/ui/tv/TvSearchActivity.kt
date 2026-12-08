@@ -38,7 +38,7 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
         super.onCreate(savedInstanceState)
         setSearchResultProvider(this)
         // голосовой поиск лаунчера: сразу ищем сказанное
-        activity?.intent?.getStringExtra("query")?.takeIf { it.isNotBlank() }?.let { q ->
+        (activity?.intent?.getStringExtra("query") ?: activity?.intent?.getStringExtra(android.app.SearchManager.QUERY))?.takeIf { it.isNotBlank() }?.let { q ->
             view?.post { setSearchQuery(q, true) } ?: android.os.Handler(android.os.Looper.getMainLooper()).post { setSearchQuery(q, true) }
         }
         setOnItemViewClickedListener(OnItemViewClickedListener { _, item, _, _ ->

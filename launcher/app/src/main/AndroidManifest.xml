@@ -64,8 +64,14 @@
         <activity
             android:name=".VoiceActivity"
             android:excludeFromRecents="true"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <!-- голосовая команда с телефона (Пульт): открыть приложение, найти в Kino -->
+            <intent-filter>
+                <action android:name="com.example.tvlauncher.VOICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".ParentalLockActivity"
             android:excludeFromRecents="true"

@@ -214,6 +214,14 @@ class ServerService : Service() {
 
     private fun onMsg(link: Link, type: Int, p: ByteArray) {
         when (type) {
+            P.VOICE -> {
+                // команду выполняет лаунчер (открыть приложение, поиск в Kino); нет лаунчера — просто печатаем
+                val text = String(p, Charsets.UTF_8)
+                val i = android.content.Intent("com.example.tvlauncher.VOICE").setPackage("com.example.tvlauncher")
+                    .putExtra("text", text).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                val ok = runCatching { (PultAccessibility.inst ?: this).startActivity(i) }.isSuccess
+                if (!ok) PultAccessibility.inst?.input(P.TEXT, p)
+            }
             P.MOVE, P.BTN, P.SCROLL, P.ABS, P.TEXT, P.KEY -> {
                 val a = PultAccessibility.inst
                 if (a == null) {
