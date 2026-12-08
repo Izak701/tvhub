@@ -65,6 +65,8 @@ class PlaybackService : Service() {
         fun onInfo(msg: String) {}
         /** ролик YouTube досмотрен до конца */
         fun onYoutubeEnded() { onClosed() }
+        /** изменились отрезки (SponsorBlock) — перерисовать шкалу */
+        fun onSegments() {}
         /** ссылка на поток с сайта не открылась: невидимо обновить её со страницы сайта. true — взялись */
         fun onNeedFreshLink(): Boolean = false
     }
@@ -378,11 +380,13 @@ class PlaybackService : Service() {
 
     // ---------------- YouTube: субтитры, пропуск спонсоров, история в аккаунте (как в SmartTube) ----------------
 
-    @Volatile private var sponsor: List<Triple<Long, Long, String>> = emptyList()
+    /** отрезки SponsorBlock текущего ролика (для шкалы и кнопки «Пропустить») */
+    @Volatile var sponsor: List<Triple<Long, Long, String>> = emptyList()
+        private set
     private val skipped = HashSet<Long>()
 
     private fun youtubeExtras(item: Item) {
-        sponsor = emptyList(); skipped.clear()
+        sponsor = emptyList(); skipped.clear(); listener?.onSegments()
         handler.removeCallbacks(sponsorCheck)
         val u = item.uri
         Thread {
@@ -394,8 +398,10 @@ class PlaybackService : Service() {
             }
             // SponsorBlock
             if (prefs().getBoolean("sponsorblock", true)) {
-                val seg = YouTube.sponsorSegments(u)
-                if (seg.isNotEmpty()) handler.post { if (current()?.uri == u) { sponsor = seg; handler.post(sponsorCheck) } }
+                val seg = YouTube.sponsorSegments(u, Segments.wanted(this))
+                if (seg.isNotEmpty()) handler.post {
+                    if (current()?.uri == u) { sponsor = seg; handler.post(sponsorCheck); listener?.onSegments() }
+                }
             }
         }.start()
         // история в аккаунте YouTube: посмотрели 15 секунд — отмечаем
@@ -408,7 +414,8 @@ class PlaybackService : Service() {
             val seg = sponsor
             if (seg.isEmpty()) return
             val t = runCatching { mp.time }.getOrDefault(0L)
-            for ((a, b, cat) in seg) if (t in a until b - 500 && a !in skipped) {
+            // сами пропускаем только «Пропускать сразу»; «Спрашивать» — кнопка в плеере
+            for ((a, b, cat) in seg) if (t in a until b - 500 && a !in skipped && Segments.mode(this@PlaybackService, cat) == Segments.AUTO) {
                 skipped += a
                 runCatching { mp.time = b }
                 listener?.onInfo("Пропущено: " + YouTube.sponsorName(cat))
