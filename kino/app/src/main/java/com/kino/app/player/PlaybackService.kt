@@ -454,7 +454,7 @@ class PlaybackService : Service() {
             }
             yt && earlyStep <= 2 && !noChunk -> {
                 earlyStep = 3; noChunk = true
-                qualityIdx = 0
+                qualityIdx = preferredQuality(qualities)
                 listener?.onInfo("Пробую напрямую, без посредника")
                 playCurrent(keepQuality = true)
             }
@@ -568,8 +568,17 @@ class PlaybackService : Service() {
             }
             MediaPlayer.Event.EncounteredError -> {
                 val u = qualities.getOrNull(qualityIdx)?.url ?: current()?.uri
-                Thread { android.util.Log.e("KinoYT", "vlc error q=$qualityIdx/${qualities.size} url=${u?.take(120)} check=${YouTube.check(u)}") }.start()
-                listener?.onError("Ошибка воспроизведения")
+                Thread {
+                    val chk = if (u?.startsWith("http") == true) YouTube.check(u) else ""
+                    android.util.Log.e("KinoYT", "vlc error q=$qualityIdx/${qualities.size} url=${u?.take(120)} check=$chk")
+                    val why = when {
+                        chk.startsWith("HTTP 4") -> "Сервер не отдаёт видео ($chk): ссылка устарела, закрыта или нужна страница сайта."
+                        chk.startsWith("HTTP 5") -> "Сервер видео сейчас не работает ($chk). Попробуйте позже."
+                        chk.isNotEmpty() && !chk.startsWith("HTTP") -> "Нет связи с сервером видео ($chk)."
+                        else -> "Плеер не смог открыть это видео (формат или повреждённый файл)."
+                    }
+                    handler.post { listener?.onError(why) }
+                }.start()
             }
         }
         listener?.onVlcEvent(ev)
@@ -660,9 +669,26 @@ class PlaybackService : Service() {
         return q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
     }
 
+    /**
+     * Потолок качества для этого устройства: выше экрана смысла нет, а 4K/1440p (VP9) на слабых приставках
+     * и проекторах не успевают декодироваться — видео стоит. Мало памяти — не выше 720p.
+     */
+    private fun deviceMaxHeight(): Int {
+        val dm = resources.displayMetrics
+        val short = minOf(dm.widthPixels, dm.heightPixels)
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val lowMem = am.isLowRamDevice || mi.totalMem < 1_600L * 1024 * 1024
+        val screen = when { short <= 800 -> 720; short <= 1200 -> 1080; short <= 1600 -> 1440; else -> 2160 }
+        return if (lowMem) minOf(screen, 720) else screen
+    }
+
     private fun bestIndex(q: List<Quality>): Int {
+        val cap = deviceMaxHeight()
+        val fit = q.withIndex().filter { it.value.height in 1..cap }
+        if (fit.isNotEmpty()) return fit.maxByOrNull { it.value.height * 10L + (it.value.bw / 1_000_000).coerceAtMost(9) }!!.index
         val withH = q.withIndex().filter { it.value.height > 0 }
-        if (withH.isNotEmpty()) return withH.maxByOrNull { it.value.height * 10L + (it.value.bw / 1_000_000).coerceAtMost(9) }!!.index
+        if (withH.isNotEmpty()) return withH.minByOrNull { it.value.height }!!.index
         // только ограничения DASH: «Авто» без ограничения — лучшее
         val auto = q.indexOfFirst { it.maxHeight == 0 && it.height == 0 }
         return if (auto >= 0) auto else 0
