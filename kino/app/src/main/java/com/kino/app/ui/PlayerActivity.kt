@@ -229,7 +229,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 totalTime.text = if (ev.lengthChanged > 0) fmt(ev.lengthChanged)
                     else if (svc?.current()?.uri?.let { com.kino.app.player.YouTube.isYoutube(it) } == true) "--:--" else "LIVE"
                 seek.isEnabled = ev.lengthChanged > 0
-                seek.post { drawSegments() }
+                seek.post { drawSegments(); loadYtExtras() }
             }
             MediaPlayer.Event.TimeChanged -> if (!userSeeking && keySeek < 0) {
                 // пока поток догружается после перемотки, полоса показывает цель, а не старое время
@@ -612,6 +612,69 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         introPrefs().edit().putString("$k#cand", "$from|$to|$ep").apply()
     }
 
+    // --- YouTube: главы, комментарии, оценка
+    private var ytChapters: List<com.kino.app.player.YouTube.Chapter> = emptyList()
+    private var ytChaptersFor = ""
+    @Volatile private var ytSigned = false
+
+    /** Главы и вход в аккаунт — один раз на ролик, в фоне. */
+    private fun loadYtExtras() {
+        val uri = svc?.current()?.uri ?: return
+        if (!com.kino.app.player.YouTube.isYoutube(uri) || ytChaptersFor == uri) return
+        ytChaptersFor = uri; ytChapters = emptyList()
+        Thread {
+            val ch = com.kino.app.player.YouTube.chapters(uri)
+            ytSigned = runCatching { com.kino.app.player.YtAccount.signedIn() }.getOrDefault(false)
+            runOnUiThread { if (svc?.current()?.uri == uri) { ytChapters = ch; drawSegments() } }
+        }.start()
+    }
+
+    private fun chaptersMenu() {
+        val ch = ytChapters; if (ch.isEmpty()) return
+        val t = svc?.mp?.time ?: 0
+        val cur = ch.indexOfLast { it.startMs <= t }.coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this).setTitle("Главы")
+            .setSingleChoiceItems(ch.map { fmt(it.startMs) + "   " + it.title }.toTypedArray(), cur) { d, w -> d.dismiss(); svc?.seekTo(ch[w].startMs) }
+            .show()
+    }
+
+    private fun commentsMenu(uri: String) {
+        val d = MaterialAlertDialogBuilder(this).setTitle("Комментарии").setMessage("Загружаю…").setPositiveButton("Закрыть", null).show()
+        Thread {
+            val r = runCatching { com.kino.app.player.YouTube.comments(uri) }
+            runOnUiThread {
+                if (!d.isShowing) return@runOnUiThread
+                val list = r.getOrNull()
+                if (list.isNullOrEmpty()) { d.setMessage(if (r.isFailure) "Не удалось загрузить комментарии" else "Комментариев нет"); return@runOnUiThread }
+                d.dismiss()
+                val dp = resources.displayMetrics.density
+                val col = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0) }
+                list.forEach { c ->
+                    col.addView(TextView(this).apply {
+                        val head = c.author + (if (c.date.isNotBlank()) "  ·  " + c.date else "") + (if (c.likes > 0) "  ·  👍 " + c.likes else "")
+                        val sp = android.text.SpannableString(head + "\n" + c.text)
+                        sp.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, c.author.length, 0)
+                        sp.setSpan(android.text.style.ForegroundColorSpan(0xFFAAAAAA.toInt()), 0, head.length, 0)
+                        text = sp; textSize = 15f; setTextColor(android.graphics.Color.WHITE)
+                        setPadding(0, (8 * dp).toInt(), 0, (10 * dp).toInt())
+                        isFocusable = true   // пульт: ▲▼ листают комментарии
+                    })
+                }
+                MaterialAlertDialogBuilder(this).setTitle("Комментарии · ${list.size}")
+                    .setView(android.widget.ScrollView(this).apply { addView(col) })
+                    .setPositiveButton("Закрыть", null).show()
+            }
+        }.start()
+    }
+
+    private fun rate(uri: String, kind: String, ok: String) {
+        val id = com.kino.app.player.YouTube.videoId(uri) ?: return
+        Thread {
+            val r = runCatching { com.kino.app.player.YtAccount.rate(id, kind) }
+            runOnUiThread { info(if (r.isSuccess) ok else "Не получилось: войдите в YouTube в браузере Kino") }
+        }.start()
+    }
+
     // --- цветные отметки на шкале (как в SmartTube)
     private var segOverlay: android.graphics.drawable.Drawable? = null
 
@@ -619,7 +682,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (!::seek.isInitialized) return
         segOverlay?.let { seek.overlay.remove(it) }; segOverlay = null
         val segs = allSegs().filter { segMode(it) != com.kino.app.player.Segments.OFF }
-        if (segs.isEmpty() || duration <= 0) return
+        val ticks = ytChapters.drop(1).map { it.startMs }
+        if ((segs.isEmpty() && ticks.isEmpty()) || duration <= 0) return
         val dur = duration
         val d = resources.displayMetrics.density
         val dr = object : android.graphics.drawable.Drawable() {
@@ -632,6 +696,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     val x0 = l + (r - l) * sg.start / dur; val x1 = l + (r - l) * sg.end.coerceAtMost(dur) / dur
                     c.drawRect(x0, cy - hh, maxOf(x1, x0 + 2 * d), cy + hh, p)
                 }
+                // главы YouTube — короткие тёмные засечки
+                p.color = 0xCC000000.toInt()
+                for (t in ticks) { val x = l + (r - l) * t / dur; c.drawRect(x - d, cy - hh, x + d, cy + hh, p) }
             }
             override fun setAlpha(alpha: Int) {}
             override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
@@ -1659,6 +1726,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 prefs().edit().putBoolean("bg", !bg).apply(); info(if (!bg) "Будет играть в фоне" else "В фоне — пауза") })
             add(MItem(R.drawable.ic_history, "Таймер сна", sleepLabel ?: "выкл") { sleepMenu() })
             if (com.kino.app.player.YouTube.isYoutube(it.uri)) {
+                if (ytChapters.isNotEmpty()) add(MItem(R.drawable.ic_list, "Главы", "${ytChapters.size}") { chaptersMenu() })
+                add(MItem(R.drawable.ic_info, "Комментарии") { commentsMenu(it.uri) })
+                if (ytSigned) {
+                    add(MItem(R.drawable.ic_star, "👍  Нравится") { rate(it.uri, "like", "Отмечено: нравится") })
+                    add(MItem(R.drawable.ic_star, "👎  Не нравится") { rate(it.uri, "dislike", "Отмечено: не нравится") })
+                }
                 val ap = prefs().getBoolean("yt_autoplay", false)
                 add(MItem(R.drawable.ic_skip_next, "Автопереход к следующему", toggle = ap) {
                     prefs().edit().putBoolean("yt_autoplay", !ap).apply()

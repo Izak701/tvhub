@@ -54,7 +54,7 @@ class YouTubeActivity : AppCompatActivity() {
 
     private enum class Tab(val title: String, val icon: Int) {
         HOME("Главная", R.drawable.ic_home), SUBS("Подписки", R.drawable.ic_layers), LATER("Смотреть позже", R.drawable.ic_bookmark),
-        HISTORY("История", R.drawable.ic_history), CHANNELS("Каналы", R.drawable.ic_people)
+        HISTORY("История", R.drawable.ic_history), PLAYLISTS("Плейлисты", R.drawable.ic_list), CHANNELS("Каналы", R.drawable.ic_people)
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -420,6 +420,9 @@ class YouTubeActivity : AppCompatActivity() {
             Tab.HISTORY -> set(Repo.recent.filter { YouTube.isYoutube(it.uri) }.map { r ->
                 Cell.V(YouTube.Vid(r.uri, r.name, "", "", thumbOf(r.uri), -1, -1, r.time, ""))
             }, "Здесь будет то, что вы смотрели на YouTube в Kino.")
+            Tab.PLAYLISTS -> load(emptyText = "Плейлисты появятся после входа в аккаунт YouTube (внизу меню — «Войти»)") {
+                if (!YtAccount.signedIn()) emptyList() else YtAccount.playlists().map { Cell.C(it) }
+            }
             Tab.CHANNELS -> {
                 val subs = YtStore.subs(this).sortedBy { it.name.lowercase() }
                 set((if (subs.isNotEmpty()) listOf(Cell.H("Ваши каналы · ${subs.size}")) else emptyList()) + subs.map { Cell.C(it) } + Cell.H("Добавить") + importCells(), "")
@@ -505,6 +508,13 @@ class YouTubeActivity : AppCompatActivity() {
         for ((_, v) in railTabs) styleRail(v, false)
         renderChanBar(c)
         load {
+            // плейлист: от имени аккаунта (видны и закрытые, и «Понравившиеся»), иначе — открытый
+            val list = Regex("[?&]list=([\\w-]+)").find(c.url)?.groupValues?.get(1)
+            if (list != null) {
+                val vids = (if (YtAccount.signedIn()) runCatching { YtAccount.playlist(list) }.getOrNull() else null)
+                    ?.takeIf { it.isNotEmpty() } ?: YouTube.playlist(c.url).second
+                return@load vids.map { Cell.V(it) }
+            }
             val (ch, vids) = YouTube.channel(c.url)
             ui.post { if (channel?.url == c.url) { channel = ch; renderChanBar(ch) } }
             vids.map { Cell.V(it) }
@@ -517,9 +527,10 @@ class YouTubeActivity : AppCompatActivity() {
         ImageLoader.load(av, c.avatar)
         chanBar.addView(av, LinearLayout.LayoutParams(px(48f), px(48f)))
         chanBar.addView(TextView(this).apply {
-            text = c.name.ifBlank { "Канал" } + if (c.subs > 0) "\n" + count(c.subs) + " подписчиков" else ""
+            text = c.name.ifBlank { if (c.url.contains("list=")) "Плейлист" else "Канал" } + if (c.subs > 0) "\n" + count(c.subs) + " подписчиков" else ""
             setTextColor(Color.WHITE); textSize = if (tv) 18f else 16f; setPadding(px(12f), 0, px(12f), 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (c.url.contains("list=")) return  // плейлист — подписываться не на что
         val subbed = YtStore.subscribed(this, c.url)
         chanBar.addView(chip(if (subbed) "✓ Вы подписаны" else "Подписаться") {
             toggleSub(channel ?: c) { renderChanBar(channel ?: c) }

@@ -259,6 +259,32 @@ object YouTube {
 
     fun clientOf(url: String?): String = url?.let { android.net.Uri.parse(it).getQueryParameter("c") } ?: "?"
 
+    data class Chapter(val startMs: Long, val title: String)
+    /** Главы ролика (из описания/разметки YouTube). */
+    fun chapters(url: String): List<Chapter> = runCatching {
+        info(url).streamSegments.orEmpty().map { Chapter(it.startTimeSeconds * 1000L, it.title.orEmpty()) }.sortedBy { it.startMs }
+    }.getOrDefault(emptyList())
+
+    data class Comment(val author: String, val text: String, val likes: Int, val date: String, val avatar: String?)
+    /** Комментарии (первая страница — ~20 самых популярных). */
+    fun comments(url: String): List<Comment> {
+        init()
+        val ci = org.schabi.newpipe.extractor.comments.CommentsInfo.getInfo(NewPipe.getServiceByUrl(url.trim()), url.trim())
+        return ci.relatedItems.orEmpty().map { c ->
+            val raw = c.commentText?.content.orEmpty()
+            val txt = if (android.os.Build.VERSION.SDK_INT >= 24) android.text.Html.fromHtml(raw, android.text.Html.FROM_HTML_MODE_LEGACY).toString()
+                else @Suppress("DEPRECATION") android.text.Html.fromHtml(raw).toString()
+            Comment(c.uploaderName.orEmpty(), txt.trim(), c.likeCount, c.textualUploadDate.orEmpty(), best(c.uploaderAvatars))
+        }
+    }
+
+    /** Открытый плейлист — без входа (NewPipe). */
+    fun playlist(url: String): Pair<String, List<Vid>> {
+        init()
+        val pi = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(NewPipe.getServiceByUrl(url), url)
+        return pi.name.orEmpty() to pi.relatedItems.orEmpty().filterIsInstance<StreamInfoItem>().map { vid(it) }
+    }
+
     fun videoId(url: String): String? = Regex("""(?:v=|youtu\.be/|shorts/|embed/|youtube:)([\w-]{11})""").find(url)?.groupValues?.get(1)
 
     fun related(url: String): List<Vid> {
