@@ -240,25 +240,33 @@ class YouTubeActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         adapter.notifyDataSetChanged() // отметки «досмотрено»
-        renderAccount()
-        // вошли в аккаунт — подтягиваем подписки с YouTube (один раз за открытие)
-        if (YtAccount.signedIn() && !syncedAccount) {
-            syncedAccount = true
-            Thread {
+        // вход в аккаунт проверяем не на экране (браузерный модуль на слабой приставке запускается долго)
+        Thread {
+            val on = runCatching { YtAccount.signedIn() }.getOrDefault(false)
+            ui.post { signedIn = on; renderAccount() }
+            // вошли в аккаунт — подтягиваем подписки с YouTube (один раз за открытие)
+            if (on && !syncedAccount) {
+                syncedAccount = true
                 val l = runCatching { YtAccount.channels() }.getOrNull()
-                if (!l.isNullOrEmpty()) ui.post { YtStore.replaceSubs(this, l); if (tab == Tab.CHANNELS && channel == null && query == null) show(Tab.CHANNELS) }
-            }.start()
-        }
+                if (!l.isNullOrEmpty()) ui.post { YtStore.replaceSubs(this, l); avatars = null; if (tab == Tab.CHANNELS && channel == null && query == null) show(Tab.CHANNELS) }
+            }
+        }.start()
     }
 
+    @Volatile private var signedIn = false
+    /** аватары каналов из подписок — один раз, а не на каждую карточку */
+    private var avatars: Map<String, String>? = null
+    private fun avatarOf(channelUrl: String): String? =
+        (avatars ?: YtStore.subs(this).mapNotNull { c -> c.avatar?.let { c.url to it } }.toMap().also { avatars = it })[channelUrl]
+
     private fun renderAccount() {
-        val on = YtAccount.signedIn()
+        val on = signedIn
         accountChip.text = if (on) "👤 Аккаунт YouTube" else "👤 Войти в YouTube"
         styleChip(accountChip, false)
     }
 
     private fun accountMenu() {
-        if (YtAccount.signedIn()) {
+        if (signedIn) {
             MaterialAlertDialogBuilder(this).setTitle("Аккаунт YouTube")
                 .setMessage("Вы вошли на youtube.com во встроенном браузере Kino. Отсюда берутся рекомендации на «Главной» и подписки; подписка в Kino оформляется и на YouTube.")
                 .setPositiveButton("Обновить подписки") { _, _ -> syncedAccount = false; onResume() }
@@ -284,7 +292,7 @@ class YouTubeActivity : AppCompatActivity() {
         for (i in Tab.values().indices) styleChip(tabs.getChildAt(i) as TextView, Tab.values()[i] == t)
         when (t) {
             Tab.SUBS -> {
-                if (YtAccount.signedIn()) {
+                if (signedIn) {
                     // новое в подписках — прямо с YouTube
                     val cached = YtStore.cachedFeed(this)
                     if (cached.isNotEmpty()) set(cached.map { Cell.V(it) }, "")
@@ -334,7 +342,11 @@ class YouTubeActivity : AppCompatActivity() {
     private fun forYou(): List<YouTube.Vid> {
         val watched = Repo.recent.filter { YouTube.isYoutube(it.uri) }.take(4)
         val seen = Repo.recent.map { Repo.bare(it.uri) }.toHashSet()
-        val rel = watched.map { r -> runCatching { YouTube.related(r.uri).take(12) }.getOrDefault(emptyList()) }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val rel = try {
+            watched.map { r -> pool.submit<List<YouTube.Vid>> { YouTube.related(r.uri).take(12) } }
+                .map { f -> runCatching { f.get(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+        } finally { pool.shutdownNow() }
         val subs = YtStore.cachedFeed(this).take(20)
         val out = LinkedHashMap<String, YouTube.Vid>()
         val lists = rel + listOf(subs)
@@ -351,7 +363,7 @@ class YouTubeActivity : AppCompatActivity() {
         val was = YtStore.subscribed(this, ch.url)
         if (was) YtStore.unsubscribe(this, ch.url) else YtStore.subscribe(this, ch)
         after()
-        if (!YtAccount.signedIn()) {
+        if (!signedIn) {
             Toast.makeText(this, if (was) "Отписались (в Kino)" else "Подписались в Kino. Войдите в YouTube — и подписка будет и там", Toast.LENGTH_LONG).show()
             return
         }
@@ -568,7 +580,7 @@ class YouTubeActivity : AppCompatActivity() {
             ImageLoader.load(img, v.thumb ?: thumbOf(v.url))
             dur.text = time(v.duration); dur.visibility = if (v.duration > 0) View.VISIBLE else View.GONE
             title.text = v.title.ifBlank { "Видео YouTube" }
-            val avatar = v.avatar ?: YtStore.subs(this@YouTubeActivity).firstOrNull { it.url == v.channelUrl }?.avatar
+            val avatar = v.avatar ?: avatarOf(v.channelUrl)
             av.visibility = if (avatar != null || v.channelUrl.isNotBlank()) View.VISIBLE else View.GONE
             if (avatar != null) ImageLoader.load(av, avatar) else av.setImageDrawable(null)
             sub.text = listOf(v.channel, if (v.views > 0) count(v.views) + " просм." else "", v.dateText.ifBlank { ago(v.date) })
