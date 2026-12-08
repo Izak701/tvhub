@@ -248,7 +248,8 @@ class YouTubeActivity : AppCompatActivity() {
             if (on && !syncedAccount) {
                 syncedAccount = true
                 val l = runCatching { YtAccount.channels() }.getOrNull()
-                if (!l.isNullOrEmpty()) ui.post { YtStore.replaceSubs(this, l); avatars = null; if (tab == Tab.CHANNELS && channel == null && query == null) show(Tab.CHANNELS) }
+                // объединяем списки здесь, в фоне — не на экране
+                if (!l.isNullOrEmpty()) { YtStore.replaceSubs(this, l); ui.post { avatars = null; if (tab == Tab.CHANNELS && channel == null && query == null) show(Tab.CHANNELS) } }
             }
         }.start()
     }
