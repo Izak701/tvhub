@@ -1,0 +1,524 @@
+package com.kino.app.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.kino.app.R
+import com.kino.app.data.Repo
+import com.kino.app.data.YtStore
+import com.kino.app.player.YouTube
+import com.kino.app.ui.home.px
+
+/**
+ * YouTube в Kino: подписки, популярное, поиск, каналы, «Смотреть позже», история — всё играет наш плеер.
+ * Без входа в аккаунт: подписки свои (можно перенести из Google Takeout).
+ */
+class YouTubeActivity : AppCompatActivity() {
+
+    private sealed class Cell {
+        data class V(val v: YouTube.Vid) : Cell()
+        data class C(val c: YouTube.Chan) : Cell()
+        data class A(val id: String, val label: String, val sub: String) : Cell()
+        data class H(val text: String) : Cell()
+    }
+
+    private enum class Tab(val title: String) { SUBS("Подписки"), HOME("Популярное"), LATER("Смотреть позже"), HISTORY("История"), CHANNELS("Каналы") }
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val tv by lazy { isTv(this) }
+    private var tab = Tab.SUBS
+    private var channel: YouTube.Chan? = null
+    private var query: String? = null
+    private var token = 0
+    private var cells: List<Cell> = emptyList()
+
+    private lateinit var grid: RecyclerView
+    private lateinit var loading: ProgressBar
+    private lateinit var empty: TextView
+    private lateinit var search: EditText
+    private lateinit var tabs: LinearLayout
+    private lateinit var chanBar: LinearLayout
+    private val adapter = Adapter()
+
+    private val pickTakeout = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        Thread {
+            val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            ui.post {
+                val n = if (text != null) YtStore.importTakeout(this, text) else -1
+                Toast.makeText(this, if (n >= 0) "Добавлено каналов: $n" else "Не удалось прочитать файл", Toast.LENGTH_LONG).show()
+                show(Tab.SUBS)
+            }
+        }.start()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val accent = ContextCompat.getColor(this, R.color.accent)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(this@YouTubeActivity, R.color.bg))
+            val side = px(if (tv) 40f else 12f)
+            setPadding(side, px(if (tv) 22f else 10f), side, 0)
+        }
+        // шапка: логотип + поиск
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(ImageView(this).apply { setImageResource(R.drawable.ic_youtube) }, LinearLayout.LayoutParams(px(34f), px(34f)))
+        head.addView(TextView(this).apply {
+            text = "YouTube"; textSize = if (tv) 24f else 20f; setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(px(10f), 0, px(16f), 0)
+        })
+        search = EditText(this).apply {
+            hint = "Поиск на YouTube"; setSingleLine(); textSize = if (tv) 17f else 15f
+            setTextColor(Color.WHITE); setHintTextColor(0x88FFFFFF.toInt())
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(px(16f), px(10f), px(16f), px(10f))
+            background = pill(0x22FFFFFF, 0)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
+            compoundDrawablePadding = px(8f)
+            setOnEditorActionListener { _, a, e ->
+                if (a == EditorInfo.IME_ACTION_SEARCH || e?.keyCode == KeyEvent.KEYCODE_ENTER) { doSearch(); true } else false
+            }
+            focusBg(this, pill(0x22FFFFFF, 0), pill(0x33FFFFFF, accent))
+        }
+        head.addView(search, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(head, LinearLayout.LayoutParams(-1, -2))
+
+        // вкладки
+        tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(12f), 0, px(8f)) }
+        for (t in Tab.values()) tabs.addView(chip(t.title) { show(t) }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8f) })
+        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) }, LinearLayout.LayoutParams(-1, -2))
+
+        // шапка канала (вместо вкладок, когда открыт канал)
+        chanBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE; setPadding(0, px(12f), 0, px(8f)) }
+        root.addView(chanBar, LinearLayout.LayoutParams(-1, -2))
+
+        val box = FrameLayout(this)
+        grid = RecyclerView(this).apply {
+            clipToPadding = false; setPadding(0, px(4f), 0, px(40f))
+            itemAnimator = null
+            adapter = this@YouTubeActivity.adapter
+        }
+        val span = maxOf(1, (resources.displayMetrics.widthPixels / resources.displayMetrics.density / (if (tv) 290f else 330f)).toInt())
+        grid.layoutManager = GridLayoutManager(this, span).apply {
+            spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(p: Int) = if (cells.getOrNull(p) is Cell.H) span else 1
+            }
+        }
+        box.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        loading = ProgressBar(this).apply { visibility = View.GONE }
+        box.addView(loading, FrameLayout.LayoutParams(px(48f), px(48f), Gravity.CENTER))
+        empty = TextView(this).apply { setTextColor(0xAAFFFFFF.toInt()); textSize = 15f; gravity = Gravity.CENTER; visibility = View.GONE; setPadding(px(24f), 0, px(24f), 0) }
+        box.addView(empty, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    channel != null -> { channel = null; show(tab) }
+                    query != null -> { query = null; search.setText(""); show(tab) }
+                    else -> finish()
+                }
+            }
+        })
+        intent.getStringExtra("channel")?.let { openChannel(YouTube.Chan(it, "", null)) }
+            ?: show(if (YtStore.subs(this).isEmpty()) Tab.HOME else Tab.SUBS)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        adapter.notifyDataSetChanged() // отметки «досмотрено»
+    }
+
+    // ---------- экраны ----------
+
+    private fun show(t: Tab) {
+        tab = t; channel = null; query = null
+        tabs.visibility = View.VISIBLE; chanBar.visibility = View.GONE
+        for (i in 0 until tabs.childCount) styleChip(tabs.getChildAt(i) as TextView, Tab.values()[i] == t)
+        when (t) {
+            Tab.SUBS -> {
+                val subs = YtStore.subs(this)
+                if (subs.isEmpty()) {
+                    set(listOf(Cell.H("Подписок пока нет")) + importCells(), "")
+                    return
+                }
+                val cached = YtStore.cachedFeed(this)
+                if (cached.isNotEmpty()) set(cached.map { Cell.V(it) }, "")
+                if (cached.isEmpty() || YtStore.feedDirty || YtStore.feedAge(this) > 20 * 60_000L)
+                    load(quiet = cached.isNotEmpty()) { YouTube.feed(subs.map { it.url }).also { YtStore.saveFeed(this, it) }.map { Cell.V(it) } }
+            }
+            Tab.HOME -> load { YouTube.trending().map { Cell.V(it) } }
+            Tab.LATER -> set(YtStore.later(this).map { Cell.V(it) }, "Здесь будут ролики, отложенные на потом.\nДолгое нажатие на ролик → «Смотреть позже».")
+            Tab.HISTORY -> set(Repo.recent.filter { YouTube.isYoutube(it.uri) }.map { r ->
+                Cell.V(YouTube.Vid(r.uri, r.name, "", "", thumbOf(r.uri), -1, -1, r.time, ""))
+            }, "Здесь будет то, что вы смотрели на YouTube в Kino.")
+            Tab.CHANNELS -> {
+                val subs = YtStore.subs(this)
+                set(subs.map { Cell.C(it) } + Cell.H("Добавить") + importCells(), "")
+            }
+        }
+    }
+
+    private fun importCells() = listOf(
+        Cell.A("takeout", "Перенести подписки из Google", "Takeout → YouTube → subscriptions.csv"),
+        Cell.A("addlink", "Добавить канал по ссылке", "youtube.com/@имя или /channel/…"),
+        Cell.A("search", "Найти канал", "через поиск")
+    )
+
+    private fun doSearch() {
+        val q = search.text.toString().trim()
+        if (q.isEmpty()) return
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
+        query = q; channel = null
+        for (i in 0 until tabs.childCount) styleChip(tabs.getChildAt(i) as TextView, false)
+        // ссылка на ролик или канал — сразу открываем
+        if (YouTube.isYoutube(q)) {
+            if (Regex("/(@|channel/|c/|user/)").containsMatchIn(q)) openChannel(YouTube.Chan(q, "", null))
+            else PlayerActivity.open(this, listOf(q), listOf("YouTube"), 0)
+            return
+        }
+        load {
+            val (v, c) = YouTube.search(q)
+            (if (c.isNotEmpty()) listOf(Cell.H("Каналы")) + c.take(4).map { Cell.C(it) } + Cell.H("Ролики") else emptyList()) + v.map { Cell.V(it) }
+        }
+    }
+
+    private fun openChannel(c: YouTube.Chan) {
+        channel = c
+        tabs.visibility = View.GONE
+        renderChanBar(c)
+        load {
+            val (ch, vids) = YouTube.channel(c.url)
+            ui.post { if (channel?.url == c.url) { channel = ch; renderChanBar(ch) } }
+            vids.map { Cell.V(it) }
+        }
+    }
+
+    private fun renderChanBar(c: YouTube.Chan) {
+        chanBar.removeAllViews(); chanBar.visibility = View.VISIBLE
+        val av = ImageView(this).apply { clipToOutline = true; outlineProvider = round(); setBackgroundColor(0x22FFFFFF) }
+        ImageLoader.load(av, c.avatar)
+        chanBar.addView(av, LinearLayout.LayoutParams(px(48f), px(48f)))
+        chanBar.addView(TextView(this).apply {
+            text = c.name.ifBlank { "Канал" } + if (c.subs > 0) "\n" + count(c.subs) + " подписчиков" else ""
+            setTextColor(Color.WHITE); textSize = if (tv) 18f else 16f; setPadding(px(12f), 0, px(12f), 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val subbed = YtStore.subscribed(this, c.url)
+        chanBar.addView(chip(if (subbed) "✓ Вы подписаны" else "Подписаться") {
+            if (YtStore.subscribed(this, c.url)) YtStore.unsubscribe(this, c.url) else YtStore.subscribe(this, c)
+            renderChanBar(channel ?: c)
+        }.also { styleChip(it, !subbed) })
+    }
+
+    private fun set(list: List<Cell>, emptyText: String) {
+        token++
+        loading.visibility = View.GONE
+        cells = list; adapter.notifyDataSetChanged()
+        empty.text = emptyText; empty.visibility = if (list.isEmpty() && emptyText.isNotEmpty()) View.VISIBLE else View.GONE
+        if (tv) grid.post { grid.getChildAt(0)?.requestFocus() }
+    }
+
+    private fun load(quiet: Boolean = false, f: () -> List<Cell>) {
+        val my = ++token
+        if (!quiet) { cells = emptyList(); adapter.notifyDataSetChanged(); loading.visibility = View.VISIBLE }
+        empty.visibility = View.GONE
+        Thread {
+            val r = runCatching(f)
+            ui.post {
+                if (my != token || isFinishing) return@post
+                loading.visibility = View.GONE
+                r.onSuccess { l -> set(l, "Ничего не нашлось") }
+                r.onFailure { e ->
+                    if (!quiet) set(emptyList(), "YouTube не ответил: ${e.message ?: e.javaClass.simpleName}\nПроверьте интернет. Если не проходит — обновите Kino: YouTube мог поменять сайт.")
+                }
+            }
+        }.start()
+    }
+
+    // ---------- действия ----------
+
+    private fun play(at: Int) {
+        val vids = cells.filterIsInstance<Cell.V>().map { it.v }
+        val v = (cells[at] as Cell.V).v
+        val i = vids.indexOf(v).coerceAtLeast(0)
+        // очередь — со следующими роликами списка
+        val q = vids.drop(i).take(50)
+        PlayerActivity.open(this, q.map { it.url }, q.map { it.title }, 0)
+    }
+
+    private fun videoMenu(v: YouTube.Vid) {
+        val later = YtStore.isLater(this, v.url)
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items += (if (later) "Убрать из «Смотреть позже»" else "Смотреть позже") to {
+            val on = YtStore.toggleLater(this, v)
+            Toast.makeText(this, if (on) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show()
+            if (tab == Tab.LATER && channel == null && query == null) show(Tab.LATER)
+        }
+        if (v.channelUrl.isNotBlank()) {
+            items += "Канал: ${v.channel}" to { openChannel(YouTube.Chan(v.channelUrl, v.channel, null)) }
+            val s = YtStore.subscribed(this, v.channelUrl)
+            items += (if (s) "Отписаться от канала" else "Подписаться на канал") to {
+                if (s) YtStore.unsubscribe(this, v.channelUrl) else YtStore.subscribe(this, YouTube.Chan(v.channelUrl, v.channel, null))
+                Toast.makeText(this, if (s) "Отписались" else "Подписались: ${v.channel}", Toast.LENGTH_SHORT).show()
+            }
+        }
+        items += "Поделиться ссылкой" to {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, v.url), null))
+        }
+        MaterialAlertDialogBuilder(this).setTitle(v.title).setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }.show()
+    }
+
+    private fun action(id: String) {
+        when (id) {
+            "takeout" -> {
+                MaterialAlertDialogBuilder(this).setTitle("Подписки из Google")
+                    .setMessage("1. На телефоне откройте takeout.google.com\n2. Снимите все галочки, оставьте «YouTube и YouTube Music» → «Все данные» → только «Подписки»\n3. Скачайте архив, распакуйте\n4. Выберите здесь файл subscriptions.csv")
+                    .setPositiveButton("Выбрать файл") { _, _ -> runCatching { pickTakeout.launch(arrayOf("text/*", "text/csv", "application/octet-stream", "*/*")) } }
+                    .setNegativeButton("Отмена", null).show()
+            }
+            "addlink" -> {
+                val et = EditText(this).apply { hint = "https://www.youtube.com/@канал"; setSingleLine() }
+                MaterialAlertDialogBuilder(this).setTitle("Ссылка на канал").setView(FrameLayout(this).apply { setPadding(px(20f), px(8f), px(20f), 0); addView(et) })
+                    .setPositiveButton("Открыть") { _, _ -> et.text.toString().trim().takeIf { it.isNotEmpty() }?.let { openChannel(YouTube.Chan(it, "", null)) } }
+                    .setNegativeButton("Отмена", null).show()
+            }
+            "search" -> search.requestFocus().also {
+                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(search, 0)
+            }
+        }
+    }
+
+    // ---------- карточки ----------
+
+    private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = cells.size
+        override fun getItemViewType(p: Int) = when (cells[p]) { is Cell.V -> 0; is Cell.C -> 1; is Cell.A -> 2; is Cell.H -> 3 }
+
+        override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder = when (type) {
+            0 -> VideoHolder(parent.context)
+            3 -> object : RecyclerView.ViewHolder(TextView(parent.context).apply {
+                setTextColor(0xCCFFFFFF.toInt()); textSize = if (tv) 17f else 15f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(px(6f), px(14f), 0, px(6f))
+            }) {}
+            else -> TileHolder(parent.context)
+        }
+
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, p: Int) {
+            when (val c = cells[p]) {
+                is Cell.V -> (h as VideoHolder).bind(c.v, p)
+                is Cell.C -> (h as TileHolder).bindChan(c.c)
+                is Cell.A -> (h as TileHolder).bindAction(c)
+                is Cell.H -> (h.itemView as TextView).text = c.text
+            }
+        }
+    }
+
+    private inner class VideoHolder(c: Context) : RecyclerView.ViewHolder(LinearLayout(c)) {
+        val root = itemView as LinearLayout
+        val img = Ratio(c)
+        val dur = TextView(c)
+        val bar = View(c)
+        val title = TextView(c)
+        val sub = TextView(c)
+
+        init {
+            root.orientation = LinearLayout.VERTICAL
+            root.layoutParams = RecyclerView.LayoutParams(-1, -2)
+            root.setPadding(px(6f), px(6f), px(6f), px(10f))
+            root.isFocusable = true; root.isClickable = true
+            cardFocus(root)
+            val frame = FrameLayout(c).apply { clipToOutline = true; outlineProvider = rounded(12f) }
+            img.scaleType = ImageView.ScaleType.CENTER_CROP; img.setBackgroundColor(0x22FFFFFF)
+            frame.addView(img, FrameLayout.LayoutParams(-1, -2))
+            dur.setTextColor(Color.WHITE); dur.textSize = 12f; dur.setPadding(px(6f), px(2f), px(6f), px(2f))
+            dur.background = pill(0xCC000000.toInt(), 0)
+            frame.addView(dur, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(6f), px(6f)) })
+            bar.setBackgroundColor(ContextCompat.getColor(c, R.color.accent))
+            frame.addView(bar, FrameLayout.LayoutParams(0, px(3f), Gravity.BOTTOM or Gravity.START))
+            root.addView(frame, LinearLayout.LayoutParams(-1, -2))
+            title.setTextColor(Color.WHITE); title.textSize = if (tv) 15f else 14f; title.maxLines = 2
+            title.ellipsize = TextUtils.TruncateAt.END; title.setPadding(px(2f), px(8f), px(2f), 0)
+            root.addView(title)
+            sub.setTextColor(0x99FFFFFF.toInt()); sub.textSize = 12f; sub.maxLines = 1
+            sub.ellipsize = TextUtils.TruncateAt.END; sub.setPadding(px(2f), px(2f), px(2f), 0)
+            root.addView(sub)
+        }
+
+        fun bind(v: YouTube.Vid, p: Int) {
+            ImageLoader.load(img, v.thumb ?: thumbOf(v.url))
+            dur.text = time(v.duration); dur.visibility = if (v.duration > 0) View.VISIBLE else View.GONE
+            title.text = v.title
+            sub.text = listOf(v.channel, if (v.views > 0) count(v.views) + " просм." else "", v.dateText.ifBlank { ago(v.date) })
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            // сколько уже посмотрено
+            val pr = Repo.savedPosition(v.url, v.title, "")
+            val f = if (pr != null && pr.duration > 0) (pr.position.toFloat() / pr.duration).coerceIn(0f, 1f) else 0f
+            bar.visibility = if (f > 0.02f) View.VISIBLE else View.GONE
+            img.post { bar.layoutParams = bar.layoutParams.apply { width = (img.width * (if (pr?.watched == true) 1f else f)).toInt() }; bar.requestLayout() }
+            root.setOnClickListener { play(bindingAdapterPosition.takeIf { it >= 0 } ?: p) }
+            root.setOnLongClickListener { videoMenu(v); true }
+        }
+    }
+
+    private inner class TileHolder(c: Context) : RecyclerView.ViewHolder(LinearLayout(c)) {
+        val root = itemView as LinearLayout
+        val icon = ImageView(c)
+        val name = TextView(c)
+        val sub = TextView(c)
+
+        init {
+            root.orientation = LinearLayout.HORIZONTAL; root.gravity = Gravity.CENTER_VERTICAL
+            root.layoutParams = RecyclerView.LayoutParams(-1, -2).apply { setMargins(px(6f), px(6f), px(6f), px(6f)) }
+            root.setPadding(px(12f), px(12f), px(12f), px(12f))
+            root.isFocusable = true; root.isClickable = true
+            root.background = pill(0x14FFFFFF, 0)
+            cardFocus(root)
+            icon.clipToOutline = true; icon.outlineProvider = round(); icon.scaleType = ImageView.ScaleType.CENTER_CROP
+            root.addView(icon, LinearLayout.LayoutParams(px(52f), px(52f)))
+            val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), 0, 0, 0) }
+            name.setTextColor(Color.WHITE); name.textSize = if (tv) 16f else 15f; name.maxLines = 2
+            sub.setTextColor(0x99FFFFFF.toInt()); sub.textSize = 12f; sub.maxLines = 2
+            col.addView(name); col.addView(sub)
+            root.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+
+        fun bindChan(ch: YouTube.Chan) {
+            icon.setPadding(0, 0, 0, 0); icon.setBackgroundColor(0x22FFFFFF); icon.setImageDrawable(null)
+            ImageLoader.load(icon, ch.avatar)
+            name.text = ch.name.ifBlank { ch.url.substringAfterLast('/') }
+            sub.text = when {
+                ch.subs > 0 -> count(ch.subs) + " подписчиков"
+                YtStore.subscribed(this@YouTubeActivity, ch.url) -> "Вы подписаны"
+                else -> ""
+            }
+            root.setOnClickListener { openChannel(ch) }
+            root.setOnLongClickListener {
+                val s = YtStore.subscribed(this@YouTubeActivity, ch.url)
+                MaterialAlertDialogBuilder(this@YouTubeActivity).setTitle(name.text)
+                    .setItems(arrayOf(if (s) "Отписаться" else "Подписаться")) { _, _ ->
+                        if (s) YtStore.unsubscribe(this@YouTubeActivity, ch.url) else YtStore.subscribe(this@YouTubeActivity, ch)
+                        if (tab == Tab.CHANNELS && query == null) show(Tab.CHANNELS) else adapter.notifyDataSetChanged()
+                    }.show()
+                true
+            }
+        }
+
+        fun bindAction(a: Cell.A) {
+            icon.setImageResource(when (a.id) { "takeout" -> R.drawable.ic_upload; "addlink" -> R.drawable.ic_link; else -> R.drawable.ic_search })
+            icon.setBackgroundColor(0x00000000); icon.setPadding(px(12f), px(12f), px(12f), px(12f))
+            icon.scaleType = ImageView.ScaleType.FIT_CENTER
+            name.text = a.label; sub.text = a.sub
+            root.setOnClickListener { action(a.id) }
+            root.setOnLongClickListener(null)
+        }
+    }
+
+    /** Картинка 16:9. */
+    private class Ratio(c: Context) : ImageView(c) {
+        override fun onMeasure(w: Int, h: Int) {
+            val width = MeasureSpec.getSize(w)
+            setMeasuredDimension(width, width * 9 / 16)
+        }
+    }
+
+    // ---------- оформление ----------
+
+    private fun pill(color: Int, stroke: Int) = GradientDrawable().apply {
+        cornerRadius = px(22f).toFloat(); setColor(color); if (stroke != 0) setStroke(px(2f), stroke)
+    }
+
+    private fun focusBg(v: View, normal: android.graphics.drawable.Drawable, focused: android.graphics.drawable.Drawable) {
+        v.background = normal
+        v.setOnFocusChangeListener { _, f -> v.background = if (f) focused else normal }
+    }
+
+    private fun chip(text: String, click: () -> Unit) = TextView(this).apply {
+        this.text = text; textSize = if (tv) 16f else 14f; setTextColor(Color.WHITE)
+        setPadding(px(16f), px(8f), px(16f), px(8f)); isFocusable = true; isClickable = true
+        setOnClickListener { click() }
+        styleChip(this, false)
+    }
+
+    private fun styleChip(v: TextView, on: Boolean) {
+        val accent = ContextCompat.getColor(this, R.color.accent)
+        val n = pill(if (on) accent else 0x1FFFFFFF, 0)
+        val f = pill(if (on) accent else 0x33FFFFFF, Color.WHITE)
+        v.background = if (v.isFocused) f else n
+        v.setOnFocusChangeListener { _, has -> v.background = if (has) f else n }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun cardFocus(v: View) {
+        val accent = ContextCompat.getColor(this, R.color.accent)
+        val base = v.background
+        val ring = GradientDrawable().apply { cornerRadius = px(14f).toFloat(); setColor(0x14FFFFFF); setStroke(px(3f), accent) }
+        v.setOnFocusChangeListener { _, f ->
+            v.background = if (f) ring else base
+            v.animate().scaleX(if (f) 1.04f else 1f).scaleY(if (f) 1.04f else 1f).setDuration(120).start()
+            v.elevation = if (f) px(8f).toFloat() else 0f
+        }
+    }
+
+    private fun round() = object : ViewOutlineProvider() {
+        override fun getOutline(v: View, o: Outline) = o.setOval(0, 0, v.width, v.height)
+    }
+
+    private fun rounded(r: Float) = object : ViewOutlineProvider() {
+        override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, px(r).toFloat())
+    }
+
+    private fun thumbOf(url: String): String? =
+        Repo.bare(url).takeIf { it.startsWith("youtube:") }?.let { "https://i.ytimg.com/vi/${it.removePrefix("youtube:")}/mqdefault.jpg" }
+
+    private fun time(s: Long): String = if (s <= 0) "" else if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+
+    private fun count(n: Long): String = when {
+        n >= 1_000_000_000 -> String.format(java.util.Locale.US, "%.1f млрд", n / 1e9)
+        n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f млн", n / 1e6)
+        n >= 1_000 -> "${n / 1000} тыс."
+        else -> n.toString()
+    }.replace(".0 ", " ").replace('.', ',')
+
+    private fun ago(ms: Long): String {
+        if (ms <= 0) return ""
+        val d = (System.currentTimeMillis() - ms) / 1000
+        return when {
+            d < 3600 -> "${maxOf(1, d / 60)} мин назад"
+            d < 86400 -> "${d / 3600} ч назад"
+            d < 86400 * 30 -> "${d / 86400} дн назад"
+            d < 86400 * 365 -> "${d / 86400 / 30} мес назад"
+            else -> "${d / 86400 / 365} г назад"
+        }
+    }
+}

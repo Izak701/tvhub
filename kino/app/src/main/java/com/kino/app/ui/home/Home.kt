@@ -78,7 +78,8 @@ object HomeData {
             if (sh.items.isNotEmpty() && sh.cat in show) out += HomeRow(sh.title, CardKind.POSTER, sh.items.map { HomeItem.News(it) })
         }
 
-        val sites = Sites.all(ctx).filter { !kids || com.kino.app.data.Profiles.kidsAllowed(it.url) }.map { HomeItem.Site(it) } + HomeItem.Action("add_site", "Добавить сайт", R.drawable.ic_add, "Ссылка на сайт или папку")
+        val sites = (if (kids) emptyList() else listOf(HomeItem.Action("youtube", "YouTube", R.drawable.ic_youtube, "Подписки, поиск, каналы — в плеере Kino"))) +
+            Sites.all(ctx).filter { !kids || com.kino.app.data.Profiles.kidsAllowed(it.url) }.map { HomeItem.Site(it) } + HomeItem.Action("add_site", "Добавить сайт", R.drawable.ic_add, "Ссылка на сайт или папку")
         if ("sites" in show) out += HomeRow("Сайты и закреплённое", CardKind.TILE, sites)
 
         val quick = mutableListOf<HomeItem>(
@@ -278,6 +279,7 @@ object HomeActions {
             "add_site" -> siteDialog(a, null, refresh)
             "add" -> a.startActivity(Intent(a, com.kino.app.ui.EditTitleActivity::class.java))
             "search" -> searchDialog(a)
+            "youtube" -> a.startActivity(Intent(a, com.kino.app.ui.YouTubeActivity::class.java))
             "catalog" -> a.startActivity(if (tv) Intent(a, com.kino.app.ui.tv.TvGridActivity::class.java) else Intent(a, com.kino.app.ui.MainActivity::class.java).putExtra("tab", "home"))
             else -> a.startActivity(Intent(a, com.kino.app.ui.MainActivity::class.java).putExtra("tab", id))
         }
@@ -590,6 +592,7 @@ class RowAdapter(
                 h.icon.setPadding(c.px(6f), c.px(6f), c.px(6f), c.px(6f))
                 h.icon.setImageResource(item.icon)
                 h.icon.setColorFilter(Color.WHITE)
+                if (item.id == "youtube") h.icon.clearColorFilter() // свой цветной значок
                 h.bgFill.background = Tint.gradient(item.id + "x", r)
             }
         }

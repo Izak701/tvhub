@@ -749,6 +749,9 @@ class MainActivity : Activity() {
             }
         } catch (e: Throwable) {
         }
+        // YouTube в Kino — подписки и поиск в один клик (новые версии Kino)
+        val yt = Intent("com.kino.app.YOUTUBE").setPackage(KINO).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (packageManager.resolveActivity(yt, 0) != null) out += AppInfo(L.t("YouTube · подписки"), KINO, yt, false)
         return out
     }
 

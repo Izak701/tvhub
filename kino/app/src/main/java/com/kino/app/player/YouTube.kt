@@ -79,6 +79,84 @@ object YouTube {
         return out.sortedByDescending { if (it.height == 0) 99999 else it.height }
     }
 
+    // ---------- обзор: поиск, каналы, подписки ----------
+
+    /** Ролик в списке. date — мс (0 — неизвестно). */
+    data class Vid(val url: String, val title: String, val channel: String, val channelUrl: String,
+                   val thumb: String?, val duration: Long, val views: Long, val date: Long, val dateText: String)
+
+    data class Chan(val url: String, val name: String, val avatar: String?, val subs: Long = -1)
+
+    private fun best(imgs: List<org.schabi.newpipe.extractor.Image>?): String? =
+        imgs?.filter { it.url.isNotBlank() }?.maxByOrNull { if (it.height > 0) minOf(it.height, 480) else 1 }?.url
+
+    private fun vid(i: org.schabi.newpipe.extractor.stream.StreamInfoItem) = Vid(
+        i.url, i.name, i.uploaderName.orEmpty(), i.uploaderUrl.orEmpty(), best(i.thumbnails),
+        i.duration, i.viewCount,
+        runCatching { i.uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L }.getOrDefault(0L),
+        i.textualUploadDate.orEmpty()
+    )
+
+    private fun yt(): org.schabi.newpipe.extractor.StreamingService { init(); return NewPipe.getService(0) }
+
+    /** Поиск: ролики и каналы. */
+    fun search(q: String): Pair<List<Vid>, List<Chan>> {
+        val s = yt()
+        val info = org.schabi.newpipe.extractor.search.SearchInfo.getInfo(s, s.searchQHFactory.fromQuery(q))
+        val v = ArrayList<Vid>(); val c = ArrayList<Chan>()
+        for (it in info.relatedItems) when (it) {
+            is org.schabi.newpipe.extractor.stream.StreamInfoItem -> if (!it.isShortFormContent) v += vid(it)
+            is org.schabi.newpipe.extractor.channel.ChannelInfoItem -> c += Chan(it.url, it.name, best(it.thumbnails), it.subscriberCount)
+        }
+        return v to c
+    }
+
+    /** Канал: сведения и свежие ролики (вкладка «Видео»). */
+    fun channel(url: String): Pair<Chan, List<Vid>> {
+        val s = yt()
+        val ci = org.schabi.newpipe.extractor.channel.ChannelInfo.getInfo(s, url)
+        val ch = Chan(ci.url, ci.name, best(ci.avatars), ci.subscriberCount)
+        val tab = ci.tabs.firstOrNull { it.contentFilters.contains(org.schabi.newpipe.extractor.channel.tabs.ChannelTabs.VIDEOS) }
+            ?: return ch to emptyList()
+        val ti = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(s, tab)
+        return ch to ti.relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>().map { vid(it) }
+    }
+
+    /** Новое в подписках: лента каждого канала (быстрый RSS), параллельно, свежие сверху. */
+    fun feed(channels: List<String>): List<Vid> {
+        val s = yt()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        try {
+            val futures = channels.map { url ->
+                pool.submit<List<Vid>> {
+                    runCatching {
+                        val f = s.getFeedExtractor(url) ?: return@submit emptyList()
+                        f.fetchPage()
+                        f.initialPage.items.map { vid(it) }
+                    }.getOrDefault(emptyList())
+                }
+            }
+            return futures.flatMap { runCatching { it.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+                .distinctBy { it.url }.sortedByDescending { it.date }
+        } finally { pool.shutdownNow() }
+    }
+
+    /** «Главная» без аккаунта: популярное из доступных подборок YouTube. */
+    fun trending(): List<Vid> {
+        val s = yt()
+        val kl = s.kioskList
+        val ids = listOf(kl.defaultKioskId) + kl.availableKiosks.filter { it != kl.defaultKioskId }
+        for (id in ids) {
+            val r = runCatching {
+                val k = kl.getExtractorById(id, null)
+                k.fetchPage()
+                k.initialPage.items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>().map { vid(it) }
+            }.getOrNull()
+            if (!r.isNullOrEmpty()) return r
+        }
+        return emptyList()
+    }
+
     private fun label(h: Int, fps: Int) = (if (h >= 2160) "4K" else "${h}p") + (if (fps > 30) " $fps" else "")
 
     /** Сеть для NewPipe на обычном HttpURLConnection — без лишних библиотек. */
