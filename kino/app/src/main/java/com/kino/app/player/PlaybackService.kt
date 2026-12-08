@@ -261,6 +261,13 @@ class PlaybackService : Service() {
                         if (r.exceptionOrNull() is LinkResolver.NoVideo && listener != null) {
                             listener?.onNeedWeb(it.uri); return@post
                         }
+                        // YouTube не разобрался — не подсовываем плееру страницу сайта, а говорим, что случилось
+                        val err = r.exceptionOrNull()
+                        if (err != null && YouTube.isYoutube(it.uri)) {
+                            android.util.Log.e("KinoYT", "resolve failed", err)
+                            lastResolveError = YouTube.explain(err)
+                            listener?.onError("YouTube: ${lastResolveError}"); return@post
+                        }
                         qualities = q; qualityIdx = preferredQuality(q)
                         startMedia(it, start)
                         if (qualityMode() == "ask" && q.count { v -> v.url != null || v.maxHeight > 0 } > 1) listener?.onAskQuality()
@@ -417,6 +424,8 @@ class PlaybackService : Service() {
 
     /** самая дальняя позиция этого запуска; ловим «конец» без воспроизведения */
     @Volatile private var maxTime = 0L
+    /** последняя причина, почему YouTube не отдал ссылки (для сообщения и отчёта) */
+    @Volatile var lastResolveError: String? = null
     private var earlyStep = 0
     /** YouTube напрямую, без посредника (если с ним не пошло) */
     private var noChunk = false
@@ -427,6 +436,7 @@ class PlaybackService : Service() {
      */
     private fun earlyFail() {
         val it = current() ?: return
+        android.util.Log.w("KinoYT", "early end step=$earlyStep q=$qualityIdx/${qualities.size} uri=${it.uri}")
         val yt = YouTube.isYoutube(it.uri)
         val hls = qualities.indexOfLast { q -> q.height == 0 && q.url != null }
         when {
