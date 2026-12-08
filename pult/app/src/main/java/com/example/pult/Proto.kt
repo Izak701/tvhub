@@ -34,6 +34,7 @@ object P {
     const val ABS = 13         // f32 x, f32 y (0..1), u8 действие (0 движение, 1 нажали, 2 отпустили)
     const val TEXT = 14        // utf8 — напечатать
     const val KEY = 15         // utf8 — имя клавиши или кнопки
+    const val VOICE = 16       // utf8 — голосовая команда («открой YouTube», «найди Интерстеллар») → лаунчер на ТВ
 
     const val PING = 20
     const val PONG = 21

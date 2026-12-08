@@ -50,6 +50,19 @@ object Keys {
         KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER
     )
 
+    /**
+     * Микрофон пульта Android включает только системному голосовому поиску (Google): перехваченная кнопка
+     * открывала наше окно, но звук не приходил. Снимаем такой перехват один раз — кнопка снова работает как раньше.
+     */
+    fun migrate(c: Context) {
+        val sp = p(c)
+        if (sp.getBoolean("mig_mic", false)) return
+        val e = sp.edit()
+        for (k in listOf(KeyEvent.KEYCODE_SEARCH, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_ASSIST))
+            if (sp.getString("s_$k", null) == "voice") e.remove("s_$k")
+        e.putBoolean("mig_mic", true).apply()
+    }
+
     fun short(c: Context, code: Int) = p(c).getString("s_$code", "def") ?: "def"
     fun long(c: Context, code: Int) = p(c).getString("l_$code", "def") ?: "def"
     fun codes(c: Context): List<Int> = p(c).all.keys.mapNotNull { it.substringAfter('_').toIntOrNull() }.distinct().sorted()
@@ -218,7 +231,7 @@ object Keys {
         val entries = ArrayList<MenuEntry>()
         val acts = ArrayList<() -> Unit>()
         entries += MenuEntry(L.t("Настроить кнопку"), L.t("нажмите её на пульте — увидите её имя")); acts += { learnKey(a) }
-        entries += MenuEntry(L.t("Под мой пульт"), L.t("микрофон — голос, ▦ — приложения, ☰ долго — Kino…")); acts += { preset(a) }
+        entries += MenuEntry(L.t("Под мой пульт"), L.t("▦ — приложения, ☰ долго — Kino, ↩ долго — домой")); acts += { preset(a) }
         if (list.isNotEmpty()) entries += MenuEntry(L.t("Кнопки"), header = true).also { acts += {} }
         for (code in list) {
             entries += MenuEntry(keyName(code), L.t("коротко: ") + actName(a, short(a, code)) + " · " + L.t("долго: ") + actName(a, long(a, code)))
@@ -274,10 +287,10 @@ object Keys {
         }
     }
 
-    /** Типичный голосовой пульт: микрофон → наш голосовой поиск, ▦ → все приложения, ☰ долго → Kino. */
+    /** Типичный голосовой пульт: ▦ → все приложения, ☰ долго → Kino, ↩ долго → домой. Микрофон — системный (Google). */
     private fun preset(a: Activity) {
         val e = p(a).edit()
-        for (c in listOf(KeyEvent.KEYCODE_SEARCH, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_ASSIST)) e.putString("s_$c", "voice")
+        // кнопку микрофона не трогаем: микрофон пульта включает только Google (система), не чужое приложение
         e.putString("s_${KeyEvent.KEYCODE_ALL_APPS}", "apps")
         e.putString("l_${KeyEvent.KEYCODE_MENU}", "kino")
         e.putString("l_${KeyEvent.KEYCODE_BACK}", "home")
@@ -293,7 +306,8 @@ object Keys {
             L.t("«Найди Интерстеллар» или просто название — поиск в Kino"),
             L.t("«Настройки», «домой», «все приложения»"),
             L.t("«Пауза», «тише», «громче», «без звука»"),
+            L.t("Говорить в телефон: Пульт → «🎙 Команда для ТВ» (микрофон пульта ТВ слушает только Google)"),
             L.t("Проверить сейчас")
-        ), -1) { i -> if (i == 4) a.startActivity(Intent(a, VoiceActivity::class.java)) }
+        ), -1) { i -> if (i == 5) a.startActivity(Intent(a, VoiceActivity::class.java)) }
     }
 }

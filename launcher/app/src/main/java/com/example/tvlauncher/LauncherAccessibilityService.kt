@@ -30,6 +30,7 @@ class LauncherAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         inst = this
+        Keys.migrate(this)
         KinoRelay.wakeKino(this) // при включении устройства: Kino в фоне ждёт видео с телефона
         h.removeCallbacks(saverCheck)
         h.postDelayed(saverCheck, 20_000)
