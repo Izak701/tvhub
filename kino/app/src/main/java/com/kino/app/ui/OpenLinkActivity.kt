@@ -16,7 +16,7 @@ class OpenLinkActivity : Activity() {
             val r = com.kino.app.data.Repo.recent.firstOrNull { it.uri == u }
             if (r != null) {
                 val at = com.kino.app.data.Repo.savedPosition(r.uri, r.name, r.page)?.position ?: 0L
-                PlayerActivity.open(this, listOf(r.uri), listOf(r.name), 0, referer = r.page, startAt = at)
+                PlayerActivity.open(this, listOf(r.uri), listOf(r.name), 0, referer = r.page, startAt = if (at > 5000) at else -1L)
                 finish(); return
             }
         }
@@ -28,7 +28,7 @@ class OpenLinkActivity : Activity() {
                 rest.startsWith("t/") -> com.kino.app.data.Repo.titles.firstOrNull { it.id == id }?.let { openTitle(this, it) }
                 rest.startsWith("r/") -> com.kino.app.data.Repo.recent.firstOrNull { it.uri == id }?.let { r ->
                     val at = com.kino.app.data.Repo.savedPosition(r.uri, r.name, r.page)?.position ?: 0L
-                    PlayerActivity.open(this, listOf(r.uri), listOf(r.name), 0, referer = r.page, startAt = at)
+                    PlayerActivity.open(this, listOf(r.uri), listOf(r.name), 0, referer = r.page, startAt = if (at > 5000) at else -1L)
                 }
             }
             finish(); return

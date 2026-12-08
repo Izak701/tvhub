@@ -628,16 +628,11 @@ class PlaybackService : Service() {
      * Ключи прогресса. Ссылки на поток с сайтов часто содержат одноразовый токен и меняются при каждом
      * открытии, поэтому позицию храним ещё и по «странице сайта + название» и по ссылке без параметров.
      */
-    private fun progressKeys(it: Item): List<String> {
-        val keys = mutableListOf(it.uri)
-        if (it.uri.startsWith("http")) keys += "url:" + Repo.bare(it.uri)
-        if (referer.startsWith("http")) keys += "page:" + referer.substringBefore('#') + "|" + it.name
-        return keys
-    }
+    private fun progressKeys(it: Item, forRead: Boolean = false): List<String> = Repo.progressKeys(it.uri, it.name, referer, forRead)
 
     private fun resumePos(it: Item): Long {
         // самая свежая запись среди всех ключей
-        val p = progressKeys(it).mapNotNull { k -> Repo.progress[k] }.maxByOrNull { it.time } ?: return 0
+        val p = progressKeys(it, forRead = true).mapNotNull { k -> Repo.progress[k] }.maxByOrNull { it.time } ?: return 0
         if (p.watched || p.position < 5000) return 0
         if (p.duration > 0 && p.position > p.duration - 10_000) return 0
         return p.position

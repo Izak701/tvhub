@@ -267,7 +267,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val it = s.current() ?: return
         findViewById<TextView>(R.id.title).text = it.name
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
-        if (epDriver == null && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
+        if (!epsAuto && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
         findViewById<TextView>(R.id.subtitle).text = s.subtitleText().let { t ->
             if (s.startedAt > 0) (if (t.isEmpty()) "" else "$t · ") + "продолжение с ${fmt(s.startedAt)}" else t
         }
@@ -312,7 +312,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun episodesMenu() {
         val d = driver() ?: return
-        info("Ищу серии на странице…")
+        if (!d.ready) info("Ищу серии на странице…")
         d.load { eps ->
             if (isFinishing) return@load
             val nx = d.next()
@@ -369,7 +369,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (isFinishing) return@play
             if (url == null) {
                 MaterialAlertDialogBuilder(this).setTitle("Не удалось включить «${ep.label}»")
-                    .setMessage("Сайт не отдал видео этой серии. Откройте её на сайте.")
+                    .setMessage("Сайт не отдал видео этой серии (пробовали дважды). Можно повторить или открыть её на сайте.")
+                    .setNeutralButton("Повторить") { _, _ -> playEpisode(ep) }
                     .setPositiveButton("Открыть источник") { _, _ ->
                         startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", ep.href.ifBlank { page })); finish()
                     }.setNegativeButton("Закрыть", null).show()
@@ -1111,9 +1112,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private var epButton: ImageButton? = null
 
     /** Тихо прочитать серии со страницы при запуске видео с сайта. */
+    /** Список серий уже ищется/найден сам (свежая ссылка могла создать браузер раньше — это не повод не искать). */
+    private var epsAuto = false
+
     private fun autoLoadEpisodes() {
         val s = svc ?: return
-        if (!s.referer.startsWith("http") || epDriver != null) return
+        if (!s.referer.startsWith("http") || epsAuto || isFinishing) return
+        epsAuto = true
         val d = driver() ?: return
         d.load { eps ->
             if (isFinishing) return@load
@@ -1203,7 +1208,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // страница больше не нужна: останавливаем (иначе её видео играет вторым звуком);
             // слабое устройство — браузер совсем убираем из памяти
             // (если на странице нашлись серии — браузер оставляем, список нужен для переключения)
-            if (!com.kino.app.data.DeviceTier.strong(this) && d.episodes.isEmpty() && d.next() == null) { d.release(); epDriver = null } else d.stopPage()
+            if (!com.kino.app.data.DeviceTier.strong(this) && !d.scanning && d.episodes.isEmpty() && d.next() == null) { d.release(); epDriver = null } else d.stopPage()
             val cb = freshWaiting; freshWaiting = null
             cb?.invoke(url)
         }

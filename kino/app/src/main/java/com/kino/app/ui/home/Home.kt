@@ -343,7 +343,7 @@ object HomeActions {
             when (items[w]) {
                 "Открыть на сайте" -> a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", r.page))
                 "Удалить из истории" -> Repo.removeRecent(r.uri)
-                "Сбросить позицию" -> { Repo.progress.remove(r.uri); Repo.saveProgress() }
+                "Сбросить позицию" -> { Repo.progressKeys(r.uri, r.name, r.page).forEach { Repo.progress.remove(it) }; Repo.saveProgress() }
                 "Скачать" -> com.kino.app.player.DownloadService.start(a, r.uri, r.name, r.page)
             }
             refresh()
