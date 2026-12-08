@@ -25,7 +25,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -1106,6 +1105,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     // ---------------- пульт / клавиатура ----------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // открыта панель настроек: «Назад» закрывает её, стрелки и ОК — для пунктов, а не для видео
+        if (sheet != null) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU) {
+                if (event.action == KeyEvent.ACTION_UP) hideSheet(); return true
+            }
+            super.dispatchKeyEvent(event); return true
+        }
         // панель «Дальше» открыта: стрелки и ОК — для карточек; фокуса там нет — ставим его, видео не трогаем
         if (nextPanel != null && event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_DOWN) && !inPanel(currentFocus)) {
@@ -1124,6 +1130,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (nextPanel != null) return super.onKeyDown(keyCode, event) // не перематывать, пока выбираем ролик
+        if (sheet != null) return true // открыта панель настроек
         if (locked && keyCode != KeyEvent.KEYCODE_BACK) {
             unlockBtn.visibility = View.VISIBLE; unlockBtn.requestFocus(); return true
         }
@@ -1292,56 +1299,162 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }.show()
     }
 
+    // ---------------- меню «⋮»: красивая панель справа ----------------
+
+    private var sheet: android.view.View? = null
+
+    private class MItem(val icon: Int, val title: String, val value: String? = null, val toggle: Boolean? = null, val act: () -> Unit)
+
     private fun moreMenu(anchor: View) {
         val s = svc ?: return
         val it = s.current() ?: return
         val bg = prefs().getBoolean("bg", true)
-        PopupMenu(this, anchor).apply {
-            if (s.qualities.size > 1) menu.add(0, 7, 0, "Качество: ${s.qualities[s.qualityIdx].label.substringBefore(" ·")}")
-            menu.add(0, 1, 1, if (s.hw) "Аппаратное декодирование: вкл" else "Аппаратное декодирование: выкл")
-            menu.add(0, 6, 2, if (bg) "Воспроизведение в фоне: вкл" else "Воспроизведение в фоне: выкл")
-            menu.add(0, 2, 3, "Плейлист (${s.items.size})")
-            if (it.uri.startsWith("http")) menu.add(0, 3, 4, "Открыть в веб-плеере")
-            menu.add(0, 4, 5, "Открыть во внешнем плеере")
-            menu.add(0, 5, 6, "Информация")
-            if (s.streamUrl()?.startsWith("http") == true) menu.add(0, 9, 7, "Скачать")
-            menu.add(0, 10, 8, "Продолжить на другом устройстве")
-            menu.add(0, 20, 6, "Таймер сна" + (sleepLabel?.let { " · $it" } ?: ""))
-            menu.add(0, 21, 6, "Субтитры: сдвиг по времени")
-            menu.add(0, 23, 6, "Субтитры из файла…")
-            menu.add(0, 24, 7, if (com.kino.app.player.Together.role.isEmpty()) "Смотреть вместе…" else "Выйти из совместного просмотра")
-            menu.add(0, 22, 6, "Отметить конец заставки здесь")
+        val sections = ArrayList<Pair<String, List<MItem>>>()
+        sections += "Видео" to buildList {
+            if (s.qualities.size > 1) add(MItem(R.drawable.ic_layers, "Качество", s.qualities[s.qualityIdx].label.substringBefore(" ·")) { qualityMenu() })
+            add(MItem(R.drawable.ic_speed, "Аппаратное декодирование", toggle = s.hw) {
+                s.setHwDecoding(!s.hw); info(if (s.hw) "Аппаратное декодирование" else "Программное декодирование") })
+            add(MItem(R.drawable.ic_play, "Играть в фоне", toggle = bg) {
+                prefs().edit().putBoolean("bg", !bg).apply(); info(if (!bg) "Будет играть в фоне" else "В фоне — пауза") })
+            add(MItem(R.drawable.ic_history, "Таймер сна", sleepLabel ?: "выкл") { sleepMenu() })
+        }
+        sections += "Субтитры" to listOf(
+            MItem(R.drawable.ic_subtitles, "Сдвиг по времени") { subDelayMenu() },
+            MItem(R.drawable.ic_file_open, "Субтитры из файла…") { subPicker.launch(arrayOf("*/*")) }
+        )
+        sections += "Серии и список" to buildList {
             if (s.referer.startsWith("http")) {
-                menu.add(0, 11, 1, "Серии (со страницы сайта)")
-                if (epDriver?.next() != null) menu.add(0, 12, 1, "Следующая серия ▶")
+                add(MItem(R.drawable.ic_list, "Серии со страницы сайта") { episodesMenu() })
+                if (epDriver?.next() != null) add(MItem(R.drawable.ic_skip_next, "Следующая серия") { epDriver?.next()?.let { e -> playEpisode(e) } })
             }
-            setOnMenuItemClickListener { m ->
-                when (m.itemId) {
-                    7 -> qualityMenu()
-                    1 -> { s.setHwDecoding(!s.hw); info(if (s.hw) "Аппаратное декодирование" else "Программное декодирование") }
-                    6 -> { prefs().edit().putBoolean("bg", !bg).apply(); info(if (!bg) "Будет играть в фоне" else "В фоне — пауза") }
-                    2 -> MaterialAlertDialogBuilder(this@PlayerActivity).setTitle("Плейлист")
-                        .setSingleChoiceItems(s.items.map { x -> x.name }.toTypedArray(), s.index) { d, w -> d.dismiss(); s.playIndex(w) }
-                        .show()
-                    3 -> { startActivity(Intent(this@PlayerActivity, WebPlayerActivity::class.java).putExtra("url", it.uri).putExtra("referer", s.referer)); finish() }
-                    4 -> runCatching {
-                        startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(it.uri), "video/*")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Открыть в…"))
-                    }
-                    5 -> showInfo()
-                    9 -> download()
-                    10 -> handoff()
-                    11 -> episodesMenu()
-                    20 -> sleepMenu()
-                    21 -> subDelayMenu()
-                    23 -> subPicker.launch(arrayOf("*/*"))
-                    24 -> togetherMenu()
-                    22 -> markIntro()
-                    12 -> epDriver?.next()?.let { playEpisode(it) }
+            add(MItem(R.drawable.ic_list, "Плейлист", "${s.items.size}") {
+                MaterialAlertDialogBuilder(this@PlayerActivity).setTitle("Плейлист")
+                    .setSingleChoiceItems(s.items.map { x -> x.name }.toTypedArray(), s.index) { d, w -> d.dismiss(); s.playIndex(w) }
+                    .show()
+            })
+            add(MItem(R.drawable.ic_skip_next, "Отметить конец заставки здесь") { markIntro() })
+        }
+        sections += "Поделиться и устройства" to buildList {
+            add(MItem(R.drawable.ic_tv, "Продолжить на другом устройстве") { handoff() })
+            add(MItem(R.drawable.ic_people, if (com.kino.app.player.Together.role.isEmpty()) "Смотреть вместе…" else "Выйти из совместного просмотра") { togetherMenu() })
+            if (s.streamUrl()?.startsWith("http") == true) add(MItem(R.drawable.ic_download, "Скачать") { download() })
+        }
+        sections += "Открыть иначе" to buildList {
+            if (it.uri.startsWith("http")) add(MItem(R.drawable.ic_globe, "В веб-плеере") {
+                startActivity(Intent(this@PlayerActivity, WebPlayerActivity::class.java).putExtra("url", it.uri).putExtra("referer", s.referer)); finish() })
+            add(MItem(R.drawable.ic_more_vert, "Во внешнем плеере") {
+                runCatching {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(it.uri), "video/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Открыть в…"))
                 }
-                true
+            })
+            add(MItem(R.drawable.ic_info, "Информация о видео") { showInfo() })
+        }
+        showSheet(it.name, sections)
+    }
+
+    private fun showSheet(title: String, sections: List<Pair<String, List<MItem>>>) {
+        if (sheet != null) return
+        setControls(false)
+        val c = this
+        val dp = resources.displayMetrics.density
+        fun px(v: Float) = (v * dp).toInt()
+        val accent = androidx.core.content.ContextCompat.getColor(c, R.color.accent)
+        val root = findViewById<android.view.ViewGroup>(android.R.id.content)
+        val scrim = android.widget.FrameLayout(c).apply {
+            setBackgroundColor(0x66000000); isClickable = true
+            setOnClickListener { hideSheet() }
+        }
+        val panel = android.widget.LinearLayout(c).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xF2141418.toInt())
+                cornerRadii = floatArrayOf(px(24f).toFloat(), px(24f).toFloat(), 0f, 0f, 0f, 0f, px(24f).toFloat(), px(24f).toFloat())
             }
-        }.show()
+            isClickable = true
+            elevation = px(16f).toFloat()
+        }
+        // шапка
+        panel.addView(android.widget.LinearLayout(c).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(px(22f), px(20f), px(22f), px(10f))
+            addView(android.widget.TextView(c).apply {
+                text = "Настройки"; setTextColor(android.graphics.Color.WHITE); textSize = 20f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            addView(android.widget.TextView(c).apply {
+                text = title; setTextColor(0x99FFFFFF.toInt()); textSize = 12.5f; maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, px(3f), 0, 0)
+            })
+        })
+        val list = android.widget.LinearLayout(c).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(px(10f), 0, px(10f), px(16f)) }
+        var first: android.view.View? = null
+        for ((name, items) in sections) {
+            if (items.isEmpty()) continue
+            list.addView(android.widget.TextView(c).apply {
+                text = name.uppercase(); setTextColor(accent); textSize = 11f; letterSpacing = 0.08f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(px(12f), px(14f), 0, px(6f))
+            })
+            val group = android.widget.LinearLayout(c).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(16f).toFloat(); setColor(0x14FFFFFF) }
+                clipToOutline = true
+            }
+            for (m in items) {
+                val row = android.widget.LinearLayout(c).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(px(14f), px(12f), px(14f), px(12f)); isFocusable = true; isClickable = true
+                    val norm = android.graphics.drawable.ColorDrawable(0)
+                    val foc = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(14f).toFloat(); setColor((accent and 0x00FFFFFF) or 0x40000000); setStroke(px(2f), accent) }
+                    background = norm
+                    setOnFocusChangeListener { v, f -> v.background = if (f) foc else norm }
+                    setOnClickListener { hideSheet(); m.act() }
+                }
+                row.addView(android.widget.ImageView(c).apply {
+                    setImageResource(m.icon); setColorFilter(0xE6FFFFFF.toInt())
+                    background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(10f).toFloat(); setColor(0x1FFFFFFF) }
+                    setPadding(px(7f), px(7f), px(7f), px(7f))
+                }, android.widget.LinearLayout.LayoutParams(px(34f), px(34f)).apply { marginEnd = px(14f) })
+                row.addView(android.widget.TextView(c).apply {
+                    text = m.title; setTextColor(android.graphics.Color.WHITE); textSize = 15f; maxLines = 2
+                }, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+                when {
+                    m.toggle != null -> row.addView(android.widget.TextView(c).apply {
+                        text = if (m.toggle) "вкл" else "выкл"; textSize = 12f; gravity = android.view.Gravity.CENTER
+                        setTextColor(if (m.toggle) android.graphics.Color.WHITE else 0xB3FFFFFF.toInt())
+                        setPadding(px(10f), px(4f), px(10f), px(4f))
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = px(12f).toFloat(); setColor(if (m.toggle) accent else 0x26FFFFFF)
+                        }
+                    })
+                    m.value != null -> row.addView(android.widget.TextView(c).apply {
+                        text = m.value + "  ›"; setTextColor(0x99FFFFFF.toInt()); textSize = 13f
+                    })
+                    else -> row.addView(android.widget.TextView(c).apply { text = "›"; setTextColor(0x66FFFFFF); textSize = 18f })
+                }
+                group.addView(row, android.widget.LinearLayout.LayoutParams(-1, -2))
+                if (first == null) first = row
+            }
+            list.addView(group, android.widget.LinearLayout.LayoutParams(-1, -2))
+        }
+        panel.addView(android.widget.ScrollView(c).apply { isVerticalScrollBarEnabled = false; addView(list) },
+            android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
+        val w = minOf(px(if (isTv()) 420f else 380f), (resources.displayMetrics.widthPixels * 0.9f).toInt())
+        scrim.addView(panel, android.widget.FrameLayout.LayoutParams(w, -1, android.view.Gravity.END))
+        root.addView(scrim, android.widget.FrameLayout.LayoutParams(-1, -1))
+        panel.translationX = w.toFloat(); scrim.alpha = 0f
+        scrim.animate().alpha(1f).setDuration(160).start()
+        panel.animate().translationX(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+        sheet = scrim
+        first?.post { first?.requestFocus() }
+    }
+
+    private fun hideSheet() {
+        val s = sheet ?: return
+        sheet = null
+        val panel = (s as android.view.ViewGroup).getChildAt(0)
+        panel.animate().translationX(panel.width.toFloat()).setDuration(170).start()
+        s.animate().alpha(0f).setDuration(170).withEndAction { (s.parent as? android.view.ViewGroup)?.removeView(s) }.start()
     }
 
     private fun showInfo() {
