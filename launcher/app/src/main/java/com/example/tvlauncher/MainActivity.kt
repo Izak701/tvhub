@@ -744,8 +744,9 @@ class MainActivity : Activity() {
                     val pos = c.getLong(4) / 1000
                     val dur = c.getLong(5) / 1000
                     val left = if (dur > 0) " · " + L.f("ещё {} мин", ((dur - pos) / 60).coerceAtLeast(1)) else ""
+                    val img = if (c.columnCount > 6) c.getString(6)?.takeIf { it.isNotBlank() } else null // обложка (Kino 3.66+)
                     out += AppInfo(name + left, KINO,
-                        Intent(KINO_OPEN).setPackage(KINO).putExtra("resume", c.getString(1)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), false)
+                        Intent(KINO_OPEN).setPackage(KINO).putExtra("resume", c.getString(1)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), false, image = img)
                 }
             }
         } catch (e: Throwable) {

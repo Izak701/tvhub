@@ -68,6 +68,8 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         w.settings.domStorageEnabled = true
         w.settings.mediaPlaybackRequiresUserGesture = false
         w.settings.userAgentString = Play.currentUa
+        // слабое устройство: страница без картинок — меньше памяти и трафика (ссылке на видео они не нужны)
+        if (!com.kino.app.data.DeviceTier.strong(a)) w.settings.blockNetworkImage = true
         w.isFocusable = false
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest): WebResourceResponse? {
