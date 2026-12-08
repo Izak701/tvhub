@@ -1005,6 +1005,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun navNext() {
         val s = svc ?: return
+        // YouTube без очереди (например, открыли из истории) — ⏭ открывает «Дальше»: похожие ролики на выбор
+        if (s.index >= s.items.lastIndex && ytFeed()) { showNextPanel(null); return }
         if (s.index < s.items.lastIndex) s.next() else if (!navEpisode(true)) info("Это последняя серия")
     }
 
@@ -1025,7 +1027,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         val d = epDriver
         findViewById<View>(R.id.prevBtn).alpha = if (s.index > 0 || d?.prev() != null) 1f else 0.3f
-        findViewById<View>(R.id.nextBtn).alpha = if (s.index < s.items.lastIndex || d?.next() != null) 1f else 0.3f
+        findViewById<View>(R.id.nextBtn).alpha = if (s.index < s.items.lastIndex || d?.next() != null || ytFeed()) 1f else 0.3f
+        // YouTube: заметная кнопка «Дальше ▸» внизу — откуда бы ни открыли ролик (из истории, ссылкой…)
+        findViewById<View>(R.id.nextChip).visibility = if (ytFeed()) View.VISIBLE else View.GONE
     }
 
     /** Кнопка «Серии» в верхней панели — когда на странице нашлись серии. */
@@ -1226,6 +1230,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         playBtn.setOnClickListener { togglePlay() }
         findViewById<View>(R.id.prevBtn).setOnClickListener { navPrev() }
         findViewById<View>(R.id.nextBtn).setOnClickListener { navNext() }
+        findViewById<View>(R.id.nextChip).setOnClickListener { showNextPanel(null) }
         findViewById<View>(R.id.audioBtn).apply { setOnClickListener { audioMenu() }; visibility = View.GONE }
         findViewById<View>(R.id.subsBtn).apply { setOnClickListener { subsMenu() }; visibility = View.GONE }
         findViewById<View>(R.id.moreBtn).setOnClickListener { moreMenu(it) }
