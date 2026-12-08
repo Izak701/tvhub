@@ -65,6 +65,12 @@
 
         <activity android:name=".ui.TitleActivity" />
         <activity android:name=".ui.SiteActivity" />
+        <activity android:name=".ui.YouTubeActivity" android:windowSoftInputMode="adjustResize|stateHidden" android:exported="true">
+            <intent-filter>
+                <action android:name="com.kino.app.YOUTUBE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity android:name=".ui.EditTitleActivity" android:windowSoftInputMode="adjustResize" />
 
         <activity
@@ -192,6 +198,23 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- Kino как плеер по умолчанию для ссылок на видео (YouTube, VK Видео): «Открыть с помощью» → Kino -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="www.youtube.com" />
+                <data android:host="youtube.com" />
+                <data android:host="m.youtube.com" />
+                <data android:host="youtu.be" />
+                <data android:host="vk.com" />
+                <data android:host="vk.ru" />
+                <data android:host="m.vk.com" />
+                <data android:host="vkvideo.ru" />
+                <data android:host="www.vkvideo.ru" />
             </intent-filter>
         </activity>
         <!-- доступ других приложений семейства к облаку (только с подтверждения пользователя) -->

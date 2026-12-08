@@ -1,0 +1,105 @@
+package com.kino.app.data
+
+import android.content.Context
+import com.kino.app.player.YouTube
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * YouTube без аккаунта: подписки и «Смотреть позже» храним сами (синхронизируются между
+ * устройствами вместе с настройками), ленту подписок кэшируем, чтобы экран открывался сразу.
+ */
+object YtStore {
+    private fun sp(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    // ---------- подписки ----------
+
+    fun subs(c: Context): List<YouTube.Chan> = runCatching {
+        val a = JSONArray(sp(c).getString("yt_subs", "[]"))
+        (0 until a.length()).map { val o = a.getJSONObject(it); YouTube.Chan(o.getString("u"), o.optString("n"), o.optString("a").ifEmpty { null }) }
+    }.getOrDefault(emptyList())
+
+    private fun saveSubs(c: Context, l: List<YouTube.Chan>) {
+        val a = JSONArray()
+        l.distinctBy { key(it.url) }.forEach { a.put(JSONObject().put("u", it.url).put("n", it.name).put("a", it.avatar ?: "")) }
+        sp(c).edit().putString("yt_subs", a.toString()).apply()
+    }
+
+    /** Ссылки на канал бывают разные (/channel/UC…, /@имя) — сравниваем по хвосту. */
+    private fun key(u: String) = u.trimEnd('/').substringAfterLast("/").lowercase()
+
+    fun subscribed(c: Context, url: String) = subs(c).any { key(it.url) == key(url) }
+    fun subscribe(c: Context, ch: YouTube.Chan) { saveSubs(c, subs(c) + ch); feedDirty = true }
+    fun unsubscribe(c: Context, url: String) { saveSubs(c, subs(c).filter { key(it.url) != key(url) }); feedDirty = true }
+
+    /**
+     * Импорт из Google Takeout: «YouTube и YouTube Music» → subscriptions.csv
+     * (Channel Id, Channel Url, Channel Title). Возвращает число добавленных.
+     */
+    fun importTakeout(c: Context, text: String): Int {
+        val have = subs(c)
+        val add = ArrayList<YouTube.Chan>()
+        for (line in text.lines().drop(1)) {
+            if (line.isBlank()) continue
+            val cols = csv(line)
+            val url = cols.getOrNull(1)?.takeIf { it.startsWith("http") }
+                ?: cols.getOrNull(0)?.takeIf { it.startsWith("UC") }?.let { "https://www.youtube.com/channel/$it" } ?: continue
+            val ch = YouTube.Chan(url.replace("http://", "https://"), cols.getOrNull(2).orEmpty(), null)
+            if (have.none { key(it.url) == key(ch.url) } && add.none { key(it.url) == key(ch.url) }) add += ch
+        }
+        if (add.isNotEmpty()) { saveSubs(c, have + add); feedDirty = true }
+        return add.size
+    }
+
+    private fun csv(line: String): List<String> {
+        val out = ArrayList<String>(); val b = StringBuilder(); var q = false
+        for (ch in line) when {
+            ch == '"' -> q = !q
+            ch == ',' && !q -> { out += b.toString().trim(); b.clear() }
+            else -> b.append(ch)
+        }
+        out += b.toString().trim()
+        return out
+    }
+
+    // ---------- смотреть позже ----------
+
+    fun later(c: Context): List<YouTube.Vid> = runCatching {
+        val a = JSONArray(sp(c).getString("yt_later", "[]"))
+        (0 until a.length()).map { fromJson(a.getJSONObject(it)) }
+    }.getOrDefault(emptyList())
+
+    fun isLater(c: Context, url: String) = later(c).any { Repo.bare(it.url) == Repo.bare(url) }
+
+    fun toggleLater(c: Context, v: YouTube.Vid): Boolean {
+        val l = later(c)
+        val on = l.none { Repo.bare(it.url) == Repo.bare(v.url) }
+        val n = if (on) listOf(v) + l else l.filter { Repo.bare(it.url) != Repo.bare(v.url) }
+        val a = JSONArray(); n.take(300).forEach { a.put(toJson(it)) }
+        sp(c).edit().putString("yt_later", a.toString()).apply()
+        return on
+    }
+
+    // ---------- кэш ленты ----------
+
+    @Volatile var feedDirty = false
+
+    fun cachedFeed(c: Context): List<YouTube.Vid> = runCatching {
+        val a = JSONArray(c.getSharedPreferences("yt_cache", Context.MODE_PRIVATE).getString("feed", "[]"))
+        (0 until a.length()).map { fromJson(a.getJSONObject(it)) }
+    }.getOrDefault(emptyList())
+
+    fun feedAge(c: Context) = System.currentTimeMillis() - c.getSharedPreferences("yt_cache", Context.MODE_PRIVATE).getLong("at", 0L)
+
+    fun saveFeed(c: Context, l: List<YouTube.Vid>) {
+        val a = JSONArray(); l.take(200).forEach { a.put(toJson(it)) }
+        c.getSharedPreferences("yt_cache", Context.MODE_PRIVATE).edit().putString("feed", a.toString()).putLong("at", System.currentTimeMillis()).apply()
+        feedDirty = false
+    }
+
+    private fun toJson(v: YouTube.Vid) = JSONObject().put("u", v.url).put("t", v.title).put("c", v.channel).put("cu", v.channelUrl)
+        .put("i", v.thumb ?: "").put("d", v.duration).put("v", v.views).put("dt", v.date).put("dx", v.dateText)
+
+    private fun fromJson(o: JSONObject) = YouTube.Vid(o.getString("u"), o.optString("t"), o.optString("c"), o.optString("cu"),
+        o.optString("i").ifEmpty { null }, o.optLong("d", -1), o.optLong("v", -1), o.optLong("dt"), o.optString("dx"))
+}

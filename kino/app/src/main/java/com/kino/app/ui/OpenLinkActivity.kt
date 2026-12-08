@@ -22,6 +22,11 @@ class OpenLinkActivity : Activity() {
         }
         val url = (intent.getStringExtra("url") ?: intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT))
             ?.let { Regex("""https?://\S+""").find(it)?.value }
+        // ссылка на канал YouTube — раздел YouTube в Kino
+        if (url != null && com.kino.app.player.YouTube.isYoutube(url) && Regex("""youtube\.com/(@|channel/|c/|user/)""").containsMatchIn(url)) {
+            startActivity(Intent(this, YouTubeActivity::class.java).putExtra("channel", url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            finish(); return
+        }
         if (url != null && com.kino.app.player.YouTube.isYoutube(url) && youtubeInPlayer()) {
             // YouTube → наш плеер: сначала узнаём название (заодно разбор ссылок уже готов к старту)
             android.widget.Toast.makeText(this, "YouTube: открываю в плеере Kino…", android.widget.Toast.LENGTH_SHORT).show()
