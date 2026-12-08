@@ -97,6 +97,26 @@ object YouTube {
         return sorted
     }
 
+    /**
+     * Для скачивания: видео mp4 (H.264) не выше maxH + звук m4a — их можно склеить в обычный .mp4,
+     * который откроется где угодно. Если раздельных нет — готовый поток со звуком (обычно 360p).
+     * @return (видео, звук или null, высота)
+     */
+    fun downloadPair(url: String, maxH: Int): Triple<String, String?, Int> {
+        val i = info(url)
+        val a = i.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format?.suffix == "m4a" }
+            .sortedWith(compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
+                runCatching { it.audioTrackType?.name == "ORIGINAL" }.getOrDefault(false)
+            }.thenByDescending { it.averageBitrate }).firstOrNull()?.content
+        val v = i.videoOnlyStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format?.suffix == "mp4" &&
+                it.height in 1..maxH && (it.codec?.startsWith("avc") != false) }
+            .maxByOrNull { it.height * 1000 + it.fps }
+        if (a != null && v != null) return Triple(v.content, a, v.height)
+        val muxed = i.videoStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format?.suffix == "mp4" }
+            .maxByOrNull { it.height } ?: throw LinkResolver.NoVideo()
+        return Triple(muxed.content, null, muxed.height)
+    }
+
     // ---------- обзор: поиск, каналы, подписки ----------
 
     /** Ролик в списке. date — мс (0 — неизвестно). */

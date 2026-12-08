@@ -200,7 +200,7 @@ object StreamProxy {
         (h[0] == 'G'.code.toByte() && h[1] == 'I'.code.toByte()) || (h[0] == 'B'.code.toByte() && h[1] == 'M'.code.toByte())
 
     /** Смещение начала MPEG‑TS после поддельной картинки (PNG/JPEG/GIF/BMP), иначе 0. */
-    private fun disguise(h: ByteArray, n: Int): Int {
+    internal fun disguise(h: ByteArray, n: Int): Int {
         if (n < 400) return 0
         val img = (h[0] == 0x89.toByte() && h[1] == 'P'.code.toByte()) || (h[0] == 0xFF.toByte() && h[1] == 0xD8.toByte()) ||
             (h[0] == 'G'.code.toByte() && h[1] == 'I'.code.toByte()) || (h[0] == 'B'.code.toByte() && h[1] == 'M'.code.toByte())

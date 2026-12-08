@@ -39,7 +39,8 @@ import javax.crypto.spec.SecretKeySpec
  */
 class DownloadService : Service() {
 
-    data class Job(val url: String, val name: String, val referer: String, val ua: String, val cookies: String)
+    /** ytHeight > 0 — ролик YouTube: url — страница ролика, качаем видео+звук и склеиваем */
+    data class Job(val url: String, val name: String, val referer: String, val ua: String, val cookies: String, val ytHeight: Int = 0)
 
     private val queue = LinkedBlockingQueue<Job>()
     @Volatile private var cancelled = false
@@ -57,7 +58,7 @@ class DownloadService : Service() {
         createChannel()
         startForeground(NOTIF_ID, progressNotif(intent.getStringExtra("name") ?: "Видео", -1, "В очереди"))
         queue.add(Job(url, intent.getStringExtra("name") ?: "video", intent.getStringExtra("referer").orEmpty(),
-            intent.getStringExtra("ua") ?: Play.UA, intent.getStringExtra("cookies").orEmpty()))
+            intent.getStringExtra("ua") ?: Play.UA, intent.getStringExtra("cookies").orEmpty(), intent.getIntExtra("ytHeight", 0)))
         if (worker == null) worker = Thread { loop() }.also { it.start() }
         return START_NOT_STICKY
     }
@@ -70,8 +71,21 @@ class DownloadService : Service() {
             val n = res.getOrNull()
             when {
                 cancelled -> done(job.name, "Загрузка отменена", null)
-                n != null -> done(job.name, "Скачано: ${n.second}", n.first)
-                else -> done(job.name, "Ошибка: ${res.exceptionOrNull()?.message ?: "не удалось скачать"}", null)
+                n != null -> { done(job.name, "Скачано: ${n.second}", n.first); toast("Скачано: ${n.second} — «Загрузки/Kino»") }
+                else -> {
+                    val e = res.exceptionOrNull()
+                    android.util.Log.e("KinoDL", "download failed ${job.url.take(120)}", e)
+                    val why = when {
+                        e is LinkResolver.NoVideo -> "у ролика нет ссылки для скачивания"
+                        e?.message?.startsWith("HTTP 403") == true -> "сервер запретил скачивание (ссылка устарела — откройте видео заново)"
+                        e?.message?.startsWith("HTTP") == true -> "сервер ответил ${e.message}"
+                        e is java.net.UnknownHostException || e is java.net.SocketTimeoutException -> "нет связи"
+                        else -> e?.message ?: "не удалось скачать"
+                    }
+                    done(job.name, "Ошибка: $why", null)
+                    // уведомления бывают выключены — сообщаем и всплывающим окном
+                    toast("Не скачалось «${job.name}»: $why")
+                }
             }
         }
         worker = null
@@ -103,8 +117,13 @@ class DownloadService : Service() {
     private fun text(url: String, job: Job) = open(url, job).let { c -> c.inputStream.use { it.readBytes().decodeToString() }.also { c.disconnect() } }
     private fun bytes(url: String, job: Job) = open(url, job).let { c -> c.inputStream.use { it.readBytes() }.also { c.disconnect() } }
 
+    private fun toast(t: String) = android.os.Handler(android.os.Looper.getMainLooper()).post {
+        android.widget.Toast.makeText(applicationContext, t, android.widget.Toast.LENGTH_LONG).show()
+    }
+
     /** @return (uri файла, имя) */
     private fun download(job: Job): Pair<Uri, String> {
+        if (job.ytHeight > 0 || (YouTube.isYoutube(job.url) && !job.url.contains("googlevideo.com"))) return youtube(job)
         val lower = job.url.lowercase()
         require(!lower.contains(".mpd")) { "DASH (.mpd) пока не скачивается" }
         return if (lower.contains(".m3u8") || isHlsByContent(job)) hls(job) else plain(job)
@@ -200,13 +219,122 @@ class DownloadService : Service() {
                         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(k, "AES"), IvParameterSpec(ivb))
                         d = c.doFinal(d)
                     }
-                    o.write(d)
+                    // кусок «замаскирован» под картинку (PNG/JPEG перед видео) — отрезаем картинку
+                    val off = if (ext == "ts" && d.isNotEmpty() && d[0] != 0x47.toByte()) StreamProxy.disguise(d, minOf(d.size, 65536)) else 0
+                    o.write(d, off, d.size - off)
                     got += d.size
                     notify(progressNotif(job.name, (i + 1) * 100 / segs.size, "${i + 1} из ${segs.size} · ${mb(got)}"))
                 }
             }
         } catch (e: Exception) { delete(uri); throw e }
         return uri to "${job.name}.$ext"
+    }
+
+    // ---------------- YouTube: кусками по 10 МБ (целиком YouTube отдаёт медленно) + склейка ----------------
+
+    private fun youtube(job: Job): Pair<Uri, String> {
+        notify(progressNotif(job.name, -1, "Получаю ссылки YouTube…"))
+        val (v, a, hgt) = YouTube.downloadPair(job.url, job.ytHeight.takeIf { it > 0 } ?: 1080)
+        val tmpV = File(cacheDir, "dl_v.mp4"); val tmpA = File(cacheDir, "dl_a.m4a"); val tmpOut = File(cacheDir, "dl_out.mp4")
+        try {
+            val sizeV = chunked(v, tmpV, job, 0, if (a != null) 85 else 100)
+            if (a != null) chunked(a, tmpA, job, 85, 13)
+            val name = "${job.name} [${hgt}p]"
+            val src = if (a != null) {
+                notify(progressNotif(job.name, 98, "Склеиваю видео и звук…"))
+                mux(tmpV, tmpA, tmpOut); tmpOut
+            } else tmpV
+            val (uri, out) = createOutput(name, "mp4")
+            try { out.use { o -> src.inputStream().use { it.copyTo(o, 256 * 1024) } } } catch (e: Exception) { delete(uri); throw e }
+            android.util.Log.i("KinoDL", "youtube ok ${hgt}p video=${sizeV}")
+            return uri to "$name.mp4"
+        } finally { tmpV.delete(); tmpA.delete(); tmpOut.delete() }
+    }
+
+    /** Скачать файл кусками по 10 МБ (с повтором куска). pctFrom/pctSpan — доля общей полоски. */
+    private fun chunked(url: String, to: File, job: Job, pctFrom: Int, pctSpan: Int): Long {
+        val total = Uri.parse(url).getQueryParameter("clen")?.toLongOrNull() ?: run {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.setRequestProperty("Range", "bytes=0-0"); c.connectTimeout = 15000; c.readTimeout = 20000
+            val cr = c.getHeaderField("Content-Range"); c.disconnect()
+            cr?.substringAfter('/')?.trim()?.toLongOrNull() ?: error("не узнать размер файла")
+        }
+        val chunk = 10L * 1024 * 1024
+        var pos = 0L; var lastN = 0L
+        val buf = ByteArray(64 * 1024)
+        FileOutputStream(to).use { o ->
+            while (pos < total) {
+                if (cancelled) error("отменено")
+                val end = minOf(total - 1, pos + chunk - 1)
+                var tries = 0
+                while (true) {
+                    val start = pos
+                    try {
+                        val c = URL(url).openConnection() as HttpURLConnection
+                        c.connectTimeout = 15000; c.readTimeout = 30000
+                        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+                        c.setRequestProperty("Range", "bytes=$pos-$end")
+                        if (c.responseCode >= 400) { c.disconnect(); error("HTTP ${c.responseCode}") }
+                        c.inputStream.use { inp ->
+                            while (pos <= end) {
+                                if (cancelled) error("отменено")
+                                val n = inp.read(buf, 0, minOf(buf.size.toLong(), end - pos + 1).toInt())
+                                if (n < 0) break
+                                o.write(buf, 0, n); pos += n
+                                if (System.currentTimeMillis() - lastN > 700) {
+                                    lastN = System.currentTimeMillis()
+                                    notify(progressNotif(job.name, pctFrom + (pos * pctSpan / total).toInt(), mb(pos) + " из " + mb(total)))
+                                }
+                            }
+                        }
+                        c.disconnect()
+                        if (pos <= end) error("обрыв")
+                        break
+                    } catch (e: Exception) {
+                        if (cancelled || e.message?.startsWith("HTTP 4") == true || ++tries >= 4) throw e
+                        // кусок дочитаем с того места, где оборвалось
+                        if (pos == start) Thread.sleep(1000L * tries)
+                    }
+                }
+            }
+        }
+        return total
+    }
+
+    /** Видео (mp4) + звук (m4a) → один mp4, без перекодирования. */
+    private fun mux(v: File, a: File, out: File) {
+        val mx = android.media.MediaMuxer(out.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val exs = listOf(v, a).map { f -> android.media.MediaExtractor().apply { setDataSource(f.path) } }
+        try {
+            val tracks = exs.map { ex ->
+                val t = (0 until ex.trackCount).first { i ->
+                    val m = ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+                    m.startsWith("video/") || m.startsWith("audio/")
+                }
+                ex.selectTrack(t)
+                mx.addTrack(ex.getTrackFormat(t))
+            }
+            mx.start()
+            val buf = java.nio.ByteBuffer.allocate(4 * 1024 * 1024)
+            val info = android.media.MediaCodec.BufferInfo()
+            exs.forEachIndexed { k, ex ->
+                while (true) {
+                    if (cancelled) error("отменено")
+                    info.offset = 0
+                    info.size = ex.readSampleData(buf, 0)
+                    if (info.size < 0) break
+                    info.presentationTimeUs = ex.sampleTime
+                    @Suppress("WrongConstant")
+                    info.flags = if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                    mx.writeSampleData(tracks[k], buf, info)
+                    ex.advance()
+                }
+            }
+            mx.stop()
+        } finally {
+            runCatching { mx.release() }
+            exs.forEach { runCatching { it.release() } }
+        }
     }
 
     private inline fun copy(inp: InputStream, out: OutputStream, onChunk: (Int) -> Unit) {
@@ -300,7 +428,11 @@ class DownloadService : Service() {
         const val ACTION_CANCEL = "com.kino.app.download.CANCEL"
 
         /** Поставить в очередь. Если ссылка — страница с несколькими качествами «[1080p]…», берётся первая. */
-        fun start(ctx: Context, url: String, name: String, referer: String) {
+        fun start(ctx: Context, url: String, name: String, referer: String, ytHeight: Int = 0) {
+            // без разрешения на уведомления прогресса не видно — попросим (Android 13+)
+            if (Build.VERSION.SDK_INT >= 33 && ctx is android.app.Activity &&
+                ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                ctx.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 78)
             val u = if (url.trimStart().startsWith("[")) url.substringAfter(']').substringBefore(',').substringBefore(" or ").trim() else url
             if (u.startsWith("content:") || u.startsWith("/") || u.startsWith("file:")) {
                 android.widget.Toast.makeText(ctx, "Это уже файл на устройстве", android.widget.Toast.LENGTH_SHORT).show(); return
@@ -310,11 +442,11 @@ class DownloadService : Service() {
                 ctx.requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 77)
                 android.widget.Toast.makeText(ctx, "Разрешите доступ к памяти и нажмите «Скачать» ещё раз", android.widget.Toast.LENGTH_LONG).show(); return
             }
-            if (!u.startsWith("http")) {
+            if (!u.startsWith("http") && !YouTube.isYoutube(u)) {
                 android.widget.Toast.makeText(ctx, "Этот поток скачать нельзя", android.widget.Toast.LENGTH_SHORT).show(); return
             }
             val i = Intent(ctx, DownloadService::class.java)
-                .putExtra("url", u).putExtra("name", name).putExtra("referer", referer)
+                .putExtra("url", u).putExtra("name", name).putExtra("referer", referer).putExtra("ytHeight", ytHeight)
                 .putExtra("ua", Play.currentUa)
                 .putExtra("cookies", CookieManager.getInstance().getCookie(u).orEmpty())
             ContextCompat.startForegroundService(ctx, i)
