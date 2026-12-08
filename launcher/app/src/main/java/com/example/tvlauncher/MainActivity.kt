@@ -738,9 +738,21 @@ class MainActivity : Activity() {
     private fun kinoContinue(): MutableList<AppInfo> {
         val out = mutableListOf<AppInfo>()
         try {
+            val hidden = prefs.getStringSet("kino_hidden", emptySet())!!
+            val max = prefs.getInt("kino_max", 15)
             contentResolver.query(android.net.Uri.parse("content://com.kino.app.recent/recent"), null, null, null, null)?.use { c ->
-                while (c.moveToNext()) {
+                while (c.moveToNext() && out.size < max) {
                     val name = c.getString(0).orEmpty()
+                    val uri = c.getString(1).orEmpty()
+                    val page = c.getString(2).orEmpty()
+                    if (uri in hidden) continue
+                    // что показывать — настраивается: «Продолжить в Kino» → долгое нажатие на название строки
+                    val kind = when {
+                        Regex("(?i)youtube\\.com|youtu\\.be|^youtube:").containsMatchIn(uri) -> "kino_show_yt"
+                        page.startsWith("http") -> "kino_show_site"
+                        else -> "kino_show_local"
+                    }
+                    if (!prefs.getBoolean(kind, true)) continue
                     val pos = c.getLong(4) / 1000
                     val dur = c.getLong(5) / 1000
                     val left = if (dur > 0) " · " + L.f("ещё {} мин", ((dur - pos) / 60).coerceAtLeast(1)) else ""
@@ -753,7 +765,7 @@ class MainActivity : Activity() {
         }
         // YouTube в Kino — подписки и поиск в один клик (новые версии Kino)
         val yt = Intent("com.kino.app.YOUTUBE").setPackage(KINO).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (packageManager.resolveActivity(yt, 0) != null) out += AppInfo(L.t("YouTube · подписки"), KINO, yt, false)
+        if (prefs.getBoolean("kino_show_yttile", true) && packageManager.resolveActivity(yt, 0) != null) out += AppInfo(L.t("YouTube · подписки"), KINO, yt, false)
         return out
     }
 
@@ -781,7 +793,7 @@ class MainActivity : Activity() {
                 else if (app.isAdd && data != null) showAppPicker(data)
                 else launch(app)
             },
-            { app, pos -> if (type == TYPE_KINO) showRowSettings(type, data) else showTileMenu(type, data, app, pos) },
+            { app, pos -> if (type == TYPE_KINO) kinoTileMenu(app) else showTileMenu(type, data, app, pos) },
             { showRowSettings(type, data) }
         )
         rv.layoutManager = AnimLayoutManager(this, linesOf(type, data))
@@ -862,6 +874,20 @@ class MainActivity : Activity() {
 
     // ---------- Настройки строки (влево на первой плитке) ----------
 
+    /** Долгое нажатие на карточку «Продолжить в Kino»: убрать её или настроить строку. */
+    private fun kinoTileMenu(app: AppInfo) {
+        val uri = app.launch.getStringExtra("resume")
+        val names = mutableListOf<String>(); val acts = mutableListOf<() -> Unit>()
+        if (uri != null) {
+            names += L.t("Убрать из строки"); acts += {
+                prefs.edit().putStringSet("kino_hidden", prefs.getStringSet("kino_hidden", emptySet())!! + uri).apply()
+                fillRows(); refocusIfLost()
+            }
+        }
+        names += L.t("Настроить строку…"); acts += { showRowSettings(TYPE_KINO, null) }
+        UiDialogs.pick(this, app.label, names, -1) { i -> acts[i]() }
+    }
+
     private fun showRowSettings(type: Int, data: RowData?) {
         UiDialogs.screen { showRowSettings(type, data) }
         val title = data?.name ?: when (type) { TYPE_RECENT -> L.t("Недавние"); TYPE_KINO -> L.t("Продолжить в Kino"); else -> L.t("Все приложения") }
@@ -895,6 +921,29 @@ class MainActivity : Activity() {
         actions.add { showStylePicker(L.t("Цвет всех строк"), -1) { i -> setStyleAll(i) } }
 
         if (type == TYPE_KINO) {
+            labels.add(L.t("Что показывать…"))
+            actions.add {
+                val keys = listOf("kino_show_site", "kino_show_yt", "kino_show_local", "kino_show_yttile")
+                val names = listOf(L.t("Видео с сайтов"), L.t("Ролики YouTube"), L.t("Файлы и ссылки"), L.t("Плитка «YouTube · подписки»"))
+                val checked = keys.map { prefs.getBoolean(it, true) }.toBooleanArray()
+                UiDialogs.multi(this, L.t("Продолжить в Kino: что показывать"), names, checked) {
+                    prefs.edit().apply { keys.forEachIndexed { i, k -> putBoolean(k, checked[i]) } }.apply()
+                    fillRows()
+                }
+            }
+            val maxNow = prefs.getInt("kino_max", 15)
+            labels.add(L.f("Сколько карточек: {}", maxNow))
+            actions.add {
+                val opts = listOf(3, 5, 8, 10, 15)
+                UiDialogs.pick(this, L.t("Сколько карточек"), opts.map { it.toString() }, opts.indexOf(maxNow).coerceAtLeast(0)) { i ->
+                    prefs.edit().putInt("kino_max", opts[i]).apply(); fillRows()
+                }
+            }
+            val hiddenN = prefs.getStringSet("kino_hidden", emptySet())!!.size
+            if (hiddenN > 0) {
+                labels.add(L.f("Вернуть скрытые карточки ({})", hiddenN))
+                actions.add { prefs.edit().remove("kino_hidden").apply(); fillRows() }
+            }
             labels.add(L.t("Скрыть строку (вернуть — в настройках)"))
             actions.add {
                 prefs.edit().putBoolean("kino_row", false).apply()

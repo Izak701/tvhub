@@ -29,7 +29,8 @@ import org.json.JSONObject
 @SuppressLint("SetJavaScriptEnabled")
 class EpisodeDriver(private val a: Activity, startPage: String) {
     /** href — ссылка на страницу серии (пусто, если серия переключается кнопкой на той же странице). */
-    data class Ep(val index: Int, val label: String, val active: Boolean, val href: String = "", val season: Int = -1)
+    /** frame — адрес встроенного плеера (iframe), если серии внутри него, а не на самой странице. */
+    data class Ep(val index: Int, val label: String, val active: Boolean, val href: String = "", val season: Int = -1, val frame: String = "")
     data class Season(val index: Int, val label: String, val active: Boolean)
     /** Озвучка (перевод), которую можно выбрать на странице сайта. */
     data class Voice(val index: Int, val label: String, val active: Boolean)
@@ -47,6 +48,8 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         known(startPage)?.let { subs.putAll(it) }
     }
     private var web: WebView? = null
+    /** что прислали встроенные плееры: адрес кадра → найденные серии (JSON как у FIND_JS) */
+    private val frameReports = LinkedHashMap<String, String>()
     private var loaded = ""          // какая страница загружена в невидимом браузере
     var page = startPage; private set // страница текущей серии
     private var pageReady: (() -> Unit)? = null
@@ -74,9 +77,18 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         // невидимая страница не должна звучать: глушим звук во ВСЕХ кадрах (плеер сайта обычно в iframe
         // другого домена — обычный скрипт туда не достаёт), ещё до того как страница начнёт играть
         runCatching {
-            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, MUTE_ALL_JS, setOf("*"))
+                // серии внутри встроенного плеера (iframe другого сайта): ищем и там, присылают сами
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, FRAME_EP_JS, setOf("*"))
+            }
         }
+        w.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface fun report(json: String, frame: String) {
+                if (json.length > 200_000 || !frame.startsWith("http")) return
+                h.post { frameReports[frame] = json }
+            }
+        }, "KinoEpBridge")
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest): WebResourceResponse? {
                 val u = r.url
@@ -104,6 +116,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         val w = webView()
         if (loaded == url) { then(); return }
         loaded = url
+        frameReports.clear()
         pageReady = then
         w.onResume()
         w.loadUrl(url)
@@ -136,25 +149,41 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     private fun scan(done: (List<Ep>) -> Unit) {
         val w = web ?: return done(emptyList())
         w.evaluateJavascript(FIND_JS) { r ->
+            val top = runCatching { JSONObject(org.json.JSONTokener(r).nextValue().toString()) }.getOrNull()
+            val topCount = top?.optJSONArray("eps")?.length() ?: 0
+            if (topCount >= 2) { parse(top!!, ""); done(episodes); extras { }; return@evaluateJavascript }
+            // на странице серий нет — ждём, что найдут встроенные плееры (до ~3 с), берём самый полный список
+            var tries = 0
+            fun pick() {
+                val best = frameReports.entries.mapNotNull { (f, j) -> runCatching { f to JSONObject(j) }.getOrNull() }
+                    .maxByOrNull { it.second.optJSONArray("eps")?.length() ?: 0 }
+                val n = best?.second?.optJSONArray("eps")?.length() ?: 0
+                if (n >= 2 || tries++ >= 6) {
+                    if (n >= 2) parse(best!!.second, best.first) else if (top != null) parse(top, "") else { episodes = emptyList(); seasons = emptyList() }
+                    done(episodes); extras { }
+                } else h.postDelayed({ pick() }, 500)
+            }
+            pick()
+        }
+    }
+
+    private fun parse(o: JSONObject, frame: String) {
             runCatching {
-                val o = JSONObject(org.json.JSONTokener(r).nextValue().toString())
-                nextHref = o.optString("next")
+                nextHref = if (frame.isEmpty()) o.optString("next") else nextHref
                 val sa = o.optJSONArray("seasons") ?: JSONArray()
                 seasons = (0 until sa.length()).map { i -> sa.getJSONObject(i).let { Season(it.getInt("i"), it.getString("t"), it.optBoolean("a")) } }
                 val arr = o.optJSONArray("eps") ?: JSONArray()
                 episodes = (0 until arr.length()).map { i ->
                     val e = arr.getJSONObject(i)
                     val href = e.optString("h")
-                    Ep(e.getInt("i"), e.getString("t"), e.optBoolean("a") || (href.isNotBlank() && same(href, page)), href, e.optInt("s", -1))
+                    Ep(e.getInt("i"), e.getString("t"), e.optBoolean("a") || (frame.isEmpty() && href.isNotBlank() && same(href, page)),
+                        if (frame.isEmpty()) href else "", e.optInt("s", -1), frame)
                 }
                 // активной может оказаться серия с тем же номером в другом сезоне — оставляем только в активном сезоне
                 val activeSeason = seasons.firstOrNull { it.active }?.index
                 if (activeSeason != null && episodes.count { it.active } > 1)
                     episodes = episodes.map { if (it.active && it.season >= 0 && it.season != activeSeason) it.copy(active = false) else it }
             }.onFailure { episodes = emptyList(); seasons = emptyList() }
-            done(episodes)
-            extras { }
-        }
     }
 
     // ---------------- субтитры и озвучка на странице ----------------
@@ -258,7 +287,14 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         if (target != loaded) seen.clear()
         open(target) {
             waiting = { u -> finish(u) }
-            if (ep.href.isBlank()) {
+            if (ep.frame.isNotEmpty()) {
+                // серия во встроенном плеере: просим его скрипт нажать (сначала сезон, потом серию)
+                val f = org.json.JSONObject.quote(ep.frame)
+                fun post(kind: String, i: Int) = web?.evaluateJavascript("(function(){var d={kino:'$kind',i:$i,frame:$f};" +
+                    "document.querySelectorAll('iframe').forEach(function(x){try{x.contentWindow.postMessage(d,'*')}catch(e){}});})()", null)
+                if (ep.season >= 0) { post("season", ep.season); h.postDelayed({ post("ep", ep.index) }, 1300) } else post("ep", ep.index)
+                h.postDelayed({ if (!finished) tapPlayer() }, 3000)
+            } else if (ep.href.isBlank()) {
                 // серия из другого сезона: сначала открыть вкладку сезона, потом нажать серию
                 web?.evaluateJavascript("(function(){var e=document.querySelector('[data-kino-ep=\"${ep.index}\"]');if(!e)return 'no';" +
                     "var s=${ep.season}>=0?document.querySelector('[data-kino-season=\"${ep.season}\"]'):null;" +
@@ -414,8 +450,24 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
 })()
 """
 
-        const val FIND_JS = """
-(function(){
+        val FIND_JS: String get() = "($FIND_FN)()"
+
+        /** В каждом кадре (и во встроенных плеерах): ищет серии и присылает их; по сообщению — нажимает серию/сезон. */
+        val FRAME_EP_JS: String get() = """(function(){if(window.__kinoEp)return;window.__kinoEp=1;
+ var isTop=(window===window.top); var find=$FIND_FN;
+ function scan(){try{var r=find(); if(!isTop&&window.KinoEpBridge){var o=JSON.parse(r); if(o.eps&&o.eps.length>=2)KinoEpBridge.report(r,location.href);}}catch(e){}}
+ var n=0; function later(){if(n++<6)setTimeout(function(){scan();later();},n<3?1200:2500);}
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',later);else later();
+ window.addEventListener('message',function(ev){var d=ev.data; if(!d||!d.kino||(d.kino!=='ep'&&d.kino!=='season'))return;
+  if(d.frame===location.href){var e=document.querySelector(d.kino==='season'?'[data-kino-season="'+d.i+'"]':'[data-kino-ep="'+d.i+'"]');
+   if(e){try{e.scrollIntoView({block:'center'})}catch(x){}
+    if(e.tagName==='OPTION'){var s=e.parentElement;while(s&&s.tagName!=='SELECT')s=s.parentElement;if(s){s.value=e.value;s.dispatchEvent(new Event('change',{bubbles:true}));}}
+    else e.click();}}
+  var fs=document.querySelectorAll('iframe');for(var k=0;k<fs.length;k++){try{fs[k].contentWindow.postMessage(d,'*')}catch(x){}}
+ });})();"""
+
+        private const val FIND_FN = """
+function(){
  function txt(e){return ((e.innerText||e.textContent||'')+'').replace(/\s+/g,' ').trim();}
  function href(e){var a=e.closest?e.closest('a[href]'):null; if(!a&&e.querySelector)a=e.querySelector('a[href]');
    var h=a?a.href:''; if(!h||/^javascript:/.test(h)||h.split('#')[0]===location.href.split('#')[0])return ''; return h;}
@@ -478,7 +530,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
    if(/след(ующ[аяий]+)?\s*(сери|эпизод)|next\s*(episode|ep)/.test(t)) next=a.href;
  });
  return JSON.stringify({seasons:seasons,eps:out,next:next});
-})()
+}
 """
     }
 }

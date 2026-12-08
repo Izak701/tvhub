@@ -266,7 +266,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val it = s.current() ?: return
         findViewById<TextView>(R.id.title).text = it.name
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
-        if (epDriver == null && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 4000)
+        if (epDriver == null && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
         findViewById<TextView>(R.id.subtitle).text = s.subtitleText().let { t ->
             if (s.startedAt > 0) (if (t.isEmpty()) "" else "$t · ") + "продолжение с ${fmt(s.startedAt)}" else t
         }
@@ -277,7 +277,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         updateTrackButtons()
         findViewById<TextView>(R.id.speedBtn).text = "${s.rate}×"
         findViewById<TextView>(R.id.qualityBtn).apply {
-            visibility = if (s.qualities.size < 2) View.GONE else View.VISIBLE
+            // качество можно выбрать всегда: одно — покажем, откуда взять другие (у видео с сайта — со страницы)
+            visibility = if (audio) View.GONE else View.VISIBLE
             text = s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто"
         }
         if (duration > 0) totalTime.text = fmt(duration)
@@ -597,7 +598,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         val eps = epDriver?.episodes.orEmpty()
         if (eps.isNotEmpty()) {
-            val ep = eps.firstOrNull { Regex("\\d+").find(it.label)?.value?.toIntOrNull() == n } ?: eps.getOrNull(n - 1)
+            // по номеру, как он написан на сайте (бывает и «0 серия»); по порядку — только если номеров на сайте нет
+            val numbered = eps.any { Regex("\\d+").containsMatchIn(it.label) }
+            val ep = eps.firstOrNull { Regex("\\d+").find(it.label)?.value?.toIntOrNull() == n } ?: if (numbered) null else eps.getOrNull(n - 1)
             if (ep != null) { info("Серия $n"); playEpisode(ep); return }
         }
         if (n - 1 in s.items.indices) { info("Серия $n"); s.playIndex(n - 1) } else info("Нет серии $n")
@@ -942,7 +945,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (url != null) freshUrl = page to url
             // страница больше не нужна: останавливаем (иначе её видео играет вторым звуком);
             // слабое устройство — браузер совсем убираем из памяти
-            if (!com.kino.app.data.DeviceTier.strong(this)) { d.release(); epDriver = null } else d.stopPage()
+            // (если на странице нашлись серии — браузер оставляем, список нужен для переключения)
+            if (!com.kino.app.data.DeviceTier.strong(this) && d.episodes.isEmpty() && d.next() == null) { d.release(); epDriver = null } else d.stopPage()
             val cb = freshWaiting; freshWaiting = null
             cb?.invoke(url)
         }
@@ -1294,7 +1298,28 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun qualityMenu() {
         val s = svc ?: return
-        if (s.qualities.size < 2) { info("Доступно одно качество"); return }
+        if (s.qualities.size < 2) {
+            val page = s.referer.takeIf { it.startsWith("http") }
+            val cur = s.current()
+            if (page != null && cur != null && !com.kino.app.player.YouTube.isYoutube(cur.uri)) {
+                // по ссылке из истории часто сохранён один вариант — со страницы сайта приходит полный список качеств
+                info("Ищу другие качества на сайте…")
+                val pos = s.mp.time
+                freshUrl = null
+                fetchFresh(page, cur.name) { url ->
+                    if (isFinishing) return@fetchFresh
+                    if (url == null || url == cur.uri) { info("Сайт отдаёт только это качество"); return@fetchFresh }
+                    freshTried.add(url)
+                    com.kino.app.data.Repo.touchRecent(url, cur.name, page)
+                    s.setPlaylist(listOf(PlaybackService.Item(url, cur.name)), 0, page, s.titleId, s.sourceId, startAtMs = pos)
+                    handler.postDelayed({ if ((svc?.qualities?.size ?: 0) > 1) qualityMenu() else info("Сайт отдаёт только это качество") }, 4000)
+                }
+            } else MaterialAlertDialogBuilder(this).setTitle("Качество")
+                .setMessage("Источник отдаёт это видео в одном качестве" +
+                    (s.qualities.firstOrNull()?.label?.let { " ($it)" } ?: "") + ". Выбрать другое нельзя.")
+                .setPositiveButton("ОК", null).show()
+            return
+        }
         MaterialAlertDialogBuilder(this).setTitle("Качество")
             .setSingleChoiceItems(s.qualities.map { it.label }.toTypedArray(), s.qualityIdx) { d, w ->
                 d.dismiss(); s.setQuality(w); info(s.qualities[w].label.substringBefore(" ·"))
