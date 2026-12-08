@@ -28,8 +28,14 @@ object YtStore {
     fun setAvatar(c: Context, url: String, avatar: String) =
         saveSubs(c, subs(c).map { if (key(it.url) == key(url)) it.copy(avatar = avatar) else it })
 
-    /** Заменить весь список (подписки из аккаунта YouTube). */
-    fun replaceSubs(c: Context, l: List<YouTube.Chan>) { saveSubs(c, l); feedDirty = true }
+    /** Подписки из аккаунта YouTube: добавляем к своим (каналы, подписанные только в Kino, не теряются). */
+    fun replaceSubs(c: Context, l: List<YouTube.Chan>) {
+        val acc = l.associateBy { key(it.url) }
+        // у известных каналов обновляем имя и аватар из аккаунта
+        val mine = subs(c).map { m -> acc[key(m.url)]?.let { a -> m.copy(name = a.name.ifBlank { m.name }, avatar = a.avatar ?: m.avatar) } ?: m }
+        saveSubs(c, mine + l.filter { a -> mine.none { key(it.url) == key(a.url) } })
+        feedDirty = true
+    }
 
     private fun saveSubs(c: Context, l: List<YouTube.Chan>) {
         val a = JSONArray()
