@@ -940,8 +940,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         d.fetch(EpisodeDriver.Ep(-1, name, true, page)) { url ->
             freshBusy = false
             if (url != null) freshUrl = page to url
-            // слабое устройство: невидимый браузер больше не держим в памяти
-            if (!com.kino.app.data.DeviceTier.strong(this)) { d.release(); epDriver = null }
+            // страница больше не нужна: останавливаем (иначе её видео играет вторым звуком);
+            // слабое устройство — браузер совсем убираем из памяти
+            if (!com.kino.app.data.DeviceTier.strong(this)) { d.release(); epDriver = null } else d.stopPage()
             val cb = freshWaiting; freshWaiting = null
             cb?.invoke(url)
         }

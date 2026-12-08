@@ -71,6 +71,12 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         // слабое устройство: страница без картинок — меньше памяти и трафика (ссылке на видео они не нужны)
         if (!com.kino.app.data.DeviceTier.strong(a)) w.settings.blockNetworkImage = true
         w.isFocusable = false
+        // невидимая страница не должна звучать: глушим звук во ВСЕХ кадрах (плеер сайта обычно в iframe
+        // другого домена — обычный скрипт туда не достаёт), ещё до того как страница начнёт играть
+        runCatching {
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, MUTE_ALL_JS, setOf("*"))
+        }
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest): WebResourceResponse? {
                 val u = r.url
@@ -288,6 +294,12 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         }
     }
 
+    /** Ссылку получили — останавливаем страницу целиком (звук, видео, трафик), но браузер оставляем. */
+    fun stopPage() {
+        web?.let { it.stopLoading(); it.loadUrl("about:blank"); it.onPause() }
+        loaded = ""; waiting = null; pageReady = null
+    }
+
     fun release() {
         web?.let { w -> (w.parent as? ViewGroup)?.removeView(w); w.destroy() }
         web = null; loaded = ""
@@ -328,6 +340,15 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         }
 
         @Synchronized fun known(page: String): Map<String, String>? = known[key(page)]?.let { LinkedHashMap(it) }
+
+        /** В каждом кадре с самого начала: любое видео/звук на странице — без звука и на паузе после старта. */
+        const val MUTE_ALL_JS = "(function(){try{var P=HTMLMediaElement.prototype;if(P.__km)return;P.__km=1;" +
+            "var op=P.play;P.play=function(){try{this.muted=true;this.volume=0;}catch(e){}return op.apply(this,arguments)};" +
+            "try{Object.defineProperty(P,'muted',{get:function(){return true},set:function(){},configurable:true});}catch(e){}" +
+            "try{var vd=Object.getOwnPropertyDescriptor(P,'volume');Object.defineProperty(P,'volume',{get:function(){return 0},set:function(v){vd&&vd.set&&vd.set.call(this,0)},configurable:true});}catch(e){}" +
+            "document.addEventListener('playing',function(e){var t=e.target;if(t&&t.volume!==undefined){try{t.volume=0;}catch(x){}}},true);" +
+            "if(window.AudioContext){var AC=window.AudioContext;window.AudioContext=function(){var c=new AC();try{c.suspend();}catch(e){}return c};}" +
+            "}catch(e){}})()"
 
         const val MUTE_JS = "(function(){try{var p=HTMLMediaElement.prototype;if(!p.__k){p.__k=1;var o=p.play;p.play=function(){this.muted=true;return o.apply(this,arguments)};}" +
             "document.querySelectorAll('video,audio').forEach(function(v){v.muted=true;});}catch(e){}})()"
