@@ -97,6 +97,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             s.mp.setVideoScale(scales[scaleIdx].first)
             onStateChanged()
             syncPlayState()
+            prefetchFresh()
         }
         override fun onServiceDisconnected(name: ComponentName?) { svc = null }
     }
@@ -918,6 +919,65 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 else info("Не удалось передать: ${r.exceptionOrNull()?.message ?: "нет связи"}")
             }
         }.start()
+    }
+
+    // ---------------- тихое обновление ссылки со страницы сайта ----------------
+    // Ссылки на видео у сайтов живут недолго: открыли из «Истории» через час — старая уже не работает.
+    // Kino невидимо открывает страницу сайта (под плеером), «нажимает» её плеер, ловит свежую ссылку
+    // и продолжает с того же места. Пользователь видит только «Загрузка…».
+
+    private val freshTried = HashSet<String>()
+    private var freshUrl: Pair<String, String>? = null   // страница → свежая ссылка (заранее, на мощных)
+    private var freshWaiting: ((String?) -> Unit)? = null
+    private var freshBusy = false
+
+    /** Достать свежую ссылку со страницы; done(null) — не вышло. */
+    private fun fetchFresh(page: String, name: String, done: (String?) -> Unit) {
+        freshUrl?.takeIf { it.first == page }?.let { done(it.second); return }
+        if (freshBusy) { freshWaiting = done; return }
+        freshBusy = true; freshWaiting = done
+        val d = driver() ?: run { freshBusy = false; done(null); return }
+        d.fetch(EpisodeDriver.Ep(-1, name, true, page)) { url ->
+            freshBusy = false
+            if (url != null) freshUrl = page to url
+            // слабое устройство: невидимый браузер больше не держим в памяти
+            if (!com.kino.app.data.DeviceTier.strong(this)) { d.release(); epDriver = null }
+            val cb = freshWaiting; freshWaiting = null
+            cb?.invoke(url)
+        }
+    }
+
+    /** Мощное устройство: сразу при открытии видео с сайта готовим свежую ссылку про запас. */
+    private fun prefetchFresh() {
+        val s = svc ?: return
+        val page = s.referer.takeIf { it.startsWith("http") } ?: return
+        val it = s.current() ?: return
+        if (com.kino.app.player.YouTube.isYoutube(it.uri) || !it.uri.startsWith("http")) return
+        if (!com.kino.app.data.DeviceTier.strong(this)) return
+        handler.postDelayed({ if (!isFinishing && svc?.current()?.uri == it.uri && (svc?.mp?.time ?: 0) < 3000) fetchFresh(page, it.name) {} }, 1500)
+    }
+
+    override fun onNeedFreshLink(): Boolean {
+        val s = svc ?: return false
+        val page = s.referer.takeIf { it.startsWith("http") } ?: return false
+        val cur = s.current() ?: return false
+        if (!freshTried.add(cur.uri)) return false   // эту ссылку уже обновляли — дальше честная ошибка/сайт
+        val pos = com.kino.app.data.Repo.savedPosition(cur.uri, cur.name, page)
+            ?.takeIf { p -> !p.watched && p.position > 5000 }?.position ?: 0L
+        buffering(true)
+        fetchFresh(page, cur.name) { url ->
+            if (isFinishing) return@fetchFresh
+            if (url == null || url == cur.uri) {
+                buffering(false)
+                info("Сайт не отдал видео — открываю страницу")
+                onNeedWeb(page, true)
+                return@fetchFresh
+            }
+            freshTried.add(url)
+            com.kino.app.data.Repo.touchRecent(url, cur.name, page)
+            s.setPlaylist(listOf(PlaybackService.Item(url, cur.name)), 0, page, s.titleId, s.sourceId, startAtMs = pos)
+        }
+        return true
     }
 
     override fun onNeedWeb(url: String, stay: Boolean) {

@@ -65,6 +65,8 @@ class PlaybackService : Service() {
         fun onInfo(msg: String) {}
         /** ролик YouTube досмотрен до конца */
         fun onYoutubeEnded() { onClosed() }
+        /** ссылка на поток с сайта не открылась: невидимо обновить её со страницы сайта. true — взялись */
+        fun onNeedFreshLink(): Boolean = false
     }
 
     var listener: Listener? = null
@@ -461,7 +463,7 @@ class PlaybackService : Service() {
                 listener?.onInfo("Пробую напрямую, без посредника")
                 playCurrent(keepQuality = true)
             }
-            !yt -> listener?.onError("Видео не загрузилось. Попробуйте другое качество или источник.")
+            !yt -> if (listener?.onNeedFreshLink() != true) listener?.onError("Видео не загрузилось. Попробуйте другое качество или источник.")
             else -> {
                 earlyStep = 4
                 val q = qualities.getOrNull(0)
@@ -512,8 +514,10 @@ class PlaybackService : Service() {
                 }
                 stallStep <= 2 && referer.startsWith("http") -> {
                     stallStep = 3
-                    listener?.onInfo("Плеер не получает видео — открываю страницу сайта")
-                    listener?.onNeedWeb(referer, stay = true)
+                    if (listener?.onNeedFreshLink() != true) {
+                        listener?.onInfo("Плеер не получает видео — открываю страницу сайта")
+                        listener?.onNeedWeb(referer, stay = true)
+                    }
                 }
                 stallStep <= 2 -> {
                     stallStep = 3
@@ -571,6 +575,10 @@ class PlaybackService : Service() {
             }
             MediaPlayer.Event.EncounteredError -> {
                 val u = qualities.getOrNull(qualityIdx)?.url ?: current()?.uri
+                // видео с сайта: старая ссылка протухла — тихо берём свежую со страницы
+                if (referer.startsWith("http") && !YouTube.isYoutube(current()?.uri.orEmpty()) && listener?.onNeedFreshLink() == true) {
+                    listener?.onVlcEvent(ev); return
+                }
                 Thread {
                     val chk = if (u?.startsWith("http") == true) YouTube.check(u) else ""
                     android.util.Log.e("KinoYT", "vlc error q=$qualityIdx/${qualities.size} url=${u?.take(120)} check=$chk")
