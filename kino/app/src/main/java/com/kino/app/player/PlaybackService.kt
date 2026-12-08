@@ -540,6 +540,8 @@ class PlaybackService : Service() {
         handler.removeCallbacks(sponsorCheck); handler.removeCallbacks(markWatched)
         savePos()
         handler.removeCallbacks(saver)
+        // после остановки плеер говорит «позиция 0» — дальше ничего не сохраняем, иначе место просмотра затрётся
+        durationMs = 0L
         runCatching { mp.stop() }
         AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -648,6 +650,9 @@ class PlaybackService : Service() {
         if (durationMs <= 0) return
         if (pendingStart > 0 || System.currentTimeMillis() < noSaveUntil) return // ещё не перемотали на сохранённое место
         val pos = mp.time
+        // 0 / −1 — плеер остановлен или ещё не начал: не затираем сохранённое место
+        // («Сначала» сбрасывает позицию отдельно, в restartFromBeginning)
+        if (pos <= 0) return
         val now = System.currentTimeMillis()
         // досмотрели больше 80 % — отметить в Trakt (один раз за видео)
         if (pos > durationMs * 0.8 && durationMs > 5 * 60_000 && traktSent.add(it.uri) && com.kino.app.data.Trakt.signedIn(this)) {
