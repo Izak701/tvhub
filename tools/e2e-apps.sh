@@ -17,4 +17,7 @@ for d in launcher pult peredacha spectrum; do
 done
 adb logcat -d -b crash > $OUT/apps_crash.txt
 adb logcat -d | grep -E "AndroidRuntime|ANR in" > $OUT/apps_runtime.txt
+# следы зависаний (ANR): на эмуляторе с google_apis можно root
+adb root >/dev/null 2>&1; sleep 3
+adb shell 'for f in /data/anr/anr_*; do echo "##### $f"; cat "$f"; done' > $OUT/anr.txt 2>&1
 echo apps done

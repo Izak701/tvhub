@@ -52,6 +52,7 @@ jobs:
           echo "---- crash buffer"; head -80 e2e-out/logcat_crash.txt || true
           echo "---- crash.txt"; head -60 e2e-out/crash.txt || true
           echo "---- media"; cat e2e-out/media_session_yt.txt || true
+          echo "---- ANR (главный поток)"; awk '/^##### /{print} /"main" prio=/{p=1} p{print; n++} n>45{p=0; n=0}' e2e-out/anr.txt 2>/dev/null | head -150 || true
           echo "---- monkey"; grep -nE "CRASH|NOT RESPONDING|Long Msg|Short Msg|ANR in|Reason|aborted" e2e-out/monkey.txt | head -20 || true
           grep -n -A40 -m1 -E "// CRASH|NOT RESPONDING" e2e-out/monkey.txt | head -60 || true
           echo "---- AndroidRuntime/ANR"; grep -hE "AndroidRuntime|ANR in|am_anr|FATAL" e2e-out/logcat_full.txt | head -60 || true
