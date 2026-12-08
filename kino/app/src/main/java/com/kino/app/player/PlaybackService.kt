@@ -249,7 +249,7 @@ class PlaybackService : Service() {
         val token = ++loadToken
         if (!keepQuality) {
             stallStep = 0; swDecode = false
-            if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyRetry = false }
+            if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyStep = 0; noChunk = false }
             qualities = emptyList(); qualityIdx = 0
             if (LinkResolver.needsResolve(it.uri)) {
                 // сначала читаем master-плейлист, чтобы сразу стартовать в нужном качестве
@@ -284,7 +284,7 @@ class PlaybackService : Service() {
         val viaProxy = raw.startsWith("http") && referer.startsWith("http") && !YouTube.isYoutube(raw) && !YouTube.isYoutube(referer) &&
             prefs().getBoolean("proxy", true)
         // YouTube: файл целиком отдаётся медленно — берём кусками через посредника (полная скорость)
-        fun ytChunk(u: String) = u.contains("googlevideo.com/videoplayback") && prefs().getBoolean("yt_chunks", true)
+        fun ytChunk(u: String) = u.contains("googlevideo.com/videoplayback") && !noChunk && prefs().getBoolean("yt_chunks", true)
         val url = if (viaProxy) StreamProxy.wrap(raw, ref) else if (ytChunk(raw)) StreamProxy.wrapYoutube(raw) else raw
         val media = runCatching {
             when {
@@ -417,7 +417,51 @@ class PlaybackService : Service() {
 
     /** самая дальняя позиция этого запуска; ловим «конец» без воспроизведения */
     @Volatile private var maxTime = 0L
-    private var earlyRetry = false
+    private var earlyStep = 0
+    /** YouTube напрямую, без посредника (если с ним не пошло) */
+    private var noChunk = false
+
+    /**
+     * Видео «закончилось», не начавшись: пробуем по очереди — свежие ссылки, другой способ (HLS),
+     * без посредника; не вышло — сообщаем причину (код ответа сервера), чтобы было что прислать в отчёте.
+     */
+    private fun earlyFail() {
+        val it = current() ?: return
+        val yt = YouTube.isYoutube(it.uri)
+        val hls = qualities.indexOfLast { q -> q.height == 0 && q.url != null }
+        when {
+            earlyStep == 0 -> {
+                earlyStep = 1
+                if (yt) YouTube.forgetCaches()
+                listener?.onInfo("Видео не загрузилось — пробую ещё раз")
+                playCurrent()
+                earlyStep = 1
+            }
+            yt && earlyStep == 1 && hls >= 0 && hls != qualityIdx -> {
+                earlyStep = 2
+                listener?.onInfo("Пробую другой способ загрузки (HLS)")
+                qualityIdx = hls; playCurrent(keepQuality = true)
+            }
+            yt && earlyStep <= 2 && !noChunk -> {
+                earlyStep = 3; noChunk = true
+                qualityIdx = 0
+                listener?.onInfo("Пробую напрямую, без посредника")
+                playCurrent(keepQuality = true)
+            }
+            !yt -> listener?.onError("Видео не загрузилось. Попробуйте другое качество или источник.")
+            else -> {
+                earlyStep = 4
+                val q = qualities.getOrNull(0)
+                Thread {
+                    val v = YouTube.check(q?.url); val a = q?.audio?.let { YouTube.check(it) }
+                    val info = "клиент ${YouTube.clientOf(q?.url)}, видео: $v" + (a?.let { ", звук: $it" } ?: "") + ", вариантов: ${qualities.size}"
+                    handler.post {
+                        listener?.onError("YouTube не отдал это видео ($info).\nЕсли повторяется — «Сообщить об ошибке» в меню ⋮ (пришлите этот текст) или откройте ролик как сайт.")
+                    }
+                }.start()
+            }
+        }
+    }
     private var earlyUri: String? = null
     private var stallSince = 0L
     private var lastTime = -1L
@@ -492,16 +536,7 @@ class PlaybackService : Service() {
             MediaPlayer.Event.EndReached -> {
                 // «закончилось», так и не начав играть — это сбой загрузки, а не конец ролика
                 if (maxTime - startedAt < 3000 && (durationMs <= 0 || durationMs > 10_000)) {
-                    handler.post {
-                        if (!earlyRetry) {
-                            earlyRetry = true
-                            if (YouTube.isYoutube(current()?.uri.orEmpty())) YouTube.forgetCaches()
-                            listener?.onInfo("Видео не загрузилось — пробую ещё раз")
-                            playCurrent()
-                        } else listener?.onError(if (YouTube.isYoutube(current()?.uri.orEmpty()))
-                            "YouTube не отдал это видео. Обновите Kino (YouTube мог поменять сайт) или откройте ролик как сайт в меню ⋮."
-                            else "Видео не загрузилось. Попробуйте другое качество или источник.")
-                    }
+                    handler.post { earlyFail() }
                     listener?.onVlcEvent(ev); return
                 }
                 markWatched(index)
