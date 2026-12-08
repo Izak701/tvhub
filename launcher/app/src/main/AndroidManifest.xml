@@ -61,6 +61,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".MicCheckActivity" android:exported="false" android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+
         <activity
             android:name=".VoiceActivity"
             android:excludeFromRecents="true"
