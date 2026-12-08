@@ -141,6 +141,7 @@ class WebPlayerActivity : AppCompatActivity() {
         web.setBackgroundColor(ContextCompat.getColor(this, R.color.bg))
         web.addJavascriptInterface(Bridge(), "KinoApp")
         web.setOnTouchListener { _, _ -> lastTouch = System.currentTimeMillis(); false }
+        installStreamHook()
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -419,15 +420,44 @@ class WebPlayerActivity : AppCompatActivity() {
     private val skipExt = setOf("ts", "m4s", "aac", "key", "vtt", "jpg", "png", "webp", "js", "css")
 
     /** Ловим потоки и файлы, которые запрашивает плеер сайта. */
-    private fun sniff(url: String) {
+    /**
+     * Плееры сайтов (Alloha, Collaps, Kodik…) живут во вложенных окнах и часто берут плейлист адресом
+     * без «.m3u8» или через служебный поток (Service Worker) — такие запросы обычный перехват не видит.
+     * Поэтому во ВСЕ окна страницы ставим маленький скрипт: он замечает ответ «#EXTM3U» и сообщает адрес
+     * и окно, откуда его просили (это и есть нужный серверу «Referer»).
+     */
+    private fun installStreamHook() {
+        val js = """(function(){if(window.__kinoHook)return;window.__kinoHook=1;
+function rep(u,t){try{if(t&&t.indexOf('#EXTM3U')>=0&&window.KinoApp)KinoApp.stream(String(u),location.href)}catch(e){}}
+try{var o=XMLHttpRequest.prototype.open,s=XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.open=function(m,u){this.__ku=u;return o.apply(this,arguments)};
+XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener('load',function(){try{if(!x.responseType||x.responseType==='text')rep(x.responseURL||x.__ku,String(x.responseText).slice(0,64))}catch(e){}});return s.apply(this,arguments)};}catch(e){}
+try{var f=window.fetch;if(f)window.fetch=function(){return f.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();
+if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clone().text().then(function(t){rep(r.url,t.slice(0,64))}).catch(function(){})}}catch(e){}return r})}}catch(e){}
+})();"""
+        runCatching {
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, js, setOf("*"))
+        }
+        // запросы служебного потока сайта (Service Worker) — тоже проверяем
+        if (android.os.Build.VERSION.SDK_INT >= 24) runCatching {
+            android.webkit.ServiceWorkerController.getInstance().setServiceWorkerClient(object : android.webkit.ServiceWorkerClient() {
+                override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                    sniff(request.url.toString()); return null
+                }
+            })
+        }
+    }
+
+    private fun sniff(url: String, force: Boolean = false) {
         val lower = url.lowercase()
         val ext = Formats.ext(Uri.parse(url).lastPathSegment ?: "")
         if (EpisodeDriver.isSubFile(url)) {  // субтитры сайта — плеер Kino покажет кнопку «Субтитры»
             runOnUiThread { EpisodeDriver.rememberSub(web.url.orEmpty(), url) }
             return
         }
-        if (ext in skipExt) return
-        val isStream = lower.contains(".m3u8") || lower.contains(".mpd") || ext in Formats.video || ext in Formats.audio
+        if (ext in skipExt && !force) return
+        val isStream = force || lower.contains(".m3u8") || lower.contains(".mpd") || ext in Formats.video || ext in Formats.audio
         if (!isStream) return
         runOnUiThread {
             if (found.containsKey(url)) return@runOnUiThread
@@ -722,6 +752,13 @@ class WebPlayerActivity : AppCompatActivity() {
     }
 
     inner class Bridge {
+        /** Скрипт во вложенном окне нашёл плейлист: адрес и окно-плеер, откуда его просили. */
+        @JavascriptInterface fun stream(url: String, frame: String) {
+            if (!url.startsWith("http")) return
+            com.kino.app.player.StreamHeaders.note(url, frame)
+            sniff(url, force = true)
+        }
+
         /** Видео на странице начало/перестало играть. */
         @JavascriptInterface fun mstate(playing: Boolean) = runOnUiThread { setWebPlaying(playing) }
 

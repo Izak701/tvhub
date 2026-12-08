@@ -277,7 +277,12 @@ class PlaybackService : Service() {
         durationMs = 0L
         val q = qualities.getOrNull(qualityIdx)
         // «[1080p]a,[720p]b» без найденных вариантов — берём последнюю ссылку
-        val url = q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
+        val raw = q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
+        val ref = StreamHeaders.referer(raw, referer)
+        // видео с сайта — через посредника: куки, Origin/Referer плеера, снятие маскировки кусков
+        val viaProxy = raw.startsWith("http") && referer.startsWith("http") && !YouTube.isYoutube(raw) && !YouTube.isYoutube(referer) &&
+            prefs().getBoolean("proxy", true)
+        val url = if (viaProxy) StreamProxy.wrap(raw, ref) else raw
         val media = runCatching {
             when {
                 url.startsWith("content://") -> {
@@ -291,8 +296,7 @@ class PlaybackService : Service() {
 
         media.setHWDecoderEnabled(hw && !swDecode, false)
         media.addOption(":http-user-agent=${Play.currentUa}")
-        val ref = StreamHeaders.referer(url, referer)
-        if (ref.isNotBlank()) media.addOption(":http-referrer=$ref")
+        if (ref.isNotBlank() && !viaProxy) media.addOption(":http-referrer=$ref")
         if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
         q?.audio?.let { media.addOption(":input-slave=$it") }
         if (startMs > 0) media.addOption(":start-time=${startMs / 1000.0}")
