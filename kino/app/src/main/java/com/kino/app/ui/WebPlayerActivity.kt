@@ -87,6 +87,10 @@ class WebPlayerActivity : AppCompatActivity() {
     private val handed = HashSet<String>()
     private var autoPlayer = true
     private val handoff = Runnable { handOff() }
+    private val askHandoff = Runnable { askHandOff() }
+    /** страница, где уже спросили (или отказались) — больше не спрашиваем */
+    private var askedPage = ""
+    private var askDialog: androidx.appcompat.app.AlertDialog? = null
     @Volatile private var lastTouch = 0L
     private val adLike = listOf("vast", "vpaid", "preroll", "midroll", "/ads", "advert", "banner", "promo", "reklama", "/ad/")
 
@@ -183,7 +187,7 @@ class WebPlayerActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!fullMode) progress.visibility = View.VISIBLE
                 found.clear(); handed.clear(); pageQualities.clear(); siteTime = 0.0
-                web.removeCallbacks(handoff); updatePlayButton()
+                web.removeCallbacks(handoff); web.removeCallbacks(askHandoff); updatePlayButton()
                 val h = baseHost(Uri.parse(url ?: "").host)
                 if (h.isNotEmpty()) { pageHost = h; loadSiteSettings(h); applyUa(); updateDeskIcon() }
                 updateHeader()
@@ -432,8 +436,8 @@ class WebPlayerActivity : AppCompatActivity() {
             // видео на сайте запустилось — переносим поток в наш плеер
             val userStarted = System.currentTimeMillis() - lastTouch < 15_000
             if (autoPlayer && !stayOnSite && userStarted && url !in handed && adLike.none { lower.contains(it) }) {
-                web.removeCallbacks(handoff)
-                web.postDelayed(handoff, 700) // ждём master-плейлист / все варианты
+                web.removeCallbacks(askHandoff)
+                web.postDelayed(askHandoff, 900) // ждём master-плейлист / все варианты
             }
         }
     }
@@ -461,6 +465,27 @@ class WebPlayerActivity : AppCompatActivity() {
 
     /** не переносить видео в плеер Kino (он уже не справился с этим сайтом) */
     private var stayOnSite = false
+
+    /**
+     * Видео на сайте запустилось — спрашиваем, открыть ли в плеере Kino (не перекидываем сами:
+     * на странице поиска или превью это часто не то видео).
+     */
+    private fun askHandOff() {
+        if (isFinishing || found.isEmpty() || askDialog?.isShowing == true) return
+        val page = web.url.orEmpty()
+        if (page == askedPage) return
+        // страница результатов поиска — там играют превью и трейлеры, не спрашиваем
+        if (searchQuery != null || Regex("""(?i)[?&/](q|query|search|story|s|do=search|k)=|/search""").containsMatchIn(page)) return
+        askedPage = page
+        val title = web.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: "Видео"
+        askDialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Открыть в плеере Kino?")
+            .setMessage(title + (if (pageQualities.size > 1) "\nКачеств: ${pageQualities.size}" else ""))
+            .setPositiveButton("Открыть") { _, _ -> handOff() }
+            .setNegativeButton("Смотреть на сайте", null)
+            .show()
+        askDialog?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.requestFocus()
+    }
 
     private fun handOff() {
         val fresh = found.keys.filter { it !in handed && adLike.none { a -> it.lowercase().contains(a) } }
