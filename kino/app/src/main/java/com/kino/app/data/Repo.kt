@@ -46,11 +46,37 @@ object Repo {
     }
 
     /** Сохранённая позиция видео — самая свежая среди всех ключей (ссылка, ссылка без токена, страница+название). */
-    fun savedPosition(uri: String, name: String, page: String): Progress? {
+    fun savedPosition(uri: String, name: String, page: String): Progress? =
+        progressKeys(uri, name, page, forRead = true).mapNotNull { progress[it] }.maxByOrNull { it.time }
+
+    /**
+     * Ключи позиции. Ссылки на видео у сайтов одноразовые, а название бывает разным
+     * («Леди Баг · Сезон 2, Серия 4» из списка серий, «…2 сезон 4 серия» из заголовка страницы) —
+     * поэтому ещё ключ «страница + сезон/серия», а если серии в названии нет — последняя позиция на странице.
+     */
+    fun progressKeys(uri: String, name: String, page: String, forRead: Boolean = false): List<String> {
         val keys = mutableListOf(uri)
         if (uri.startsWith("http")) keys += "url:" + bare(uri)
-        if (page.startsWith("http")) keys += "page:" + page.substringBefore('#') + "|" + name
-        return keys.mapNotNull { progress[it] }.maxByOrNull { it.time }
+        if (page.startsWith("http")) {
+            val pg = page.substringBefore('#').trimEnd('/')
+            keys += "page:" + page.substringBefore('#') + "|" + name
+            val ep = epTag(name)
+            if (ep != null) keys += "ep:$pg|$ep"
+            // без номера серии читаем последнюю позицию страницы; пишем её всегда
+            if (!forRead || ep == null) keys += "last:$pg"
+        }
+        return keys
+    }
+
+    /** «s2e4» из «Сезон 2, Серия 4», «2 сезон 4 серия», «S02E04»; null — номера серии нет. */
+    fun epTag(name: String): String? {
+        val t = name.lowercase()
+        Regex("""\bs(\d{1,2})\s*e(\d{1,3})\b""").find(t)?.let { return "s${it.groupValues[1].toInt()}e${it.groupValues[2].toInt()}" }
+        val e = Regex("""(?:серия|эпизод|episode)\s*(\d{1,3})|(\d{1,3})\s*-?\s*(?:я\s*)?(?:серия|эпизод)""").find(t)
+            ?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toInt() ?: return null
+        val s = Regex("""(?:сезон|season)\s*(\d{1,2})|(\d{1,2})\s*-?\s*(?:й\s*)?(?:сезон|season)""").find(t)
+            ?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toInt() ?: 0
+        return "s${s}e$e"
     }
 
     /**

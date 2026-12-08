@@ -144,7 +144,22 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     // ---------------- список серий ----------------
 
     /** Прочитать серии на странице текущей серии. */
-    fun load(done: (List<Ep>) -> Unit) = open(page) { scan(done) }
+    fun load(done: (List<Ep>) -> Unit) {
+        // уже нашли (фоновый поиск при открытии) — сразу, без повторной загрузки страницы
+        if (ready && readyPage == page) { done(episodes); return }
+        loadWaiters += done
+        if (loadWaiters.size > 1) return  // поиск уже идёт — дождёмся его
+        val flush = { eps: List<Ep> -> val w = loadWaiters.toList(); loadWaiters.clear(); w.forEach { it(eps) } }
+        h.postDelayed({ if (loadWaiters.isNotEmpty()) flush(episodes) }, 20_000) // страница так и не загрузилась
+        val pg = page
+        open(page) { scan { eps -> ready = true; readyPage = pg; flush(eps) } }
+    }
+    private val loadWaiters = mutableListOf<(List<Ep>) -> Unit>()
+    /** Список серий уже прочитан с текущей страницы. */
+    var ready = false; private set
+    private var readyPage = ""
+    /** Идёт поиск серий — страницу не трогаем. */
+    val scanning get() = loadWaiters.isNotEmpty()
 
     private fun scan(done: (List<Ep>) -> Unit) {
         val w = web ?: return done(emptyList())
@@ -347,6 +362,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
 
     /** Ссылку получили — останавливаем страницу целиком (звук, видео, трафик), но браузер оставляем. */
     fun stopPage() {
+        if (scanning) { web?.evaluateJavascript(MUTE_JS, null); return } // список серий ещё читается
         web?.let { it.stopLoading(); it.loadUrl("about:blank"); it.onPause() }
         loaded = ""; waiting = null; pageReady = null
     }
