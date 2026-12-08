@@ -24,8 +24,8 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 61
-        versionName = "3.58"
+        versionCode = 62
+        versionName = "3.59"
     }
 
     // x86 (эмуляторы) не нужен — общий APK остаётся ~50 МБ, а не 95
@@ -77,6 +77,6 @@ dependencies {
     implementation("androidx.media:media:1.7.0") // MediaSession + уведомление-плеер
     // VLC: почти все форматы видео/аудио/субтитров и сетевые протоколы
     implementation("org.videolan.android:libvlc-all:3.7.6")
-    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.5") // YouTube → наш плеер
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1") // YouTube → наш плеер
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }

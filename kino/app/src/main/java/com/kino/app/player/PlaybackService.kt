@@ -249,6 +249,7 @@ class PlaybackService : Service() {
         val token = ++loadToken
         if (!keepQuality) {
             stallStep = 0; swDecode = false
+            if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyRetry = false }
             qualities = emptyList(); qualityIdx = 0
             if (LinkResolver.needsResolve(it.uri)) {
                 // сначала читаем master-плейлист, чтобы сразу стартовать в нужном качестве
@@ -274,7 +275,7 @@ class PlaybackService : Service() {
 
     private fun startMedia(it: Item, startMs: Long) {
         closePfd()
-        durationMs = 0L
+        durationMs = 0L; maxTime = 0L
         val q = qualities.getOrNull(qualityIdx)
         // «[1080p]a,[720p]b» без найденных вариантов — берём последнюю ссылку
         val raw = q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
@@ -412,6 +413,10 @@ class PlaybackService : Service() {
 
     // ---------------- видео «стоит»: картинки нет, время не идёт ----------------
 
+    /** самая дальняя позиция этого запуска; ловим «конец» без воспроизведения */
+    @Volatile private var maxTime = 0L
+    private var earlyRetry = false
+    private var earlyUri: String? = null
     private var stallSince = 0L
     private var lastTime = -1L
     private var stallStep = 0
@@ -481,8 +486,22 @@ class PlaybackService : Service() {
         when (ev.type) {
             MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> updateSession()
             MediaPlayer.Event.LengthChanged -> { durationMs = ev.lengthChanged; updateSession() }
-            MediaPlayer.Event.TimeChanged -> applyPendingStart()
+            MediaPlayer.Event.TimeChanged -> { if (ev.timeChanged > maxTime) maxTime = ev.timeChanged; applyPendingStart() }
             MediaPlayer.Event.EndReached -> {
+                // «закончилось», так и не начав играть — это сбой загрузки, а не конец ролика
+                if (maxTime - startedAt < 3000 && (durationMs <= 0 || durationMs > 10_000)) {
+                    handler.post {
+                        if (!earlyRetry) {
+                            earlyRetry = true
+                            if (YouTube.isYoutube(current()?.uri.orEmpty())) YouTube.forgetCaches()
+                            listener?.onInfo("Видео не загрузилось — пробую ещё раз")
+                            playCurrent()
+                        } else listener?.onError(if (YouTube.isYoutube(current()?.uri.orEmpty()))
+                            "YouTube не отдал это видео. Обновите Kino (YouTube мог поменять сайт) или откройте ролик как сайт в меню ⋮."
+                            else "Видео не загрузилось. Попробуйте другое качество или источник.")
+                    }
+                    listener?.onVlcEvent(ev); return
+                }
                 markWatched(index)
                 // YouTube без автоперехода: не листаем очередь сами — показываем «Дальше», выбор за вами
                 val ytStop = current()?.uri?.let { u -> YouTube.isYoutube(u) } == true && !prefs().getBoolean("yt_autoplay", false)
