@@ -61,7 +61,7 @@ object Updater {
     }
 
     private fun fetch(ctx: Context): Release? {
-        val c = connect(MANIFEST)
+        val c = connect(MANIFEST + "?t=" + System.currentTimeMillis() / 1000) // без кэша GitHub
         val text = c.inputStream.use { it.readBytes().decodeToString() }
         c.disconnect()
         val apps = JSONObject(text).optJSONArray("apps") ?: return null

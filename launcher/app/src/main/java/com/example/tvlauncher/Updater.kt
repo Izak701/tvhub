@@ -53,7 +53,10 @@ object Updater {
     }
 
     private fun fetch(c: Context, only: String?): List<Upd> {
-        val cn = (URL(url(c)).openConnection() as HttpURLConnection).apply {
+        // метка времени: иначе GitHub до 5 минут отдаёт старый updates.json из кэша
+        val u0 = url(c)
+        val fresh = u0 + (if ('?' in u0) "&" else "?") + "t=" + System.currentTimeMillis() / 1000
+        val cn = (URL(fresh).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 8000
             useCaches = false
