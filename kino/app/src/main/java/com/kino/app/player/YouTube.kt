@@ -129,14 +129,17 @@ object YouTube {
         try {
             val futures = channels.map { url ->
                 pool.submit<List<Vid>> {
-                    runCatching {
-                        val f = s.getFeedExtractor(url) ?: return@submit emptyList()
+                    // быстрый путь — RSS канала; YouTube его иногда отключает → читаем вкладку «Видео» канала
+                    val rss = runCatching {
+                        val f = s.getFeedExtractor(url) ?: return@runCatching emptyList<Vid>()
                         f.fetchPage()
                         f.initialPage.items.map { vid(it) }
                     }.getOrDefault(emptyList())
+                    rss.ifEmpty { runCatching { channel(url).second.take(12) }.getOrDefault(emptyList()) }
                 }
             }
-            return futures.flatMap { runCatching { it.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+            val until = System.currentTimeMillis() + 90_000
+            return futures.flatMap { f -> runCatching { f.get((until - System.currentTimeMillis()).coerceAtLeast(1), java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(emptyList()) }
                 .distinctBy { it.url }.sortedByDescending { it.date }
         } finally { pool.shutdownNow() }
     }

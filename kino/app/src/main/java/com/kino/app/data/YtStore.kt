@@ -51,6 +51,54 @@ object YtStore {
         return add.size
     }
 
+    data class Imported(val subs: Int, val later: Int, val files: Int)
+
+    /**
+     * Весь Google Takeout сразу (распакованная папка или сам .zip): находим подписки и «Смотреть позже»,
+     * как бы файлы ни назывались (по-русски или по-английски) и где бы ни лежали.
+     */
+    fun importFiles(c: Context, files: List<Pair<String, String>>): Imported {
+        var subs = 0; var later = 0; var used = 0
+        for ((path, text) in files) {
+            val p = path.lowercase()
+            val name = p.substringAfterLast('/')
+            if (!name.endsWith(".csv")) continue
+            when {
+                name.contains("subscription") || name.contains("подписк") -> { subs += importTakeout(c, text); used++ }
+                name.contains("watch later") || name.contains("смотреть позже") || name.contains("watch_later") -> { later += importIds(c, text); used++ }
+            }
+        }
+        return Imported(subs, later, used)
+    }
+
+    /** Плейлист Takeout: в строках — ID роликов (11 знаков). Названия подтянем позже, при показе. */
+    private fun importIds(c: Context, text: String): Int {
+        val have = later(c).map { Repo.bare(it.url) }.toHashSet()
+        val ids = text.lines().mapNotNull { l -> csv(l).firstOrNull()?.takeIf { Regex("^[A-Za-z0-9_-]{11}$").matches(it) } }
+        val add = ids.map { "https://www.youtube.com/watch?v=$it" }.filter { Repo.bare(it) !in have }.distinct()
+        if (add.isEmpty()) return 0
+        val a = JSONArray()
+        (add.map { YouTube.Vid(it, "", "", "", null, -1, -1, 0, "") } + later(c)).take(300).forEach { a.put(toJson(it)) }
+        sp(c).edit().putString("yt_later", a.toString()).apply()
+        return add.size
+    }
+
+    /** Ролики без названия (из Takeout) — дописываем названия и каналы по одному, в фоне. */
+    fun fillTitles(c: Context, done: () -> Unit) {
+        val blank = later(c).filter { it.title.isBlank() }.take(60)
+        if (blank.isEmpty()) return
+        Thread {
+            for (v in blank) {
+                val i = runCatching { YouTube.info(v.url) }.getOrNull() ?: continue
+                val l = later(c).map { if (it.url == v.url) it.copy(title = i.name, channel = i.uploaderName.orEmpty(),
+                    channelUrl = i.uploaderUrl.orEmpty(), duration = i.duration) else it }
+                val a = JSONArray(); l.forEach { a.put(toJson(it)) }
+                sp(c).edit().putString("yt_later", a.toString()).apply()
+            }
+            done()
+        }.start()
+    }
+
     private fun csv(line: String): List<String> {
         val out = ArrayList<String>(); val b = StringBuilder(); var q = false
         for (ch in line) when {
