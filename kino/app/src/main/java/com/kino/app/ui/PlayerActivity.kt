@@ -606,16 +606,139 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** Сейчас играет YouTube — работает лента «следующее / предыдущее». */
     private fun ytFeed() = svc?.current()?.uri?.let { com.kino.app.player.YouTube.isYoutube(it) } == true
 
-    private fun feedNext() {
+    // ---------------- YouTube: панель «Дальше» ----------------
+
+    private var nextPanel: android.view.View? = null
+
+    override fun onYoutubeEnded() = showNextPanel("Видео закончилось — что смотрим дальше?")
+
+    /** Очередь и похожие ролики карточками — вы выбираете, ничего не включается само. */
+    private fun showNextPanel(title: String?) {
         val s = svc ?: return
-        if (s.index < s.items.lastIndex) { info("▼  " + s.items[s.index + 1].name); s.next() }
-        else info("Подбираю похожие видео…")
+        if (nextPanel != null) return
+        setControls(false)
+        val c = this
+        val dp = resources.displayMetrics.density
+        fun px(v: Float) = (v * dp).toInt()
+        val accent = androidx.core.content.ContextCompat.getColor(c, R.color.accent)
+        data class Card(val uri: String, val name: String, val sub: String, val thumb: String?, val queueIdx: Int)
+        val cards = ArrayList<Card>()
+        for (i in s.index + 1 until s.items.size) {
+            val it = s.items[i]
+            cards += Card(it.uri, it.name, "в очереди", thumbOf(it.uri), i)
+        }
+        val box = android.widget.LinearLayout(c).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(px(24f), px(14f), px(24f), px(18f))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(0xF2000000.toInt(), 0xCC000000.toInt(), 0x00000000))
+            isClickable = true
+        }
+        val head = android.widget.TextView(c).apply {
+            text = title ?: "Дальше"; setTextColor(android.graphics.Color.WHITE); textSize = 18f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(px(4f), px(20f), 0, px(8f))
+        }
+        box.addView(head)
+        val hint = android.widget.TextView(c).apply {
+            text = if (isTv()) "◀ ▶ — выбрать · ОК — смотреть · Назад — закрыть" else "Нажмите на ролик · смахните вниз, чтобы закрыть"
+            setTextColor(0x99FFFFFF.toInt()); textSize = 12f; setPadding(px(4f), 0, 0, px(8f))
+        }
+        box.addView(hint)
+        val rv = androidx.recyclerview.widget.RecyclerView(c).apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(c, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            clipToPadding = false; clipChildren = false; itemAnimator = null
+        }
+        val cardW = px(if (isTv()) 250f else 210f)
+        val adapter = object : androidx.recyclerview.widget.RecyclerView.Adapter<androidx.recyclerview.widget.RecyclerView.ViewHolder>() {
+            override fun getItemCount() = cards.size
+            override fun onCreateViewHolder(p: android.view.ViewGroup, t: Int): androidx.recyclerview.widget.RecyclerView.ViewHolder {
+                val col = android.widget.LinearLayout(c).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(cardW + px(12f), -2)
+                    setPadding(px(6f), px(6f), px(6f), px(6f)); isFocusable = true; isClickable = true
+                }
+                val img = android.widget.ImageView(c).apply {
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF); tag = "img"
+                    clipToOutline = true
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(v: android.view.View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, px(10f).toFloat())
+                    }
+                }
+                col.addView(img, android.widget.LinearLayout.LayoutParams(cardW, cardW * 9 / 16))
+                col.addView(android.widget.TextView(c).apply {
+                    tag = "t"; setTextColor(android.graphics.Color.WHITE); textSize = 13f; maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(2f), px(6f), px(2f), 0)
+                })
+                col.addView(android.widget.TextView(c).apply {
+                    tag = "s"; setTextColor(0x99FFFFFF.toInt()); textSize = 11f; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(2f), px(2f), px(2f), 0)
+                })
+                val ring = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(12f).toFloat(); setColor(0x1AFFFFFF); setStroke(px(3f), accent) }
+                col.setOnFocusChangeListener { v, f ->
+                    v.background = if (f) ring else null
+                    v.animate().scaleX(if (f) 1.05f else 1f).scaleY(if (f) 1.05f else 1f).setDuration(110).start()
+                }
+                return object : androidx.recyclerview.widget.RecyclerView.ViewHolder(col) {}
+            }
+            override fun onBindViewHolder(h: androidx.recyclerview.widget.RecyclerView.ViewHolder, pos: Int) {
+                val card = cards[pos]
+                val v = h.itemView
+                ImageLoader.load(v.findViewWithTag("img"), card.thumb)
+                v.findViewWithTag<android.widget.TextView>("t").text = card.name
+                v.findViewWithTag<android.widget.TextView>("s").text = card.sub
+                v.setOnClickListener {
+                    hideNextPanel()
+                    if (card.queueIdx >= 0) s.playIndex(card.queueIdx) else s.playNextInserted(card.uri, card.name)
+                }
+            }
+        }
+        rv.adapter = adapter
+        box.addView(rv, android.widget.LinearLayout.LayoutParams(-1, -2))
+        val empty = android.widget.TextView(c).apply {
+            text = "Подбираю похожие…"; setTextColor(0xAAFFFFFF.toInt()); textSize = 14f; setPadding(px(4f), px(8f), 0, px(8f))
+            visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        box.addView(empty)
+        // смахнуть вниз — закрыть
+        var y0 = 0f
+        box.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> y0 = e.rawY
+                android.view.MotionEvent.ACTION_UP -> if (e.rawY - y0 > px(60f)) hideNextPanel()
+            }
+            true
+        }
+        val root = findViewById<android.view.ViewGroup>(android.R.id.content)
+        root.addView(box, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
+        box.translationY = px(80f).toFloat(); box.alpha = 0f
+        box.animate().translationY(0f).alpha(1f).setDuration(180).start()
+        nextPanel = box
+        if (cards.isNotEmpty()) rv.post { rv.getChildAt(0)?.requestFocus() }
+        // похожие ролики
+        val cur = s.current()?.uri ?: return
+        Thread {
+            val have = s.items.map { com.kino.app.data.Repo.bare(it.uri) }.toHashSet()
+            val rel = com.kino.app.player.YouTube.related(cur).filter { com.kino.app.data.Repo.bare(it.url) !in have }
+            runOnUiThread {
+                if (nextPanel !== box) return@runOnUiThread
+                val start = cards.size
+                rel.forEach { v -> cards += Card(v.url, v.title, listOf(v.channel, if (v.duration > 0) fmt(v.duration * 1000) else "").filter { it.isNotBlank() }.joinToString(" · "), v.thumb, -1) }
+                adapter.notifyItemRangeInserted(start, rel.size)
+                empty.text = "Похожих не нашлось"
+                empty.visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+                if (start == 0 && cards.isNotEmpty()) rv.post { rv.getChildAt(0)?.requestFocus() }
+            }
+        }.start()
     }
 
-    private fun feedPrev() {
-        val s = svc ?: return
-        if (s.index > 0) { info("▲  " + s.items[s.index - 1].name); s.prev() } else s.seekTo(0)
+    private fun hideNextPanel() {
+        val p = nextPanel ?: return
+        nextPanel = null
+        p.animate().translationY(p.height.toFloat() / 3).alpha(0f).setDuration(150).withEndAction { (p.parent as? android.view.ViewGroup)?.removeView(p) }.start()
     }
+
+    private fun thumbOf(uri: String): String? = com.kino.app.data.Repo.bare(uri).takeIf { it.startsWith("youtube:") }
+        ?.let { "https://i.ytimg.com/vi/${it.removePrefix("youtube:")}/mqdefault.jpg" }
 
     private fun navNext() {
         val s = svc ?: return
@@ -949,7 +1072,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     // YouTube: свайп вверх по середине экрана — следующее видео, вниз — предыдущее
                     if (drag == Drag.NONE && e.actionMasked == MotionEvent.ACTION_UP && ytFeed()) {
                         val dx = e.x - startX; val dy = startY - e.y
-                        if (abs(dy) > v.height * 0.18f && abs(dy) > abs(dx) * 1.5f) { if (dy > 0) feedNext() else feedPrev() }
+                        if (dy > v.height * 0.18f && abs(dy) > abs(dx) * 1.5f) showNextPanel(null)
                     }
                     if (drag == Drag.SEEK) svc?.seekTo(target)
                     drag = Drag.NONE
@@ -962,6 +1085,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     // ---------------- пульт / клавиатура ----------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (nextPanel != null && event.action == KeyEvent.ACTION_UP &&
+            (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) { hideNextPanel(); return true }
+        if (nextPanel != null && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) return true
         // кнопки наушников/колонки — та же логика, что и в фоне (1/2/3 нажатия)
         if (com.kino.app.player.MediaKeys.isMedia(event.keyCode)) {
             svc?.keys?.handle(event)?.let { if (it) return true }
@@ -985,8 +1111,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 if (!controlsVisible) { togglePlay(); setControls(true); return true }
                 else if (currentFocus === seek) { togglePlay(); scheduleHide(); return true }
             // YouTube: ▼ — следующее видео, ▲ — предыдущее (как лента в приложении YouTube)
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (!controlsVisible && ytFeed()) { feedNext(); return true } else if (!controlsVisible) { setControls(true); return true }
-            KeyEvent.KEYCODE_DPAD_UP -> if (!controlsVisible && ytFeed()) { feedPrev(); return true } else if (!controlsVisible) { setControls(true); return true }
+            // YouTube: ▼ — панель «Дальше» (очередь и похожие), выбираете сами
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (!controlsVisible && ytFeed()) { showNextPanel(null); return true } else if (!controlsVisible) { setControls(true); return true }
+            KeyEvent.KEYCODE_DPAD_UP -> if (!controlsVisible) { setControls(true); return true }
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO ->
                 if (!controlsVisible) { setControls(true); return true }
             KeyEvent.KEYCODE_BACK -> if (controlsVisible && isTv()) { setControls(false); return true }

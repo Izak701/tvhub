@@ -63,6 +63,8 @@ class PlaybackService : Service() {
         fun onAskQuality() {}
         /** короткое сообщение поверх видео */
         fun onInfo(msg: String) {}
+        /** ролик YouTube досмотрен до конца */
+        fun onYoutubeEnded() { onClosed() }
     }
 
     var listener: Listener? = null
@@ -213,6 +215,13 @@ class PlaybackService : Service() {
 
     fun next() = playIndex(index + 1)
 
+    /** Включить выбранный ролик сразу после текущего (из панели «Дальше»). */
+    fun playNextInserted(uri: String, name: String) {
+        val at = (index + 1).coerceAtMost(items.size)
+        items.add(at, Item(uri, name))
+        playIndex(at)
+    }
+
     /** «Следующее» с наушников: следующий файл, а если его нет — вперёд на 30 с. */
     fun nextOrSkip() {
         if (index < items.lastIndex) next()
@@ -253,7 +262,6 @@ class PlaybackService : Service() {
                         }
                         qualities = q; qualityIdx = preferredQuality(q)
                         startMedia(it, start)
-                        extendYoutube(it)
                         if (qualityMode() == "ask" && q.count { v -> v.url != null || v.maxHeight > 0 } > 1) listener?.onAskQuality()
                     }
                 }.start()
@@ -348,21 +356,6 @@ class PlaybackService : Service() {
         playCurrent(mp.time, keepQuality = true)
     }
 
-    /**
-     * YouTube как в приложении: дошли до последнего ролика очереди — дописываем похожие,
-     * и «дальше» (▼ на пульте, свайп вверх) всегда есть куда листать.
-     */
-    private fun extendYoutube(cur: Item) {
-        if (!YouTube.isYoutube(cur.uri) || index < items.lastIndex) return
-        Thread {
-            val have = items.map { Repo.bare(it.uri) }.toHashSet()
-            val more = YouTube.related(cur.uri).filter { Repo.bare(it.url) !in have }.take(15)
-            if (more.isNotEmpty()) handler.post {
-                if (current()?.uri == cur.uri) { items.addAll(more.map { Item(it.url, it.title) }); listener?.onStateChanged() }
-            }
-        }.start()
-    }
-
     // ---------------- видео «стоит»: картинки нет, время не идёт ----------------
 
     private var stallSince = 0L
@@ -437,7 +430,14 @@ class PlaybackService : Service() {
             MediaPlayer.Event.EndReached -> {
                 markWatched(index)
                 if (index < items.lastIndex) handler.post { index++; playCurrent() }
-                else handler.post { if (listener == null) close() else listener?.onClosed() }
+                else handler.post {
+                    when {
+                        listener == null -> close()
+                        // YouTube закончился — не закрываем, а показываем, что смотреть дальше (выбор за вами)
+                        current()?.uri?.let { u -> YouTube.isYoutube(u) } == true -> listener?.onYoutubeEnded()
+                        else -> listener?.onClosed()
+                    }
+                }
             }
             MediaPlayer.Event.EncounteredError -> listener?.onError("Ошибка воспроизведения")
         }
