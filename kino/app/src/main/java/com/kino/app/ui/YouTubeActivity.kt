@@ -246,6 +246,9 @@ class YouTubeActivity : AppCompatActivity() {
                 }
             }
         }
+        grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) { if (dy > 0) checkMore() }
+        })
         // на телефоне — потянуть ленту вниз, чтобы обновить
         swipe = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this).apply {
             setColorSchemeColors(accent); setProgressBackgroundColorSchemeColor(0xFF232327.toInt())
@@ -362,10 +365,37 @@ class YouTubeActivity : AppCompatActivity() {
                         YouTube.feed(subs.map { it.url }).also { if (it.isNotEmpty()) YtStore.saveFeed(this, it) }.map { Cell.V(it) }
                     }
             }
-            Tab.HOME -> load(emptyText = "Пока нечего показать — подпишитесь на каналы или посмотрите пару роликов") {
-                // вошли в аккаунт — ваши настоящие рекомендации YouTube
-                val acc = if (YtAccount.signedIn()) runCatching { YtAccount.home() }.getOrDefault(emptyList()) else emptyList()
-                (acc.ifEmpty { forYou() }).map { Cell.V(it) }
+            Tab.HOME -> {
+                // лента без конца: долистали вниз — подгружаем следующую порцию
+                val shown = java.util.Collections.synchronizedSet(HashSet<String>())
+                fun uniq(l: List<YouTube.Vid>) = l.filter { shown.add(Repo.bare(it.url)) }.map { Cell.V(it) }
+                var cont: String? = null
+                var seedIdx = 0
+                val next: () -> List<Cell> = {
+                    var out: List<Cell> = emptyList()
+                    // вошли в аккаунт — следующая страница ваших рекомендаций
+                    if (cont != null) runCatching { YtAccount.homePage(cont) }.getOrNull()?.let { p -> cont = p.next; out = uniq(p.items) }
+                    // иначе — похожие на уже показанные ролики, по 3 за раз
+                    var tries = 0
+                    while (out.size < 8 && tries++ < 3) {
+                        val seeds = cells.filterIsInstance<Cell.V>().map { it.v.url }
+                        if (seedIdx >= seeds.size) break
+                        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+                        val got = try {
+                            seeds.drop(seedIdx).take(3).map { u -> pool.submit<List<YouTube.Vid>> { YouTube.related(u) } }
+                                .flatMap { f -> runCatching { f.get(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+                        } finally { pool.shutdownNow() }
+                        seedIdx += 3
+                        out = out + uniq(got.shuffled())
+                    }
+                    out
+                }
+                load(emptyText = "Пока нечего показать — подпишитесь на каналы или посмотрите пару роликов", more = next) {
+                    // вошли в аккаунт — ваши настоящие рекомендации YouTube
+                    val acc = if (YtAccount.signedIn()) runCatching { YtAccount.homePage(null) }.getOrNull() else null
+                    cont = acc?.next
+                    uniq(acc?.items.orEmpty().ifEmpty { forYou() })
+                }
             }
             Tab.LATER -> {
                 set(YtStore.later(this).map { Cell.V(it) }, "Здесь будут ролики, отложенные на потом.\nДолгое нажатие на ролик → «Смотреть позже».")
@@ -492,7 +522,13 @@ class YouTubeActivity : AppCompatActivity() {
         Toast.makeText(this, "Обновляю…", Toast.LENGTH_SHORT).show()
     }
 
+    private fun checkMore() {
+        val lm = grid.layoutManager as? GridLayoutManager ?: return
+        if (more != null && cells.isNotEmpty() && lm.findLastVisibleItemPosition() >= cells.size - 8) loadMore()
+    }
+
     private fun set(list: List<Cell>, emptyText: String) {
+        more = null
         token++
         loading.visibility = View.GONE
         if (::swipe.isInitialized) swipe.isRefreshing = false
@@ -508,7 +544,30 @@ class YouTubeActivity : AppCompatActivity() {
         }
     }
 
-    private fun load(quiet: Boolean = false, emptyText: String = "Ничего не нашлось", f: () -> List<Cell>) {
+    // ---------- подгрузка при прокрутке ----------
+    private var more: (() -> List<Cell>)? = null
+    private var moreBusy = false
+
+    private fun loadMore() {
+        val m = more ?: return
+        if (moreBusy) return
+        moreBusy = true
+        val my = token
+        Thread {
+            val r = runCatching(m).getOrDefault(emptyList())
+            ui.post {
+                moreBusy = false
+                if (my != token || isFinishing || more !== m) return@post
+                if (r.isEmpty()) { more = null; return@post }
+                val start = cells.size
+                cells = cells + r
+                adapter.notifyItemRangeInserted(start, r.size)
+            }
+        }.start()
+    }
+
+    private fun load(quiet: Boolean = false, emptyText: String = "Ничего не нашлось", more: (() -> List<Cell>)? = null, f: () -> List<Cell>) {
+        this.more = null
         val my = ++token
         if (!quiet) { cells = emptyList(); adapter.notifyDataSetChanged(); loading.visibility = View.VISIBLE }
         empty.visibility = View.GONE
@@ -518,7 +577,7 @@ class YouTubeActivity : AppCompatActivity() {
                 if (my != token || isFinishing) return@post
                 loading.visibility = View.GONE
                 swipe.isRefreshing = false
-                r.onSuccess { l -> set(l, emptyText) }
+                r.onSuccess { l -> set(l, emptyText); this.more = more; if (more != null) grid.post { checkMore() } }
                 r.onFailure { e ->
                     if (!quiet) set(emptyList(), "YouTube не ответил: ${e.message ?: e.javaClass.simpleName}\nПроверьте интернет. Если не проходит — обновите Kino: YouTube мог поменять сайт.")
                 }

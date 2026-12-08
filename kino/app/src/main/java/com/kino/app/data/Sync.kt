@@ -279,7 +279,7 @@ object Sync {
     /** Группы настроек, которые переносятся целиком (аккаунты, облако, поиск по сайтам). */
     private val FULL_GROUPS = listOf("tmdb_account", "trakt", "trakt_done", "site_search", "covers")
     /** Ключи общих настроек, которые переносятся (не трогаем имя устройства, его id и роль). */
-    private val SETTINGS_KEYS = listOf("tmdb_key", "tmdb_api", "tmdb_img", "tmdb_lang", "tmdb_auto", "home_rows", "home_order", "yt_player", "yt_subs", "yt_later", "sponsorblock", "yt_history", "focus_color",
+    private val SETTINGS_KEYS = listOf("tmdb_key", "tmdb_api", "tmdb_img", "tmdb_lang", "tmdb_auto", "home_rows", "home_order", "yt_player", "yt_subs", "yt_later", "sponsorblock", "yt_history", "yt_autoplay", "focus_color",
         "block", "webDesktop", "webMode", "autoPlayer", "webAutoHide", "sync_on", "quality", "qualityMode", "ab_level", "ab_lists_on",
         "adListsCustom", "sites")
 

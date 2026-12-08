@@ -196,6 +196,8 @@ object YouTube {
      * Похожие ролики. Только страница ролика, без разбора ссылок на видео: полный разбор (расшифровка
      * подписи) тяжёлый — на слабой приставке несколько таких подряд вешали экран и роняли Kino по памяти.
      */
+    fun videoId(url: String): String? = Regex("""(?:v=|youtu\.be/|shorts/|embed/|youtube:)([\w-]{11})""").find(url)?.groupValues?.get(1)
+
     fun related(url: String): List<Vid> {
         val k = url.trim()
         synchronized(relCache) { relCache[k]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.let { return it.second } }
@@ -209,7 +211,7 @@ object YouTube {
                 .map { vid(it) }
         }.getOrDefault(emptyList()).ifEmpty {
             // новая разметка YouTube (lockupViewModel) экстрактор не понимает — берём со страницы сами
-            val id = Regex("""(?:v=|youtu\.be/|shorts/|embed/|youtube:)([\w-]{11})""").find(k)?.groupValues?.get(1)
+            val id = videoId(k)
             if (id == null) emptyList() else runCatching { YtAccount.related(id) }.getOrDefault(emptyList())
         }
         synchronized(relCache) { relCache[k] = System.currentTimeMillis() to r; if (relCache.size > 40) relCache.remove(relCache.keys.first()) }

@@ -484,7 +484,10 @@ class PlaybackService : Service() {
             MediaPlayer.Event.TimeChanged -> applyPendingStart()
             MediaPlayer.Event.EndReached -> {
                 markWatched(index)
-                if (index < items.lastIndex) handler.post { index++; playCurrent() }
+                // YouTube без автоперехода: не листаем очередь сами — показываем «Дальше», выбор за вами
+                val ytStop = current()?.uri?.let { u -> YouTube.isYoutube(u) } == true && !prefs().getBoolean("yt_autoplay", false)
+                if (ytStop) handler.post { listener?.onYoutubeEnded() ?: close() }
+                else if (index < items.lastIndex) handler.post { index++; playCurrent() }
                 else handler.post {
                     when {
                         listener == null -> close()

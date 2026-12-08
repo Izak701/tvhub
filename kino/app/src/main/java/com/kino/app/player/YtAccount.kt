@@ -34,9 +34,32 @@ object YtAccount {
     private fun call(endpoint: String, body: JSONObject): JSONObject =
         call(endpoint, body, auth() ?: throw IllegalStateException("Войдите в YouTube во встроенном браузере Kino"))
 
-    /** Похожие ролики со страницы просмотра (работает и без входа). */
-    fun related(videoId: String): List<YouTube.Vid> =
-        videos(call("next", JSONObject().put("videoId", videoId), auth())).filter { !it.url.endsWith(videoId) }
+    /** Страница ленты: ролики + метка «показать ещё» (null — дальше нет). */
+    class Page(val items: List<YouTube.Vid>, val next: String?)
+
+    /** Похожие ролики со страницы просмотра (работает и без входа); cont — продолжение списка. */
+    fun relatedPage(videoId: String, cont: String?): Page {
+        val r = call("next", if (cont == null) JSONObject().put("videoId", videoId) else JSONObject().put("continuation", cont), auth())
+        val sec = if (cont == null) r.optJSONObject("contents")?.optJSONObject("twoColumnWatchNextResults")?.optJSONObject("secondaryResults") ?: r else r
+        return Page(videos(sec).filter { !it.url.endsWith(videoId) }, token(sec))
+    }
+
+    fun related(videoId: String): List<YouTube.Vid> = relatedPage(videoId, null).items
+
+    /** Рекомендации аккаунта постранично — как бесконечная лента на YouTube. */
+    fun homePage(cont: String?): Page {
+        val r = call("browse", if (cont == null) JSONObject().put("browseId", "FEwhat_to_watch") else JSONObject().put("continuation", cont))
+        return Page(videos(r), token(r))
+    }
+
+    private fun token(o: Any?): String? {
+        var t: String? = null
+        walk(o) { k, x ->
+            if (k == "continuationItemRenderer") x.optJSONObject("continuationEndpoint")?.optJSONObject("continuationCommand")
+                ?.optString("token")?.takeIf { it.isNotBlank() }?.let { t = it }
+        }
+        return t
+    }
 
     private fun call(endpoint: String, body: JSONObject, a: String?): JSONObject {
         body.put("context", JSONObject().put("client", JSONObject()
@@ -64,7 +87,7 @@ object YtAccount {
     // ---------- рекомендации и подписки ----------
 
     /** Ваша «Главная» на YouTube — те самые рекомендации. */
-    fun home(): List<YouTube.Vid> = videos(call("browse", JSONObject().put("browseId", "FEwhat_to_watch")))
+    fun home(): List<YouTube.Vid> = homePage(null).items
 
     /** Новое в подписках прямо с YouTube. */
     fun subsFeed(): List<YouTube.Vid> = videos(call("browse", JSONObject().put("browseId", "FEsubscriptions")))

@@ -733,7 +733,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         btn("↻ Сначала") { hideNextPanel(); s.playIndex(s.index) }
         btn("✕ Закрыть") { hideNextPanel() }
         btn("⏏ Выйти") { finish() }
-        box.addView(btns)
+        fun apLabel() = "Автопереход: " + if (prefs().getBoolean("yt_autoplay", false)) "вкл" else "выкл"
+        lateinit var apBtn: android.widget.TextView
+        apBtn = btn(apLabel()) {
+            prefs().edit().putBoolean("yt_autoplay", !prefs().getBoolean("yt_autoplay", false)).apply()
+            apBtn.text = apLabel()
+        }
+        box.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(btns) })
         // смахнуть вниз — закрыть
         var y0 = 0f
         box.setOnTouchListener { _, e ->
@@ -756,19 +762,49 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (cards.isNotEmpty()) rv.post { focusPanel() } else btns.post { btns.getChildAt(0)?.requestFocus() }
         // похожие ролики
         val cur = s.current()?.uri ?: return
-        Thread {
-            val have = s.items.map { com.kino.app.data.Repo.bare(it.uri) }.toHashSet()
-            val rel = com.kino.app.player.YouTube.related(cur).filter { com.kino.app.data.Repo.bare(it.url) !in have }
-            runOnUiThread {
-                if (nextPanel !== scrim) return@runOnUiThread
-                val start = cards.size
-                rel.forEach { v -> cards += Card(v.url, v.title, listOf(v.channel, if (v.duration > 0) fmt(v.duration * 1000) else "").filter { it.isNotBlank() }.joinToString(" · "), v.thumb, -1) }
-                adapter.notifyItemRangeInserted(start, rel.size)
-                empty.text = "Похожих не нашлось"
-                empty.visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
-                if (start == 0 && cards.isNotEmpty()) rv.post { focusPanel() }
+        // похожие — порциями: долистали до конца ряда — подгружаем ещё (как бесконечная лента YouTube)
+        val have = java.util.Collections.synchronizedSet(s.items.map { com.kino.app.data.Repo.bare(it.uri) }.toHashSet())
+        val vid = com.kino.app.player.YouTube.videoId(cur)
+        var cont: String? = null
+        var seedIdx = 0
+        var busy = false
+        var first = true
+        fun loadMore() {
+            if (busy) return
+            busy = true
+            val isFirst = first; first = false
+            val c0 = cont
+            val seeds = cards.filter { it.queueIdx < 0 }.map { it.uri }
+            Thread {
+                var nextCont: String? = null
+                var list: List<com.kino.app.player.YouTube.Vid> = emptyList()
+                if (vid != null && (isFirst || c0 != null)) runCatching { com.kino.app.player.YtAccount.relatedPage(vid, c0) }.getOrNull()?.let { list = it.items; nextCont = it.next }
+                if (isFirst && list.isEmpty()) list = com.kino.app.player.YouTube.related(cur)
+                // продолжения нет — берём похожие на уже показанные ролики
+                var tries = 0
+                while (list.none { com.kino.app.data.Repo.bare(it.url) !in have } && seedIdx < seeds.size && tries++ < 3)
+                    list = com.kino.app.player.YouTube.related(seeds[seedIdx++])
+                val rel = list.filter { have.add(com.kino.app.data.Repo.bare(it.url)) }
+                runOnUiThread {
+                    busy = false
+                    if (nextPanel !== scrim) return@runOnUiThread
+                    cont = nextCont
+                    val start = cards.size
+                    rel.forEach { v -> cards += Card(v.url, v.title, listOf(v.channel, if (v.duration > 0) fmt(v.duration * 1000) else "").filter { it.isNotBlank() }.joinToString(" · "), v.thumb, -1) }
+                    adapter.notifyItemRangeInserted(start, rel.size)
+                    empty.text = "Похожих не нашлось"
+                    empty.visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+                    if (start == 0 && cards.isNotEmpty()) rv.post { focusPanel() }
+                }
+            }.start()
+        }
+        rv.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+            override fun onScrolled(r: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+                val lm = r.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+                if (lm.findLastVisibleItemPosition() >= cards.size - 4) loadMore()
             }
-        }.start()
+        })
+        loadMore()
     }
 
     private class CardHolder(v: android.view.View, val img: android.widget.ImageView,
@@ -1344,6 +1380,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             add(MItem(R.drawable.ic_play, "Играть в фоне", toggle = bg) {
                 prefs().edit().putBoolean("bg", !bg).apply(); info(if (!bg) "Будет играть в фоне" else "В фоне — пауза") })
             add(MItem(R.drawable.ic_history, "Таймер сна", sleepLabel ?: "выкл") { sleepMenu() })
+            if (com.kino.app.player.YouTube.isYoutube(it.uri)) {
+                val ap = prefs().getBoolean("yt_autoplay", false)
+                add(MItem(R.drawable.ic_skip_next, "Автопереход к следующему", toggle = ap) {
+                    prefs().edit().putBoolean("yt_autoplay", !ap).apply()
+                    info(if (!ap) "Следующий ролик включится сам" else "После ролика — выбор «Дальше»") })
+            }
         }
         sections += "Субтитры" to listOf(
             MItem(R.drawable.ic_subtitles, "Сдвиг по времени") { subDelayMenu() },

@@ -252,6 +252,10 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 "SponsorBlock, как в SmartTube: спонсоры, самореклама, «подпишитесь», заставки", prefs.getBoolean("sponsorblock", true)) {
                 prefs.edit().putBoolean("sponsorblock", it).apply()
             }
+            switchRow(this, R.drawable.ic_play, cBlue, "YouTube: автопереход к следующему",
+                "Выкл — после ролика появится «Дальше», и вы выберете сами", prefs.getBoolean("yt_autoplay", false)) {
+                prefs.edit().putBoolean("yt_autoplay", it).apply()
+            }
             switchRow(this, R.drawable.ic_history, cBlue, "YouTube: история в аккаунте",
                 "Просмотренное в Kino появляется в истории YouTube (если вы вошли на youtube.com в браузере Kino)", prefs.getBoolean("yt_history", true)) {
                 prefs.edit().putBoolean("yt_history", it).apply()
