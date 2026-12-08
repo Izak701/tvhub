@@ -43,21 +43,8 @@ class TvMainActivity : AppCompatActivity() {
     private lateinit var heroMeta: TextView
     private lateinit var heroText: TextView
     private lateinit var rail: LinearLayout
-    private val railLabels = mutableListOf<TextView>()
     private var shownKey: String? = null
     private var pendingHero: Runnable? = null
-
-    private data class Nav(val id: String, val label: String, val icon: Int)
-    private val nav = listOf(
-        Nav("home", "Главная", R.drawable.ic_home),
-        Nav("search", "Поиск", R.drawable.ic_search),
-        Nav("url", "Открыть ссылку", R.drawable.ic_link),
-        Nav("files", "Файлы", R.drawable.ic_folder),
-        Nav("recent", "История", R.drawable.ic_history),
-        Nav("catalog", "Каталог", R.drawable.ic_movie),
-        Nav("bookmarks", "Закладки", R.drawable.ic_bookmark),
-        Nav("more", "Настройки", R.drawable.ic_menu)
-    )
 
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
 
@@ -135,56 +122,14 @@ class TvMainActivity : AppCompatActivity() {
     // ---------------- меню слева ----------------
 
     private fun buildRail(): LinearLayout {
-        val r = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14f), dp(24f), dp(10f), dp(24f))
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xF00E0E10.toInt(), 0x000E0E10))
+        val r = TvRail(this, "home") { id ->
+            when (id) {
+                "home" -> home.focusFirst()
+                else -> HomeActions.action(this, id) { home.refresh() }
+            }
         }
-        r.addView(TextView(this).apply {
-            // значок профиля: нажмите, чтобы сменить, кто смотрит
-            text = com.kino.app.data.Profiles.current().emoji; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; textSize = 22f; gravity = Gravity.CENTER
-            isFocusable = true; isClickable = true
-            setOnClickListener { com.kino.app.ui.ProfileUi.switchDialog(this@TvMainActivity) { text = com.kino.app.data.Profiles.current().emoji; home.refresh() } }
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFFFF3D6E.toInt(), 0xFFB721FF.toInt())).apply { cornerRadius = dp(12f).toFloat() }
-        }, LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { bottomMargin = dp(26f); leftMargin = dp(4f) })
-        nav.forEach { n ->
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12f), dp(10f), dp(16f), dp(10f))
-                isFocusable = true; isClickable = true
-                background = android.graphics.drawable.StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { cornerRadius = dp(26f).toFloat(); setColor(Color.WHITE) })
-                    addState(intArrayOf(), GradientDrawable().apply { cornerRadius = dp(26f).toFloat(); setColor(Color.TRANSPARENT) })
-                }
-            }
-            val ic = ImageView(this).apply { setImageResource(n.icon); setColorFilter(0xFFB8B8C0.toInt()) }
-            val lb = TextView(this).apply {
-                text = n.label; textSize = 16f; setTextColor(0xFFE8E8EC.toInt()); typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(14f), 0, 0, 0); visibility = View.GONE; maxLines = 1
-            }
-            railLabels += lb
-            item.addView(ic, LinearLayout.LayoutParams(dp(24f), dp(24f)))
-            item.addView(lb)
-            item.setOnFocusChangeListener { _, f ->
-                ic.setColorFilter(if (f) Color.BLACK else 0xFFB8B8C0.toInt())
-                lb.setTextColor(if (f) Color.BLACK else 0xFFE8E8EC.toInt())
-                handler.post { setRailOpen(rail.findFocus() != null) }
-            }
-            item.setOnClickListener {
-                when (n.id) {
-                    "home" -> home.focusFirst()
-                    else -> HomeActions.action(this, n.id) { home.refresh() }
-                }
-            }
-            r.addView(item, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6f) })
-        }
-        return r
-    }
-
-    private fun setRailOpen(open: Boolean) {
-        railLabels.forEach { it.visibility = if (open) View.VISIBLE else View.GONE }
-        rail.setBackgroundColor(if (open) 0xF2141418.toInt() else Color.TRANSPARENT)
-        if (!open) rail.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xF00E0E10.toInt(), 0x000E0E10))
+        r.onProfileChanged = { home.refresh() }
+        return r.view
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

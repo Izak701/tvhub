@@ -274,15 +274,6 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                             .putExtra("tab", "main").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
                     }.show()
             }
-            if (com.kino.app.ui.isTv(ctx)) {
-                val right = com.kino.app.ui.UiMode.railRight(ctx)
-                row(this, R.drawable.ic_menu, cBlue, "Меню на телевизоре", if (right) "Справа" else "Слева").view.setOnClickListener {
-                    MaterialAlertDialogBuilder(ctx).setTitle("Меню на телевизоре")
-                        .setSingleChoiceItems(arrayOf("Слева", "Справа"), if (right) 1 else 0) { d, w ->
-                            d.dismiss(); com.kino.app.ui.UiMode.setRailRight(ctx, w == 1); activity?.recreate()
-                        }.show()
-                }
-            }
             if (!com.kino.app.data.Tmdb.hasKey(ctx)) row(this, R.drawable.ic_info, cBlue, "Новинки полнее с ключом TMDB",
                 "Без ключа — открытые топы iTunes и Shikimori: свежих фильмов там мало, названия бывают на английском", clickable = false)
         }
