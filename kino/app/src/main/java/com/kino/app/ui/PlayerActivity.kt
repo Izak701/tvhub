@@ -608,6 +608,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     // ---------------- YouTube: панель «Дальше» ----------------
 
     private var nextPanel: android.view.View? = null
+    private var nextBtns: android.view.ViewGroup? = null
     private var nextRv: androidx.recyclerview.widget.RecyclerView? = null
 
     /** Фокус на карточку панели «Дальше» (◀ ▶ ОК выбирают ролик, а не перематывают видео). */
@@ -615,8 +616,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val rv = nextRv ?: return false
         val lm = rv.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
         val first = lm?.findFirstVisibleItemPosition()?.takeIf { it >= 0 } ?: 0
-        return rv.findViewHolderForAdapterPosition(first)?.itemView?.requestFocus() ?: rv.getChildAt(0)?.requestFocus() ?: false
+        return rv.findViewHolderForAdapterPosition(first)?.itemView?.requestFocus() ?: rv.getChildAt(0)?.requestFocus()
+            ?: nextBtns?.getChildAt(0)?.requestFocus() ?: false
     }
+
+    private fun inBtns(v: android.view.View?): Boolean { var x = v; while (x != null) { if (x === nextBtns) return true; x = x.parent as? android.view.View }; return false }
 
     private fun inPanel(v: android.view.View?): Boolean {
         var x: android.view.View? = v
@@ -624,7 +628,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return false
     }
 
-    override fun onYoutubeEnded() = showNextPanel("Видео закончилось — что смотрим дальше?")
+    override fun onYoutubeEnded() { buffering(false); showNextPanel("Видео закончилось — что смотрим дальше?") }
 
     /** Очередь и похожие ролики карточками — вы выбираете, ничего не включается само. */
     private fun showNextPanel(title: String?) {
@@ -714,6 +718,28 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
         }
         box.addView(empty)
+        // кнопки — чтобы из панели всегда был выход, даже если похожих нет
+        val btns = android.widget.LinearLayout(c).apply { orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(0, px(10f), 0, 0) }
+        fun btn(t: String, act: () -> Unit) = android.widget.TextView(c).apply {
+            text = t; setTextColor(android.graphics.Color.WHITE); textSize = 15f
+            setPadding(px(18f), px(10f), px(18f), px(10f))
+            isFocusable = true; isClickable = true
+            val bg = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(20f).toFloat(); setColor(0x33FFFFFF) }
+            background = bg
+            setOnFocusChangeListener { _, f -> bg.setColor(if (f) accent else 0x33FFFFFF) }
+            setOnClickListener { act() }
+            btns.addView(this, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10f) })
+        }
+        btn("↻ Сначала") { hideNextPanel(); s.playIndex(s.index) }
+        btn("✕ Закрыть") { hideNextPanel() }
+        btn("⏏ Выйти") { finish() }
+        fun apLabel() = "Автопереход: " + if (prefs().getBoolean("yt_autoplay", false)) "вкл" else "выкл"
+        lateinit var apBtn: android.widget.TextView
+        apBtn = btn(apLabel()) {
+            prefs().edit().putBoolean("yt_autoplay", !prefs().getBoolean("yt_autoplay", false)).apply()
+            apBtn.text = apLabel()
+        }
+        box.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(btns) })
         // смахнуть вниз — закрыть
         var y0 = 0f
         box.setOnTouchListener { _, e ->
@@ -724,27 +750,61 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             true
         }
         val root = findViewById<android.view.ViewGroup>(android.R.id.content)
-        root.addView(box, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
-        box.translationY = px(80f).toFloat(); box.alpha = 0f
-        box.animate().translationY(0f).alpha(1f).setDuration(180).start()
-        nextPanel = box; nextRv = rv
+        // подложка на весь экран: касание мимо панели закрывает её (видео под ней не реагирует)
+        val scrim = android.widget.FrameLayout(c).apply { isClickable = true; setOnClickListener { hideNextPanel() } }
+        scrim.addView(box, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
+        root.addView(scrim, android.widget.FrameLayout.LayoutParams(-1, -1))
+        box.translationY = px(80f).toFloat(); scrim.alpha = 0f
+        box.animate().translationY(0f).setDuration(180).start()
+        scrim.animate().alpha(1f).setDuration(180).start()
+        nextPanel = scrim; nextRv = rv; nextBtns = btns
         rv.isFocusable = false; rv.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
-        if (cards.isNotEmpty()) rv.post { focusPanel() }
+        if (cards.isNotEmpty()) rv.post { focusPanel() } else btns.post { btns.getChildAt(0)?.requestFocus() }
         // похожие ролики
         val cur = s.current()?.uri ?: return
-        Thread {
-            val have = s.items.map { com.kino.app.data.Repo.bare(it.uri) }.toHashSet()
-            val rel = com.kino.app.player.YouTube.related(cur).filter { com.kino.app.data.Repo.bare(it.url) !in have }
-            runOnUiThread {
-                if (nextPanel !== box) return@runOnUiThread
-                val start = cards.size
-                rel.forEach { v -> cards += Card(v.url, v.title, listOf(v.channel, if (v.duration > 0) fmt(v.duration * 1000) else "").filter { it.isNotBlank() }.joinToString(" · "), v.thumb, -1) }
-                adapter.notifyItemRangeInserted(start, rel.size)
-                empty.text = "Похожих не нашлось"
-                empty.visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
-                if (start == 0 && cards.isNotEmpty()) rv.post { focusPanel() }
+        // похожие — порциями: долистали до конца ряда — подгружаем ещё (как бесконечная лента YouTube)
+        val have = java.util.Collections.synchronizedSet(s.items.map { com.kino.app.data.Repo.bare(it.uri) }.toHashSet())
+        val vid = com.kino.app.player.YouTube.videoId(cur)
+        var cont: String? = null
+        var seedIdx = 0
+        var busy = false
+        var first = true
+        fun loadMore() {
+            if (busy) return
+            busy = true
+            val isFirst = first; first = false
+            val c0 = cont
+            val seeds = cards.filter { it.queueIdx < 0 }.map { it.uri }
+            Thread {
+                var nextCont: String? = null
+                var list: List<com.kino.app.player.YouTube.Vid> = emptyList()
+                if (vid != null && (isFirst || c0 != null)) runCatching { com.kino.app.player.YtAccount.relatedPage(vid, c0) }.getOrNull()?.let { list = it.items; nextCont = it.next }
+                if (isFirst && list.isEmpty()) list = com.kino.app.player.YouTube.related(cur)
+                // продолжения нет — берём похожие на уже показанные ролики
+                var tries = 0
+                while (list.none { com.kino.app.data.Repo.bare(it.url) !in have } && seedIdx < seeds.size && tries++ < 3)
+                    list = com.kino.app.player.YouTube.related(seeds[seedIdx++])
+                val rel = list.filter { have.add(com.kino.app.data.Repo.bare(it.url)) }
+                runOnUiThread {
+                    busy = false
+                    if (nextPanel !== scrim) return@runOnUiThread
+                    cont = nextCont
+                    val start = cards.size
+                    rel.forEach { v -> cards += Card(v.url, v.title, listOf(v.channel, if (v.duration > 0) fmt(v.duration * 1000) else "").filter { it.isNotBlank() }.joinToString(" · "), v.thumb, -1) }
+                    adapter.notifyItemRangeInserted(start, rel.size)
+                    empty.text = "Похожих не нашлось"
+                    empty.visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+                    if (start == 0 && cards.isNotEmpty()) rv.post { focusPanel() }
+                }
+            }.start()
+        }
+        rv.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+            override fun onScrolled(r: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+                val lm = r.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+                if (lm.findLastVisibleItemPosition() >= cards.size - 4) loadMore()
             }
-        }.start()
+        })
+        loadMore()
     }
 
     private class CardHolder(v: android.view.View, val img: android.widget.ImageView,
@@ -753,7 +813,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun hideNextPanel() {
         val p = nextPanel ?: return
-        nextPanel = null; nextRv = null
+        nextPanel = null; nextRv = null; nextBtns = null
         p.animate().translationY(p.height.toFloat() / 3).alpha(0f).setDuration(150).withEndAction { (p.parent as? android.view.ViewGroup)?.removeView(p) }.start()
     }
 
@@ -1118,6 +1178,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (event.action == KeyEvent.ACTION_DOWN) focusPanel()
             return true
         }
+        // со строки кнопок вверх — к карточкам (если они есть), а не закрытие
+        if (nextPanel != null && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && inBtns(currentFocus) && (nextRv?.childCount ?: 0) > 0)
+            return super.dispatchKeyEvent(event)
         if (nextPanel != null && event.action == KeyEvent.ACTION_UP &&
             (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) { hideNextPanel(); return true }
         if (nextPanel != null && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) return true
@@ -1317,6 +1380,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             add(MItem(R.drawable.ic_play, "Играть в фоне", toggle = bg) {
                 prefs().edit().putBoolean("bg", !bg).apply(); info(if (!bg) "Будет играть в фоне" else "В фоне — пауза") })
             add(MItem(R.drawable.ic_history, "Таймер сна", sleepLabel ?: "выкл") { sleepMenu() })
+            if (com.kino.app.player.YouTube.isYoutube(it.uri)) {
+                val ap = prefs().getBoolean("yt_autoplay", false)
+                add(MItem(R.drawable.ic_skip_next, "Автопереход к следующему", toggle = ap) {
+                    prefs().edit().putBoolean("yt_autoplay", !ap).apply()
+                    info(if (!ap) "Следующий ролик включится сам" else "После ролика — выбор «Дальше»") })
+            }
         }
         sections += "Субтитры" to listOf(
             MItem(R.drawable.ic_subtitles, "Сдвиг по времени") { subDelayMenu() },

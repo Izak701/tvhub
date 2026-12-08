@@ -165,42 +165,58 @@ class YouTubeActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val accent = ContextCompat.getColor(this, R.color.accent)
-        // слева — меню разделов (как в Kino), справа — поиск и ролики
+        // ТВ: слева — меню разделов (как в Kino); телефон: разделы внизу, как в приложении YouTube
         val outer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (tv) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setBackgroundColor(ContextCompat.getColor(this@YouTubeActivity, R.color.bg))
         }
-        val railW = px(if (tv) 210f else 78f)
-        tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0x0DFFFFFF)
-            setPadding(px(if (tv) 14f else 6f), px(if (tv) 22f else 12f), px(if (tv) 14f else 6f), px(12f))
+        val railW = if (tv) px(210f) else 0
+        if (tv) {
+            tabs = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(0x0DFFFFFF)
+                setPadding(px(14f), px(22f), px(14f), px(12f))
+            }
+            tabs.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                setPadding(px(10f), 0, 0, px(18f))
+                addView(ImageView(this@YouTubeActivity).apply { setImageResource(R.drawable.ic_youtube) }, LinearLayout.LayoutParams(px(32f), px(32f)))
+                addView(TextView(this@YouTubeActivity).apply {
+                    text = "YouTube"; textSize = 20f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setPadding(px(10f), 0, 0, 0)
+                })
+            }, LinearLayout.LayoutParams(-1, -2))
+            tabs.addView(railItem(R.drawable.ic_search, "Поиск") { search.requestFocus(); showKeyboard() })
+            for (t in Tab.values()) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
+            tabs.addView(railItem(R.drawable.ic_refresh, "Обновить") { refresh() })
+            tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // аккаунт — внизу меню
+            accountItem = railItem(R.drawable.ic_key, "Войти") { accountMenu() }
+            tabs.addView(accountItem)
+            outer.addView(android.widget.ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(tabs) },
+                LinearLayout.LayoutParams(railW, -1))
+        } else {
+            // нижняя панель: разделы + аккаунт; обновить — потянуть ленту вниз, поиск — строка сверху
+            tabs = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setBackgroundColor(0xFF161618.toInt())
+                setPadding(px(2f), px(4f), px(2f), px(4f))
+            }
+            fun bottom(v: LinearLayout) = v.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(1f); marginEnd = px(1f) }; tabs.addView(it) }
+            for (t in Tab.values()) bottom(railItem(t.icon, if (t == Tab.LATER) "Позже" else t.title) { show(t) }).also { railTabs += t to it }
+            accountItem = bottom(railItem(R.drawable.ic_key, "Войти") { accountMenu() })
         }
-        tabs.addView(LinearLayout(this).apply {
-            orientation = if (tv) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL or (if (tv) Gravity.START else Gravity.CENTER_HORIZONTAL)
-            setPadding(px(if (tv) 10f else 0f), 0, 0, px(if (tv) 18f else 12f))
-            addView(ImageView(this@YouTubeActivity).apply { setImageResource(R.drawable.ic_youtube) }, LinearLayout.LayoutParams(px(32f), px(32f)))
-            if (tv) addView(TextView(this@YouTubeActivity).apply {
-                text = "YouTube"; textSize = 20f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setPadding(px(10f), 0, 0, 0)
-            })
-        }, LinearLayout.LayoutParams(-1, -2))
-        tabs.addView(railItem(R.drawable.ic_search, "Поиск") { search.requestFocus(); showKeyboard() })
-        for (t in Tab.values()) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
-        tabs.addView(railItem(R.drawable.ic_refresh, "Обновить") { refresh() })
-        tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // аккаунт — внизу меню
-        accountItem = railItem(R.drawable.ic_key, "Войти") { accountMenu() }
-        tabs.addView(accountItem)
-        outer.addView(android.widget.ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(tabs) },
-            LinearLayout.LayoutParams(railW, -1))
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val side = px(if (tv) 28f else 10f)
             setPadding(side, px(if (tv) 22f else 10f), side, 0)
         }
-        outer.addView(root, LinearLayout.LayoutParams(0, -1, 1f))
+        if (tv) outer.addView(root, LinearLayout.LayoutParams(0, -1, 1f))
+        else {
+            outer.addView(root, LinearLayout.LayoutParams(-1, 0, 1f))
+            outer.addView(View(this).apply { setBackgroundColor(0x1AFFFFFF) }, LinearLayout.LayoutParams(-1, px(1f)))
+            outer.addView(tabs, LinearLayout.LayoutParams(-1, -2))
+        }
         // поиск сверху
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         search = EditText(this).apply {
@@ -246,6 +262,9 @@ class YouTubeActivity : AppCompatActivity() {
                 }
             }
         }
+        grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) { if (dy > 0) checkMore() }
+        })
         // на телефоне — потянуть ленту вниз, чтобы обновить
         swipe = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this).apply {
             setColorSchemeColors(accent); setProgressBackgroundColorSchemeColor(0xFF232327.toInt())
@@ -362,10 +381,37 @@ class YouTubeActivity : AppCompatActivity() {
                         YouTube.feed(subs.map { it.url }).also { if (it.isNotEmpty()) YtStore.saveFeed(this, it) }.map { Cell.V(it) }
                     }
             }
-            Tab.HOME -> load(emptyText = "Пока нечего показать — подпишитесь на каналы или посмотрите пару роликов") {
-                // вошли в аккаунт — ваши настоящие рекомендации YouTube
-                val acc = if (YtAccount.signedIn()) runCatching { YtAccount.home() }.getOrDefault(emptyList()) else emptyList()
-                (acc.ifEmpty { forYou() }).map { Cell.V(it) }
+            Tab.HOME -> {
+                // лента без конца: долистали вниз — подгружаем следующую порцию
+                val shown = java.util.Collections.synchronizedSet(HashSet<String>())
+                fun uniq(l: List<YouTube.Vid>) = l.filter { shown.add(Repo.bare(it.url)) }.map { Cell.V(it) }
+                var cont: String? = null
+                var seedIdx = 0
+                val next: () -> List<Cell> = {
+                    var out: List<Cell> = emptyList()
+                    // вошли в аккаунт — следующая страница ваших рекомендаций
+                    if (cont != null) runCatching { YtAccount.homePage(cont) }.getOrNull()?.let { p -> cont = p.next; out = uniq(p.items) }
+                    // иначе — похожие на уже показанные ролики, по 3 за раз
+                    var tries = 0
+                    while (out.size < 8 && tries++ < 3) {
+                        val seeds = cells.filterIsInstance<Cell.V>().map { it.v.url }
+                        if (seedIdx >= seeds.size) break
+                        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+                        val got = try {
+                            seeds.drop(seedIdx).take(3).map { u -> pool.submit<List<YouTube.Vid>> { YouTube.related(u) } }
+                                .flatMap { f -> runCatching { f.get(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+                        } finally { pool.shutdownNow() }
+                        seedIdx += 3
+                        out = out + uniq(got.shuffled())
+                    }
+                    out
+                }
+                load(emptyText = "Пока нечего показать — подпишитесь на каналы или посмотрите пару роликов", more = next) {
+                    // вошли в аккаунт — ваши настоящие рекомендации YouTube
+                    val acc = if (YtAccount.signedIn()) runCatching { YtAccount.homePage(null) }.getOrNull() else null
+                    cont = acc?.next
+                    uniq(acc?.items.orEmpty().ifEmpty { forYou() })
+                }
             }
             Tab.LATER -> {
                 set(YtStore.later(this).map { Cell.V(it) }, "Здесь будут ролики, отложенные на потом.\nДолгое нажатие на ролик → «Смотреть позже».")
@@ -492,7 +538,13 @@ class YouTubeActivity : AppCompatActivity() {
         Toast.makeText(this, "Обновляю…", Toast.LENGTH_SHORT).show()
     }
 
+    private fun checkMore() {
+        val lm = grid.layoutManager as? GridLayoutManager ?: return
+        if (more != null && cells.isNotEmpty() && lm.findLastVisibleItemPosition() >= cells.size - 8) loadMore()
+    }
+
     private fun set(list: List<Cell>, emptyText: String) {
+        more = null
         token++
         loading.visibility = View.GONE
         if (::swipe.isInitialized) swipe.isRefreshing = false
@@ -508,7 +560,30 @@ class YouTubeActivity : AppCompatActivity() {
         }
     }
 
-    private fun load(quiet: Boolean = false, emptyText: String = "Ничего не нашлось", f: () -> List<Cell>) {
+    // ---------- подгрузка при прокрутке ----------
+    private var more: (() -> List<Cell>)? = null
+    private var moreBusy = false
+
+    private fun loadMore() {
+        val m = more ?: return
+        if (moreBusy) return
+        moreBusy = true
+        val my = token
+        Thread {
+            val r = runCatching(m).getOrDefault(emptyList())
+            ui.post {
+                moreBusy = false
+                if (my != token || isFinishing || more !== m) return@post
+                if (r.isEmpty()) { more = null; return@post }
+                val start = cells.size
+                cells = cells + r
+                adapter.notifyItemRangeInserted(start, r.size)
+            }
+        }.start()
+    }
+
+    private fun load(quiet: Boolean = false, emptyText: String = "Ничего не нашлось", more: (() -> List<Cell>)? = null, f: () -> List<Cell>) {
+        this.more = null
         val my = ++token
         if (!quiet) { cells = emptyList(); adapter.notifyDataSetChanged(); loading.visibility = View.VISIBLE }
         empty.visibility = View.GONE
@@ -518,7 +593,7 @@ class YouTubeActivity : AppCompatActivity() {
                 if (my != token || isFinishing) return@post
                 loading.visibility = View.GONE
                 swipe.isRefreshing = false
-                r.onSuccess { l -> set(l, emptyText) }
+                r.onSuccess { l -> set(l, emptyText); this.more = more; if (more != null) grid.post { checkMore() } }
                 r.onFailure { e ->
                     if (!quiet) set(emptyList(), "YouTube не ответил: ${e.message ?: e.javaClass.simpleName}\nПроверьте интернет. Если не проходит — обновите Kino: YouTube мог поменять сайт.")
                 }
@@ -795,14 +870,14 @@ class YouTubeActivity : AppCompatActivity() {
     private fun railItem(icon: Int, label: String, click: () -> Unit) = LinearLayout(this).apply {
         orientation = if (tv) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         gravity = if (tv) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
-        setPadding(px(if (tv) 14f else 4f), px(if (tv) 11f else 9f), px(if (tv) 14f else 4f), px(if (tv) 11f else 9f))
+        setPadding(px(if (tv) 14f else 2f), px(if (tv) 11f else 6f), px(if (tv) 14f else 2f), px(if (tv) 11f else 6f))
         isFocusable = true; isClickable = true
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4f) }
         addView(ImageView(this@YouTubeActivity).apply { setImageResource(icon); setColorFilter(Color.WHITE) },
             LinearLayout.LayoutParams(px(if (tv) 24f else 24f), px(if (tv) 24f else 24f)))
         addView(TextView(this@YouTubeActivity).apply {
             text = label; setTextColor(0xDDFFFFFF.toInt())
-            textSize = if (tv) 16f else 10.5f; maxLines = if (tv) 1 else 2; gravity = if (tv) Gravity.START else Gravity.CENTER
+            textSize = if (tv) 16f else 10.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = if (tv) Gravity.START else Gravity.CENTER
             setPadding(if (tv) px(14f) else 0, if (tv) 0 else px(4f), 0, 0)
         })
         setOnClickListener { click() }
