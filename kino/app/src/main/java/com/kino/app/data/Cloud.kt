@@ -154,6 +154,7 @@ object Cloud {
         o.optJSONArray("recent")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { parts += "r|" + it.optString("u") + "|" + it.optLong("t") } }
         o.optJSONArray("titles")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { parts += "t|" + it.optString("id") + "|" + it.toString().hashCode() } }
         o.optJSONArray("sites")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { parts += "s|" + it.optString("u") } }
+        o.optJSONObject("sites_del")?.let { d -> d.keys().forEach { k -> parts += "sd|$k|" + d.optLong(k) } }
         o.optJSONObject("deleted")?.let { d -> d.keys().forEach { k -> parts += "d|$k|" + d.optLong(k) } }
         return parts.sorted().joinToString("\n").hashCode().toString()
     }

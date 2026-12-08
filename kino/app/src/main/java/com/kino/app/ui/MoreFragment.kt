@@ -109,114 +109,6 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
         })
         statsCard(r)
 
-        // ---------- реклама ----------
-        section(r, "Защита от рекламы")
-        group(r).apply {
-            switchRow(this, R.drawable.ic_shield, cRed, "Блокировать рекламу",
-                "Баннеры, всплывающие окна, видеореклама", prefs.getBoolean("block", true)) {
-                prefs.edit().putBoolean("block", it).apply()
-            }
-            levelPicker(this)
-            val upd = row(this, R.drawable.ic_refresh, cBlue, "Обновить фильтры", filtersInfo())
-            upd.view.setOnClickListener { updateFilters(upd.sub) }
-            switchRow(this, R.drawable.ic_casino, cOrange, "Прятать казино и ставки",
-                "Баннеры букмекеров и онлайн-казино", AdBlock.layer(AdBlock.L_GAMBLING)) { AdBlock.setLayer(AdBlock.L_GAMBLING, it) }
-            switchRow(this, R.drawable.ic_block, cPurple, "Не пускать на чужие сайты",
-                "Рекламные переходы с открытой страницы", AdBlock.layer(AdBlock.L_REDIRECT)) { AdBlock.setLayer(AdBlock.L_REDIRECT, it) }
-        }
-
-        // ---------- сайты ----------
-        section(r, "Сайты")
-        group(r).apply {
-            val modes = listOf("orig" to "Оригинал", "dark" to "Тёмная тема", "app" to "Как в Kino", "video" to "Только видео")
-            fun cur() = modes.indexOfFirst { it.first == prefs.getString("webMode", "app") }.coerceAtLeast(0)
-            val m = row(this, R.drawable.ic_palette, cBlue, "Вид сайтов", modes[cur()].second)
-            m.view.setOnClickListener {
-                MaterialAlertDialogBuilder(ctx).setTitle("Вид сайтов")
-                    .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), cur()) { d, w ->
-                        prefs.edit().putString("webMode", modes[w].first).apply(); m.sub.text = modes[w].second; d.dismiss()
-                    }.show()
-            }
-        }
-
-        // ---------- домашний кинотеатр ----------
-        section(r, "Домашний кинотеатр")
-        group(r).apply {
-            row(this, R.drawable.ic_people, cYellow, "Смотреть вместе", "Подключиться к другому устройству с Kino в этой сети: то же видео, общая пауза")
-                .view.setOnClickListener {
-                    say("Ищу…")
-                    com.kino.app.player.Together.discover { hosts ->
-                        if (!isAdded) return@discover
-                        if (hosts.isEmpty()) {
-                            MaterialAlertDialogBuilder(ctx).setTitle("Никого не нашёл")
-                                .setMessage("На другом устройстве откройте видео в Kino → ⋮ → «Смотреть вместе…» → «Пригласить». Оба устройства должны быть в одной сети Wi‑Fi.")
-                                .setPositiveButton("ОК", null).show()
-                            return@discover
-                        }
-                        MaterialAlertDialogBuilder(ctx).setTitle("Присоединиться")
-                            .setItems(hosts.map { "${it.name} · ${it.title}" }.toTypedArray()) { _, w ->
-                                startActivity(android.content.Intent(ctx, PlayerActivity::class.java)
-                                    .putStringArrayListExtra("uris", arrayListOf<String>()).putStringArrayListExtra("names", arrayListOf<String>())
-                                    .putExtra("wt_host", hosts[w].ip.hostAddress))
-                            }.setNegativeButton("Отмена", null).show()
-                    }
-                }
-
-            val n = com.kino.app.ht.Ht.all(ctx).size
-            row(this, R.drawable.ic_audiotrack, cYellow, "Домашний кинотеатр",
-                when {
-                    com.kino.app.ht.HtSender.running -> "Включён · колонок на связи: ${com.kino.app.ht.HtSender.online.size}"
-                    com.kino.app.ht.HtSpeaker.running -> "Это устройство — колонка"
-                    n > 0 -> "Колонок: $n · калибровка и план комнаты"
-                    else -> "Несколько колонок по Wi‑Fi, калибровка микрофоном, план комнаты"
-                }).view.setOnClickListener {
-                    if (android.os.Build.VERSION.SDK_INT < 23) android.widget.Toast.makeText(ctx, "Домашний кинотеатр работает с Android 6", android.widget.Toast.LENGTH_LONG).show()
-                    else startActivity(android.content.Intent(ctx, com.kino.app.ht.HomeTheaterActivity::class.java))
-                }
-        }
-
-        // ---------- плеер ----------
-        section(r, "Плеер")
-        group(r).apply {
-            switchRow(this, R.drawable.ic_speed, cYellow, "Аппаратное декодирование",
-                "Выключите, если видео зелёное или идёт рывками", prefs.getBoolean("hw", true)) {
-                prefs.edit().putBoolean("hw", it).apply()
-            }
-            switchRow(this, R.drawable.ic_shield, cYellow, "Посредник для видео сайтов",
-                "Помогает, когда видео с сайта в плеере не грузится (чёрный экран): передаёт куки и снимает маскировку", prefs.getBoolean("proxy", true)) {
-                prefs.edit().putBoolean("proxy", it).apply()
-            }
-            val qModes = listOf("best" to "Наилучшее", "ask" to "Спрашивать", "remember" to "Как в прошлый раз", "data" to "Экономия трафика")
-            fun qCur() = qModes.indexOfFirst { it.first == prefs.getString("quality_mode", "best") }.coerceAtLeast(0)
-            val q = row(this, R.drawable.ic_layers, cYellow, "Качество видео", qModes[qCur()].second)
-            q.view.setOnClickListener {
-                MaterialAlertDialogBuilder(ctx).setTitle("Качество видео")
-                    .setSingleChoiceItems(qModes.map { it.second }.toTypedArray(), qCur()) { d, w ->
-                        prefs.edit().putString("quality_mode", qModes[w].first).apply(); q.sub.text = qModes[w].second; d.dismiss()
-                    }.show()
-            }
-            switchRow(this, R.drawable.ic_history, cYellow, "Уведомлять о новых сериях",
-                "Сериалы, которые вы смотрели, проверяются раз в 12 часов (${com.kino.app.data.NewEpisodes.followed(ctx).size})",
-                prefs.getBoolean("ep_notify", true)) { prefs.edit().putBoolean("ep_notify", it).apply() }
-            switchRow(this, R.drawable.ic_speed, cYellow, "Автопропуск заставки",
-                "Если для сериала отмечен конец заставки (⋮ в плеере → «Отметить конец заставки»)",
-                prefs.getBoolean("intro_auto", false)) { prefs.edit().putBoolean("intro_auto", it).apply() }
-            if (!isTv(ctx)) switchRow(this, R.drawable.ic_tv, cYellow, "Картинка в картинке",
-                "Вышли на главный экран во время просмотра — видео в маленьком окне", prefs.getBoolean("pip", true)) { prefs.edit().putBoolean("pip", it).apply() }
-            switchRow(this, R.drawable.ic_tv, cYellow, "Подсветка за ТВ (Ambilight, ESP32)",
-                "Лента ColorMusic повторяет цвета картинки. IP ленты: ${prefs.getString("ambi_host", "").orEmpty().ifBlank { "все в сети" }}",
-                prefs.getBoolean("ambi_on", false)) { on ->
-                prefs.edit().putBoolean("ambi_on", on).apply()
-                if (on) input("IP ленты ESP32", "пусто — всем в сети", prefs.getString("ambi_host", "").orEmpty()) { v -> prefs.edit().putString("ambi_host", v.trim()).apply(); build() }
-            }
-            row(this, R.drawable.ic_edit, cYellow, "Субтитры: размер, цвет, фон", "Применится при следующем запуске видео").view.setOnClickListener { subtitleDialog() }
-            row(this, R.drawable.ic_speed, cYellow, "Регуляторы яркости и звука",
-                if (GestureCfg.on(ctx)) "Свайп у края экрана · толщина, размер и положение" else "Выключены")
-                .view.setOnClickListener { gestureDialog() }
-            row(this, R.drawable.ic_link, cYellow, "Открыть ссылку или поток", "http, HLS, DASH, rtsp, smb, ftp…")
-                .view.setOnClickListener { openUrlDialog(ctx) }
-        }
-
         // ---------- главная ----------
         section(r, "Главная")
         group(r).apply {
@@ -242,24 +134,6 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                         .setNegativeButton("Нет", null)
                         .setPositiveButton("Вернуть") { _, _ -> com.kino.app.data.HomeRows.setOrder(ctx, emptyList()); build() }.show()
                 }
-            row(this, R.drawable.ic_link, cBlue, "YouTube из «Поделиться»",
-                if (ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getBoolean("yt_player", true)) "В плеере Kino — без рекламы, все качества" else "Открывать как сайт")
-                .view.setOnClickListener {
-                    val sp = ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
-                    sp.edit().putBoolean("yt_player", !sp.getBoolean("yt_player", true)).apply(); build()
-                }
-            switchRow(this, R.drawable.ic_skip_next, cBlue, "YouTube: пропускать рекламу спонсоров",
-                "SponsorBlock, как в SmartTube: спонсоры, самореклама, «подпишитесь», заставки", prefs.getBoolean("sponsorblock", true)) {
-                prefs.edit().putBoolean("sponsorblock", it).apply()
-            }
-            switchRow(this, R.drawable.ic_play, cBlue, "YouTube: автопереход к следующему",
-                "Выкл — после ролика появится «Дальше», и вы выберете сами", prefs.getBoolean("yt_autoplay", false)) {
-                prefs.edit().putBoolean("yt_autoplay", it).apply()
-            }
-            switchRow(this, R.drawable.ic_history, cBlue, "YouTube: история в аккаунте",
-                "Просмотренное в Kino появляется в истории YouTube (если вы вошли на youtube.com в браузере Kino)", prefs.getBoolean("yt_history", true)) {
-                prefs.edit().putBoolean("yt_history", it).apply()
-            }
             val modeNames = listOf("auto" to "Автоматически (${if (com.kino.app.ui.autoTv(ctx)) "телевизор" else "телефон"})",
                 "tv" to "Телевизор / проектор", "phone" to "Телефон / планшет")
             val curMode = com.kino.app.ui.UiMode.get(ctx)
@@ -274,12 +148,86 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                             .putExtra("tab", "main").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
                     }.show()
             }
-            if (!com.kino.app.data.Tmdb.hasKey(ctx)) row(this, R.drawable.ic_info, cBlue, "Новинки полнее с ключом TMDB",
-                "Без ключа — открытые топы iTunes и Shikimori: свежих фильмов там мало, названия бывают на английском", clickable = false)
         }
 
-        // ---------- рамка выделения на сайтах ----------
+        // ---------- YouTube ----------
+        section(r, "YouTube")
         group(r).apply {
+            row(this, R.drawable.ic_link, cBlue, "Ссылки YouTube из «Поделиться»",
+                if (ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getBoolean("yt_player", true)) "В плеере Kino — без рекламы, все качества" else "Открывать как сайт")
+                .view.setOnClickListener {
+                    val sp = ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                    sp.edit().putBoolean("yt_player", !sp.getBoolean("yt_player", true)).apply(); build()
+                }
+            switchRow(this, R.drawable.ic_skip_next, cBlue, "Пропускать рекламу спонсоров",
+                "SponsorBlock, как в SmartTube: спонсоры, самореклама, «подпишитесь», заставки", prefs.getBoolean("sponsorblock", true)) {
+                prefs.edit().putBoolean("sponsorblock", it).apply()
+            }
+            switchRow(this, R.drawable.ic_play, cBlue, "Автопереход к следующему",
+                "Выкл — после ролика появится «Дальше», и вы выберете сами", prefs.getBoolean("yt_autoplay", false)) {
+                prefs.edit().putBoolean("yt_autoplay", it).apply()
+            }
+            switchRow(this, R.drawable.ic_history, cBlue, "История в аккаунте YouTube",
+                "Просмотренное в Kino появляется в истории YouTube (если вы вошли на youtube.com в браузере Kino)", prefs.getBoolean("yt_history", true)) {
+                prefs.edit().putBoolean("yt_history", it).apply()
+            }
+        }
+
+        // ---------- плеер ----------
+        section(r, "Плеер")
+        group(r).apply {
+            val qModes = listOf("best" to "Лучшее для экрана", "ask" to "Спрашивать", "remember" to "Как в прошлый раз", "data" to "Экономия трафика")
+            fun qCur() = qModes.indexOfFirst { it.first == prefs.getString("quality_mode", "best") }.coerceAtLeast(0)
+            val q = row(this, R.drawable.ic_layers, cYellow, "Качество видео", qModes[qCur()].second)
+            q.view.setOnClickListener {
+                MaterialAlertDialogBuilder(ctx).setTitle("Качество видео")
+                    .setSingleChoiceItems(qModes.map { it.second }.toTypedArray(), qCur()) { d, w ->
+                        prefs.edit().putString("quality_mode", qModes[w].first).apply(); q.sub.text = qModes[w].second; d.dismiss()
+                    }.show()
+            }
+            switchRow(this, R.drawable.ic_history, cYellow, "Уведомлять о новых сериях",
+                "Сериалы, которые вы смотрели, проверяются раз в 12 часов (${com.kino.app.data.NewEpisodes.followed(ctx).size})",
+                prefs.getBoolean("ep_notify", true)) { prefs.edit().putBoolean("ep_notify", it).apply() }
+            switchRow(this, R.drawable.ic_speed, cYellow, "Автопропуск заставки",
+                "Если для сериала отмечен конец заставки (⋮ в плеере → «Отметить конец заставки»)",
+                prefs.getBoolean("intro_auto", false)) { prefs.edit().putBoolean("intro_auto", it).apply() }
+            if (!isTv(ctx)) switchRow(this, R.drawable.ic_tv, cYellow, "Картинка в картинке",
+                "Вышли на главный экран во время просмотра — видео в маленьком окне", prefs.getBoolean("pip", true)) { prefs.edit().putBoolean("pip", it).apply() }
+            row(this, R.drawable.ic_edit, cYellow, "Субтитры: размер, цвет, фон", "Применится при следующем запуске видео").view.setOnClickListener { subtitleDialog() }
+            row(this, R.drawable.ic_speed, cYellow, "Регуляторы яркости и звука",
+                if (GestureCfg.on(ctx)) "Свайп у края экрана · толщина, размер и положение" else "Выключены")
+                .view.setOnClickListener { gestureDialog() }
+        }
+
+        // ---------- реклама ----------
+        section(r, "Сайты и реклама")
+        group(r).apply {
+            switchRow(this, R.drawable.ic_shield, cRed, "Блокировать рекламу",
+                "Баннеры, всплывающие окна, видеореклама", prefs.getBoolean("block", true)) {
+                prefs.edit().putBoolean("block", it).apply()
+            }
+            levelPicker(this)
+            switchRow(this, R.drawable.ic_casino, cOrange, "Прятать казино и ставки",
+                "Баннеры букмекеров и онлайн-казино", AdBlock.layer(AdBlock.L_GAMBLING)) { AdBlock.setLayer(AdBlock.L_GAMBLING, it) }
+            switchRow(this, R.drawable.ic_block, cPurple, "Не пускать на чужие сайты",
+                "Рекламные переходы с открытой страницы", AdBlock.layer(AdBlock.L_REDIRECT)) { AdBlock.setLayer(AdBlock.L_REDIRECT, it) }
+        }
+
+        // ---------- сайты ----------
+        group(r).apply {
+            val modes = listOf("orig" to "Оригинал", "dark" to "Тёмная тема", "app" to "Как в Kino", "video" to "Только видео")
+            fun cur() = modes.indexOfFirst { it.first == prefs.getString("webMode", "app") }.coerceAtLeast(0)
+            val m = row(this, R.drawable.ic_palette, cBlue, "Вид сайтов", modes[cur()].second)
+            m.view.setOnClickListener {
+                MaterialAlertDialogBuilder(ctx).setTitle("Вид сайтов")
+                    .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), cur()) { d, w ->
+                        prefs.edit().putString("webMode", modes[w].first).apply(); m.sub.text = modes[w].second; d.dismiss()
+                    }.show()
+            }
+        }
+
+        // ---------- рамка выделения на сайтах (нужна только с пультом) ----------
+        if (isTv(ctx)) group(r).apply {
             val colors = listOf("Красная" to "#FF1744", "Жёлтая" to "#FFD600", "Зелёная" to "#00E676", "Голубая" to "#00B0FF",
                 "Розовая" to "#FF4081", "Белая" to "#FFFFFF", "Выключена" to "off")
             val cur = prefs.getString("focus_color", "#FF1744")
@@ -414,14 +362,77 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 .view.setOnClickListener { com.kino.app.CrashLog.report(requireActivity()) }
         }
 
+        // ---------- справка ----------
+        section(r, "Справка")
+        group(r).apply {
+            row(this, R.drawable.ic_info, cGray, "Как добавлять ссылки", null).view.setOnClickListener { info("Как добавлять ссылки", HELP) }
+            row(this, R.drawable.ic_list, cGray, "Форматы и кодеки", null).view.setOnClickListener { info("Форматы", formats()) }
+        }
+
         // ---------- дополнительно: редко нужное (каталог, аккаунты TMDB/Trakt, справка) ----------
         r.addView(TextView(ctx).apply {
-            text = if (showMore) "▾  Дополнительно" else "▸  Дополнительно — каталог, TMDB и Trakt, справка"
+            text = if (showMore) "▾  Дополнительно" else "▸  Дополнительно — тонкая настройка, кинотеатр, каталог, TMDB и Trakt"
             textSize = 15f; setTextColor(color(R.color.text2)); setPadding(dp(8), dp(26), dp(8), dp(10))
             background = ContextCompat.getDrawable(ctx, R.drawable.bg_row); isFocusable = true; isClickable = true
             setOnClickListener { showMore = !showMore; build() }
         })
         if (showMore) {
+            // ---------- тонкая настройка (нужна, только если что-то не работает) ----------
+            section(r, "Тонкая настройка")
+            group(r).apply {
+                switchRow(this, R.drawable.ic_speed, cYellow, "Аппаратное декодирование",
+                    "Выключите, если видео зелёное или идёт рывками", prefs.getBoolean("hw", true)) {
+                    prefs.edit().putBoolean("hw", it).apply()
+                }
+                switchRow(this, R.drawable.ic_shield, cYellow, "Посредник для видео сайтов",
+                    "Помогает, когда видео с сайта в плеере не грузится (чёрный экран): передаёт куки и снимает маскировку", prefs.getBoolean("proxy", true)) {
+                    prefs.edit().putBoolean("proxy", it).apply()
+                }
+                val upd = row(this, R.drawable.ic_refresh, cBlue, "Обновить фильтры", filtersInfo())
+                upd.view.setOnClickListener { updateFilters(upd.sub) }
+            }
+            // ---------- домашний кинотеатр ----------
+            section(r, "Домашний кинотеатр")
+            group(r).apply {
+                row(this, R.drawable.ic_people, cYellow, "Смотреть вместе", "Подключиться к другому устройству с Kino в этой сети: то же видео, общая пауза")
+                    .view.setOnClickListener {
+                        say("Ищу…")
+                        com.kino.app.player.Together.discover { hosts ->
+                            if (!isAdded) return@discover
+                            if (hosts.isEmpty()) {
+                                MaterialAlertDialogBuilder(ctx).setTitle("Никого не нашёл")
+                                    .setMessage("На другом устройстве откройте видео в Kino → ⋮ → «Смотреть вместе…» → «Пригласить». Оба устройства должны быть в одной сети Wi‑Fi.")
+                                    .setPositiveButton("ОК", null).show()
+                                return@discover
+                            }
+                            MaterialAlertDialogBuilder(ctx).setTitle("Присоединиться")
+                                .setItems(hosts.map { "${it.name} · ${it.title}" }.toTypedArray()) { _, w ->
+                                    startActivity(android.content.Intent(ctx, PlayerActivity::class.java)
+                                        .putStringArrayListExtra("uris", arrayListOf<String>()).putStringArrayListExtra("names", arrayListOf<String>())
+                                        .putExtra("wt_host", hosts[w].ip.hostAddress))
+                                }.setNegativeButton("Отмена", null).show()
+                        }
+                    }
+
+                val n = com.kino.app.ht.Ht.all(ctx).size
+                row(this, R.drawable.ic_audiotrack, cYellow, "Домашний кинотеатр",
+                    when {
+                        com.kino.app.ht.HtSender.running -> "Включён · колонок на связи: ${com.kino.app.ht.HtSender.online.size}"
+                        com.kino.app.ht.HtSpeaker.running -> "Это устройство — колонка"
+                        n > 0 -> "Колонок: $n · калибровка и план комнаты"
+                        else -> "Несколько колонок по Wi‑Fi, калибровка микрофоном, план комнаты"
+                    }).view.setOnClickListener {
+                        if (android.os.Build.VERSION.SDK_INT < 23) android.widget.Toast.makeText(ctx, "Домашний кинотеатр работает с Android 6", android.widget.Toast.LENGTH_LONG).show()
+                        else startActivity(android.content.Intent(ctx, com.kino.app.ht.HomeTheaterActivity::class.java))
+                    }
+                switchRow(this, R.drawable.ic_tv, cYellow, "Подсветка за ТВ (Ambilight, ESP32)",
+                    "Лента ColorMusic повторяет цвета картинки. IP ленты: ${prefs.getString("ambi_host", "").orEmpty().ifBlank { "все в сети" }}",
+                    prefs.getBoolean("ambi_on", false)) { on ->
+                    prefs.edit().putBoolean("ambi_on", on).apply()
+                    if (on) input("IP ленты ESP32", "пусто — всем в сети", prefs.getString("ambi_host", "").orEmpty()) { v -> prefs.edit().putString("ambi_host", v.trim()).apply(); build() }
+                }
+            }
+
             // ---------- каталог ----------
             section(r, "Каталог")
             group(r).apply {
@@ -469,12 +480,6 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 }
             }
 
-            // ---------- справка ----------
-            section(r, "Справка")
-            group(r).apply {
-                row(this, R.drawable.ic_info, cGray, "Как добавлять ссылки", null).view.setOnClickListener { info("Как добавлять ссылки", HELP) }
-                row(this, R.drawable.ic_list, cGray, "Форматы и кодеки", null).view.setOnClickListener { info("Форматы", formats()) }
-            }
 
         }
 

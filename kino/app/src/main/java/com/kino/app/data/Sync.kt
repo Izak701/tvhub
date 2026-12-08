@@ -281,7 +281,7 @@ object Sync {
     /** Ключи общих настроек, которые переносятся (не трогаем имя устройства, его id и роль). */
     private val SETTINGS_KEYS = listOf("tmdb_key", "tmdb_api", "tmdb_img", "tmdb_lang", "tmdb_auto", "home_rows", "home_order", "yt_player", "yt_subs", "yt_later", "sponsorblock", "yt_history", "yt_autoplay", "focus_color",
         "block", "webDesktop", "webMode", "autoPlayer", "webAutoHide", "sync_on", "quality", "qualityMode", "ab_level", "ab_lists_on",
-        "adListsCustom", "sites")
+        "adListsCustom")
 
     private fun exportPrefs(name: String, only: List<String>? = null): JSONObject {
         val o = JSONObject()
@@ -467,9 +467,10 @@ object Sync {
         Repo.titles.filter { it.lastWatchedAt > 0 || it.favorite || it.status != ListStatus.NONE }
             .forEach { titles.put(it.toJson()) }
         val sites = JSONArray()
-        Sites.all(app).forEach { sites.put(JSONObject().put("n", it.name).put("u", it.url).put("w", it.web)) }
+        Sites.all(app).forEach { sites.put(JSONObject().put("n", it.name).put("u", it.url).put("w", it.web).put("t", it.t)) }
+        val sitesDel = JSONObject().apply { Sites.deleted(app).forEach { (k, v) -> put(k, v) } }
         val del = JSONObject().apply { Repo.deleted.forEach { (k, v) -> put(k, v) } }
-        return JSONObject().put("progress", prog).put("recent", rec).put("titles", titles).put("sites", sites).put("deleted", del)
+        return JSONObject().put("progress", prog).put("recent", rec).put("titles", titles).put("sites", sites).put("sites_del", sitesDel).put("deleted", del)
     }
 
     /** @return true, если что-то изменилось */
@@ -515,13 +516,10 @@ object Sync {
         }
         if (tit) Repo.save()
 
-        // сайты: объединяем по адресу (удаление на одном устройстве не удаляет на других)
-        var site = false
-        val have = Sites.all(app).map { it.url }.toSet()
-        o.optJSONArray("sites").objects().forEach {
-            val u = it.optString("u")
-            if (u.isNotBlank() && u !in have) { Sites.put(app, Sites.Site(it.optString("n", u), u, it.optBoolean("w", true))); site = true }
-        }
+        // сайты: объединяем по адресу; удалённое (с пометкой времени) не возвращается
+        val remoteSites = o.optJSONArray("sites").objects().map { Sites.Site(it.optString("n", it.optString("u")), it.optString("u"), it.optBoolean("w", true), it.optLong("t")) }
+        val remoteDel = o.optJSONObject("sites_del")?.let { d -> d.keys().asSequence().associateWith { d.optLong(it) } } ?: emptyMap()
+        val site = Sites.merge(app, remoteSites, remoteDel)
         return prog || rec || tit || site
     }
 

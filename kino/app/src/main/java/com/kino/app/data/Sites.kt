@@ -4,24 +4,68 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Сохранённые сайты с видео. */
+/**
+ * Сохранённые сайты с видео (плитки «Сайты и закреплённое»).
+ * Удалённые помним с временем удаления — иначе синхронизация с телефоном/облаком возвращала их обратно.
+ */
 object Sites {
-    data class Site(val name: String, val url: String, val web: Boolean = false)
+    /** t — когда добавлен/изменён (для синхронизации: что новее — удаление или добавление) */
+    data class Site(val name: String, val url: String, val web: Boolean = false, val t: Long = 0)
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     fun all(ctx: Context): List<Site> = runCatching {
-        JSONArray(prefs(ctx).getString("sites", "[]")).objects().map { Site(it.optString("name"), it.optString("url"), it.optBoolean("web")) }
+        JSONArray(prefs(ctx).getString("sites", "[]")).objects().map { Site(it.optString("name"), it.optString("url"), it.optBoolean("web"), it.optLong("t")) }
     }.getOrDefault(emptyList())
 
     private fun store(ctx: Context, list: List<Site>) = prefs(ctx).edit().putString("sites",
-        JSONArray().apply { list.forEach { put(JSONObject().put("name", it.name).put("url", it.url).put("web", it.web)) } }.toString()).apply()
+        JSONArray().apply { list.forEach { put(JSONObject().put("name", it.name).put("url", it.url).put("web", it.web).put("t", it.t)) } }.toString()).apply()
+
+    /** Удалённые: адрес → время удаления. */
+    fun deleted(ctx: Context): Map<String, Long> = runCatching {
+        val o = JSONObject(prefs(ctx).getString("sites_del", "{}") ?: "{}")
+        o.keys().asSequence().associateWith { o.optLong(it) }
+    }.getOrDefault(emptyMap())
+
+    private fun storeDeleted(ctx: Context, m: Map<String, Long>) {
+        // старше полугода — забываем, чтобы список не рос бесконечно
+        val old = System.currentTimeMillis() - 180L * 24 * 3600 * 1000
+        prefs(ctx).edit().putString("sites_del", JSONObject().apply { m.filterValues { it > old }.forEach { (k, v) -> put(k, v) } }.toString()).apply()
+    }
 
     fun put(ctx: Context, site: Site, oldUrl: String? = null) {
         val l = all(ctx).filter { it.url != (oldUrl ?: site.url) }.toMutableList()
-        l += site
+        l += site.copy(t = System.currentTimeMillis())
         store(ctx, l)
+        val d = deleted(ctx)
+        if (site.url in d) storeDeleted(ctx, d - site.url)
     }
 
-    fun remove(ctx: Context, url: String) = store(ctx, all(ctx).filter { it.url != url })
+    fun remove(ctx: Context, url: String) {
+        store(ctx, all(ctx).filter { it.url != url })
+        storeDeleted(ctx, deleted(ctx) + (url to System.currentTimeMillis()))
+    }
+
+    /**
+     * Слияние с другим устройством: удаление побеждает, если оно новее добавления (и наоборот).
+     * @return true, если что-то изменилось
+     */
+    fun merge(ctx: Context, remote: List<Site>, remoteDel: Map<String, Long>): Boolean {
+        val mine = all(ctx).associateBy { it.url }.toMutableMap()
+        val del = deleted(ctx).toMutableMap()
+        var changed = false
+        remoteDel.forEach { (u, t) ->
+            if ((del[u] ?: 0) < t) { del[u] = t; changed = true }
+            val s = mine[u]
+            if (s != null && s.t <= t) { mine.remove(u); changed = true }
+        }
+        remote.forEach { s ->
+            if (s.url.isBlank() || s.url in mine) return@forEach
+            val dt = del[s.url]
+            if (dt != null && dt >= s.t) return@forEach // удалён позже, чем добавлен там
+            mine[s.url] = s; del.remove(s.url); changed = true
+        }
+        if (changed) { store(ctx, mine.values.toList()); storeDeleted(ctx, del) }
+        return changed
+    }
 }
