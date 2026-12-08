@@ -37,6 +37,22 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash tools/e2e.sh
+      - name: Итоги в журнал
+        if: always()
+        run: |
+          echo "---- KinoYT"; grep -h "KinoYT" e2e-out/logcat_full.txt | head -60 || true
+          echo "---- crash buffer"; head -80 e2e-out/logcat_crash.txt || true
+          echo "---- crash.txt"; head -60 e2e-out/crash.txt || true
+          echo "---- media"; cat e2e-out/media_session_yt.txt || true
+          echo "---- monkey"; tail -30 e2e-out/monkey.txt || true
+      - name: Скриншоты в журнал (уменьшенные, base64)
+        if: always()
+        run: |
+          for f in e2e-out/*.png; do
+            n=$(basename "$f" .png)
+            convert "$f" -resize 900x -quality 55 "/tmp/$n.jpg" 2>/dev/null || continue
+            echo "IMG-BEGIN $n"; base64 -w 0 "/tmp/$n.jpg"; echo; echo "IMG-END $n"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: e2e-out, path: e2e-out }
