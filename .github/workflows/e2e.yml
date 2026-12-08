@@ -1,7 +1,7 @@
 name: e2e-kino
 on:
   push:
-    branches: ['fix/e2e', 'e2e/**']
+    branches: ['e2e/**']
     paths: ['kino/**', 'tools/e2e.sh', '.github/workflows/e2e.yml', 'common/**']
 jobs:
   run:

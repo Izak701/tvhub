@@ -88,6 +88,10 @@ class MainActivity : AppCompatActivity() {
 
     /** ТВ: разделы внутри, меню — как на главной ТВ; «Главная» возвращает на главную ТВ. */
     private fun setupTv(bottom: BottomNavigationView, saved: Bundle?) {
+        // во весь экран, как главная ТВ
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         val root = bottom.parent as android.widget.LinearLayout
         bottom.visibility = android.view.View.GONE
         root.orientation = android.widget.LinearLayout.HORIZONTAL
