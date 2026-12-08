@@ -14,10 +14,22 @@ object YtStore {
 
     // ---------- подписки ----------
 
+    /** Настоящая ссылка на канал (в выгрузке Google бывают чужие строки — их отбрасываем). */
+    fun isChannelUrl(u: String) =
+        Regex("""^https?://(www\.|m\.)?youtube\.com/(channel/UC[\w-]{20,24}|@[^/?#\s]{2,}|c/[^/?#\s]+|user/[^/?#\s]+)/?$""").matches(u.trim())
+
     fun subs(c: Context): List<YouTube.Chan> = runCatching {
         val a = JSONArray(sp(c).getString("yt_subs", "[]"))
         (0 until a.length()).map { val o = a.getJSONObject(it); YouTube.Chan(o.getString("u"), o.optString("n"), o.optString("a").ifEmpty { null }) }
+            .filter { isChannelUrl(it.url) }
     }.getOrDefault(emptyList())
+
+    /** Аватар канала узнали позже — запоминаем. */
+    fun setAvatar(c: Context, url: String, avatar: String) =
+        saveSubs(c, subs(c).map { if (key(it.url) == key(url)) it.copy(avatar = avatar) else it })
+
+    /** Заменить весь список (подписки из аккаунта YouTube). */
+    fun replaceSubs(c: Context, l: List<YouTube.Chan>) { saveSubs(c, l); feedDirty = true }
 
     private fun saveSubs(c: Context, l: List<YouTube.Chan>) {
         val a = JSONArray()
@@ -42,9 +54,9 @@ object YtStore {
         for (line in text.lines().drop(1)) {
             if (line.isBlank()) continue
             val cols = csv(line)
-            val url = cols.getOrNull(1)?.takeIf { it.startsWith("http") }
-                ?: cols.getOrNull(0)?.takeIf { it.startsWith("UC") }?.let { "https://www.youtube.com/channel/$it" } ?: continue
-            val ch = YouTube.Chan(url.replace("http://", "https://"), cols.getOrNull(2).orEmpty(), null)
+            val url = cols.getOrNull(1)?.replace("http://", "https://")?.takeIf { isChannelUrl(it) }
+                ?: cols.getOrNull(0)?.takeIf { Regex("^UC[\\w-]{20,24}$").matches(it) }?.let { "https://www.youtube.com/channel/$it" } ?: continue
+            val ch = YouTube.Chan(url, cols.getOrNull(2).orEmpty(), null)
             if (have.none { key(it.url) == key(ch.url) } && add.none { key(it.url) == key(ch.url) }) add += ch
         }
         if (add.isNotEmpty()) { saveSubs(c, have + add); feedDirty = true }
@@ -146,8 +158,9 @@ object YtStore {
     }
 
     private fun toJson(v: YouTube.Vid) = JSONObject().put("u", v.url).put("t", v.title).put("c", v.channel).put("cu", v.channelUrl)
-        .put("i", v.thumb ?: "").put("d", v.duration).put("v", v.views).put("dt", v.date).put("dx", v.dateText)
+        .put("i", v.thumb ?: "").put("d", v.duration).put("v", v.views).put("dt", v.date).put("dx", v.dateText).put("av", v.avatar ?: "")
 
     private fun fromJson(o: JSONObject) = YouTube.Vid(o.getString("u"), o.optString("t"), o.optString("c"), o.optString("cu"),
-        o.optString("i").ifEmpty { null }, o.optLong("d", -1), o.optLong("v", -1), o.optLong("dt"), o.optString("dx"))
+        o.optString("i").ifEmpty { null }, o.optLong("d", -1), o.optLong("v", -1), o.optLong("dt"), o.optString("dx"),
+        o.optString("av").ifEmpty { null })
 }
