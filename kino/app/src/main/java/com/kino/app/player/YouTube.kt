@@ -39,7 +39,16 @@ object YouTube {
         val key = url.trim()
         synchronized(cache) { cache[key]?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000L }?.let { return it.info } }
         init()
-        val i = StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key)
+        val i = try {
+            StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key)
+        } catch (e: Exception) {
+            // «Подтвердите, что вы не робот» — с вашим входом в YouTube (куки браузера Kino) обычно пускает
+            val bot = e.javaClass.simpleName.contains("SignInConfirmNotBot") || (e.message ?: "").contains("not a bot", true)
+            if (!bot || !YtAccount.signedIn()) throw e
+            android.util.Log.w("KinoYT", "bot check — retry with account cookies")
+            withAccount.set(true)
+            try { StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key) } finally { withAccount.set(false) }
+        }
         synchronized(cache) { cache[key] = Cached(System.currentTimeMillis(), i) }
         return i
     }
@@ -83,6 +92,7 @@ object YouTube {
         // и VLC такой плейлист часто не открывает. У прямых эфиров других ссылок нет.
         val sorted = out.sortedByDescending { it.height }.toMutableList()
         if (!i.hlsUrl.isNullOrBlank()) sorted += PlaybackService.Quality(if (sorted.isEmpty()) "Авто" else "Авто (HLS, запасной)", i.hlsUrl)
+        android.util.Log.i("KinoYT", "qualities ${sorted.size}: " + sorted.joinToString { it.label + "/" + clientOf(it.url) } + " hls=" + !i.hlsUrl.isNullOrBlank())
         if (sorted.isEmpty()) throw LinkResolver.NoVideo()
         return sorted
     }
@@ -211,6 +221,24 @@ object YouTube {
         }.getOrElse { e -> e.javaClass.simpleName + (e.message?.let { ": " + it.take(80) } ?: "") }
     }
 
+    /** Понятное объяснение ошибки разбора YouTube. */
+    fun explain(e: Throwable): String {
+        val n = e.javaClass.simpleName
+        val m = (e.message ?: "").take(160)
+        return when {
+            n.contains("SignInConfirmNotBot") || m.contains("not a bot", true) ->
+                "YouTube просит подтвердить, что вы не робот (так бывает с некоторых сетей/VPN). Откройте youtube.com в браузере Kino, войдите в аккаунт и попробуйте снова, или смените сеть. [$n]"
+            n.contains("ReCaptcha") -> "YouTube показал капчу. Откройте youtube.com в браузере Kino и пройдите проверку. [$n]"
+            n.contains("AgeRestricted") -> "Ролик 18+ — без входа YouTube его не отдаёт. [$n]"
+            n.contains("GeographicRestriction") -> "Ролик недоступен в вашей стране. [$n]"
+            n.contains("Private") -> "Это закрытое видео. [$n]"
+            n.contains("ContentNotAvailable") || n.contains("Unavailable") -> "Видео недоступно: $m [$n]"
+            e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException ->
+                "Нет связи с YouTube: $m [$n]"
+            else -> "не удалось получить ссылки на видео: $m [$n]"
+        }
+    }
+
     fun clientOf(url: String?): String = url?.let { android.net.Uri.parse(it).getQueryParameter("c") } ?: "?"
 
     fun videoId(url: String): String? = Regex("""(?:v=|youtu\.be/|shorts/|embed/|youtube:)([\w-]{11})""").find(url)?.groupValues?.get(1)
@@ -254,6 +282,9 @@ object YouTube {
     private fun label(h: Int, fps: Int) = (if (h >= 2160) "4K" else "${h}p") + (if (fps > 30) " $fps" else "")
 
     /** Сеть для NewPipe на обычном HttpURLConnection — без лишних библиотек. */
+    /** запросы этого потока идут с куки аккаунта YouTube */
+    private val withAccount = ThreadLocal<Boolean>()
+
     private object Http : Downloader() {
         override fun execute(request: Request): Response {
             var u = request.url()
@@ -264,8 +295,16 @@ object YouTube {
                 c.readTimeout = 20000
                 c.instanceFollowRedirects = false
                 c.requestMethod = request.httpMethod()
-                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
-                for ((k, vs) in request.headers()) for (v in vs) c.addRequestProperty(k, v)
+                // заголовки NewPipe — как есть: свой User-Agent у каждого клиента YouTube (visionOS, Android…).
+                // Раньше мы ставили свой UA и ДОБАВЛЯЛИ их — получался склеенный UA, и YouTube отказывал в видео.
+                val hs = request.headers()
+                for ((k, vs) in hs) vs.forEachIndexed { i, v -> if (i == 0) c.setRequestProperty(k, v) else c.addRequestProperty(k, v) }
+                if (withAccount.get() == true && java.net.URL(u).host.endsWith("youtube.com")) {
+                    YtAccount.cookies().takeIf { it.isNotBlank() }?.let { c.setRequestProperty("Cookie", it) }
+                    YtAccount.auth()?.let { a -> c.setRequestProperty("Authorization", a); c.setRequestProperty("X-Origin", "https://www.youtube.com") }
+                }
+                if (hs.keys.none { it.equals("User-Agent", true) })
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
                 request.dataToSend()?.let { body ->
                     c.doOutput = true
                     c.outputStream.use { it.write(body) }

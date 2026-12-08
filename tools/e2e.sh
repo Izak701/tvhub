@@ -1,0 +1,72 @@
+#!/bin/bash
+# Прогон Kino на эмуляторе: главная, меню, разделы, YouTube, плеер (YouTube и обычный mp4), «обезьянка».
+# Скриншоты, logcat и журнал сбоев — в e2e-out/ (артефакт сборки).
+PKG=com.kino.app
+OUT=e2e-out; mkdir -p $OUT
+APK=$(ls kino/app/build/outputs/apk/debug/*.apk | head -1)
+shot() { sleep "${2:-0}"; adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
+key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.6; done; }
+adb install -r -g "$APK" || exit 1
+adb logcat -c
+# настройки: ТВ-интерфейс, без вопросов первого запуска
+adb shell am start -W -n $PKG/.ui.tv.TvMainActivity >/dev/null; sleep 4; adb shell am force-stop $PKG
+cat > /tmp/settings.xml <<'X'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="ui_mode">tv</string>
+    <boolean name="yt_autoplay" value="false" />
+    <string name="quality_mode">auto</string>
+    <int name="qualityH" value="720" />
+</map>
+X
+adb push /tmp/settings.xml /data/local/tmp/settings.xml
+adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
+adb shell "run-as $PKG ls -la shared_prefs" 
+
+echo "== 1. Главная ТВ"
+adb shell am start -W -n $PKG/.ui.tv.TvMainActivity; shot 01_home 10
+key KEYCODE_BACK; shot 02_rail 1
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN; shot 03_rail_files 1
+key KEYCODE_DPAD_CENTER; shot 04_files 4
+key KEYCODE_DPAD_LEFT; shot 05_files_rail 1
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER; shot 06_recent 3
+key KEYCODE_DPAD_LEFT KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER; shot 07_more 3
+key KEYCODE_BACK; shot 08_back_home 3
+
+echo "== 2. YouTube"
+adb shell am start -W -a com.kino.app.YOUTUBE -n $PKG/.ui.YouTubeActivity; shot 10_yt 20
+key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT; shot 11_yt_focus 2
+
+echo "== 3. Плеер: YouTube"
+adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+shot 20_yt_play_10s 10; key KEYCODE_DPAD_CENTER; shot 21_yt_controls 2; shot 22_yt_play_40s 28; shot 23_yt_play_70s 30
+adb shell dumpsys media_session | grep -iE "state=|package=com.kino" > $OUT/media_session_yt.txt
+key KEYCODE_BACK KEYCODE_BACK; sleep 2
+
+echo "== 4. Плеер: другое видео YouTube (короткое)"
+adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+shot 24_yt2_25s 25
+key KEYCODE_BACK KEYCODE_BACK; sleep 2
+
+echo "== 5. Плеер: обычный mp4 (https и http)"
+adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"
+shot 30_mp4_https_20s 20
+key KEYCODE_BACK KEYCODE_BACK; sleep 2
+adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "http://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"
+shot 31_mp4_http_20s 20
+key KEYCODE_BACK KEYCODE_BACK; sleep 2
+echo "== 5b. Плеер: HLS"
+adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+shot 32_hls_20s 20
+key KEYCODE_BACK KEYCODE_BACK; sleep 2
+
+echo "== 6. Обезьянка (случайные нажатия)"
+adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 200 -s 42 -v 1500 > $OUT/monkey.txt 2>&1
+shot 40_after_monkey 2
+
+adb logcat -d > $OUT/logcat_full.txt
+adb logcat -d -b crash > $OUT/logcat_crash.txt
+grep -E "KinoYT|AndroidRuntime|FATAL|ANR|VLC|libvlc|kino" $OUT/logcat_full.txt | tail -800 > $OUT/logcat_kino.txt
+adb shell "run-as $PKG cat files/crash.txt" > $OUT/crash.txt 2>&1
+adb shell "run-as $PKG cat files/crash_last.txt" > $OUT/crash_last.txt 2>&1
+echo done

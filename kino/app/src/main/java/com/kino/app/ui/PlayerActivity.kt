@@ -1553,6 +1553,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // страница сайта, откуда видео (есть у видео с сайтов и у присланных с телефона)
             val page = intent.getStringExtra("page")?.takeIf { p -> p.startsWith("http") }
                 ?: com.kino.app.data.Repo.recent.firstOrNull { r -> r.uri == it?.uri }?.page?.takeIf { p -> p.startsWith("http") }
+            val yt = it != null && com.kino.app.player.YouTube.isYoutube(it.uri)
+            if (yt) {
+                // YouTube: смотреть на самом сайте (встроенный браузер, вход в аккаунт работает), «Следующий» — сбоку
+                b.setPositiveButton("Смотреть как сайт") { _, _ ->
+                    startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", it!!.uri).putExtra("stay", true)); finish()
+                }
+                if (s.index < s.items.lastIndex) b.setNeutralButton("Следующий") { _, _ -> s.next() }
+                b.show(); return@post
+            }
             if (page != null) b.setPositiveButton("Открыть на сайте") { _, _ ->
                 startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", page)); finish()
             }

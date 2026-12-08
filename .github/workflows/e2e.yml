@@ -1,0 +1,62 @@
+name: e2e-kino
+on:
+  push:
+    branches: ['e2e/**']
+    paths: ['kino/**', 'tools/e2e.sh', '.github/workflows/e2e.yml', 'common/**']
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/sync-common.sh
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - id: g
+        run: echo "v=$(grep -oP 'gradle-\K[0-9.]+(?=-(bin|all)\.zip)' kino/gradle/wrapper/gradle-wrapper.properties)" >> $GITHUB_OUTPUT
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: "${{ steps.g.outputs.v }}" }
+      - name: Отладочная сборка для эмулятора (x86_64, один APK)
+        run: |
+          sed -i 's#packaging { jniLibs { excludes += listOf("lib/x86/\*\*", "lib/x86_64/\*\*") } }##' kino/app/build.gradle.kts
+          sed -i 's/isEnable = true/isEnable = false/' kino/app/build.gradle.kts
+          grep -n "x86\|isEnable" kino/app/build.gradle.kts || true
+          gradle -p kino :app:assembleDebug
+          ls -la kino/app/build/outputs/apk/debug/
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_c
+          ram-size: 3072M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash tools/e2e.sh
+      - name: Итоги в журнал
+        if: always()
+        run: |
+          echo "---- KinoYT"; grep -h "KinoYT" e2e-out/logcat_full.txt | head -60 || true
+          echo "---- crash buffer"; head -80 e2e-out/logcat_crash.txt || true
+          echo "---- crash.txt"; head -60 e2e-out/crash.txt || true
+          echo "---- media"; cat e2e-out/media_session_yt.txt || true
+          echo "---- monkey"; grep -nE "CRASH|NOT RESPONDING|Long Msg|Short Msg|ANR in|Reason|aborted" e2e-out/monkey.txt | head -20 || true
+          grep -n -A40 -m1 -E "// CRASH|NOT RESPONDING" e2e-out/monkey.txt | head -60 || true
+          echo "---- AndroidRuntime/ANR"; grep -hE "AndroidRuntime|ANR in|am_anr|FATAL" e2e-out/logcat_full.txt | head -60 || true
+      - name: Скриншоты в журнал (уменьшенные, base64)
+        if: always()
+        run: |
+          python3 -m pip install -q pillow 2>/dev/null || pip install -q --break-system-packages pillow
+          set +e
+          for f in e2e-out/*.png; do
+            n=$(basename "$f" .png)
+            python3 -c "import sys;from PIL import Image;i=Image.open(sys.argv[1]).convert('RGB');i.thumbnail((960,960));i.save(sys.argv[2],quality=55)" "$f" "/tmp/$n.jpg" || continue
+            echo "IMG-BEGIN $n"; base64 -w 3000 "/tmp/$n.jpg"; echo "IMG-END $n"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: e2e-out, path: e2e-out }

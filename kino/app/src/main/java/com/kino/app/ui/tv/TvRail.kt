@@ -58,7 +58,7 @@ class TvRail(private val a: Activity, private var current: String, private val o
             val item = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12f), dp(10f), dp(16f), dp(10f))
-                isFocusable = true; isClickable = true
+                isFocusable = true; isClickable = true; isFocusableInTouchMode = true // «Назад» с главной ставит фокус сюда и в режиме касания
             }
             val ic = ImageView(a).apply { setImageResource(n.icon) }
             val lb = TextView(a).apply {
