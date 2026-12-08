@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- поиск Android TV (searchable.xml требует строковые ресурсы) -->
+    <string name="search_label">Kino</string>
+    <string name="search_hint">Фильмы и сериалы в Kino</string>
+</resources>
