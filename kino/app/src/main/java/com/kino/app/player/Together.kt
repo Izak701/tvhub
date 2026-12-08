@@ -25,11 +25,15 @@ object Together {
     @Volatile private var sock: DatagramSocket? = null
     @Volatile var role = ""; private set   // "", "host", "guest"
     @Volatile private var hostIp: InetAddress? = null
+    /** гости, которых знаем по адресу: им шлём напрямую (широковещание режут некоторые роутеры) */
+    private val peers = java.util.concurrent.CopyOnWriteArraySet<InetAddress>()
+
+    fun addPeer(ip: InetAddress) { peers += ip }
 
     private fun open(): DatagramSocket = DatagramSocket(null).apply { reuseAddress = true; broadcast = true; soTimeout = 1000; bind(InetSocketAddress(PORT)) }
 
     fun stop() {
-        role = ""; hostIp = null
+        role = ""; hostIp = null; peers.clear()
         runCatching { sock?.close() }; sock = null
     }
 
@@ -46,8 +50,9 @@ object Together {
                 if (System.currentTimeMillis() >= next) {
                     next = System.currentTimeMillis() + 1000
                     state()?.let { o ->
-                        val b = ("WT1" + o.put("name", Build.MODEL).toString()).toByteArray()
+                        val b = ("WT1" + o.put("name", Build.MODEL).put("t", System.currentTimeMillis()).toString()).toByteArray()
                         runCatching { s.send(DatagramPacket(b, b.size, bcast, PORT)) }
+                        for (ip in peers) runCatching { s.send(DatagramPacket(b, b.size, ip, PORT)) }
                     }
                 }
                 val p = DatagramPacket(buf, buf.size)
@@ -55,7 +60,8 @@ object Together {
                 val t = String(buf, 0, p.length)
                 if (!t.startsWith("WTC")) continue
                 runCatching { JSONObject(t.substring(3)) }.getOrNull()?.let { o ->
-                    main.post { onCmd(o.optString("cmd"), o.optLong("pos", -1)) }
+                    peers += p.address
+                    if (o.optString("cmd") != "join") main.post { onCmd(o.optString("cmd"), o.optLong("pos", -1)) }
                     next = 0  // сразу разослать новое состояние
                 }
             }
@@ -87,6 +93,14 @@ object Together {
         stop()
         val s = runCatching { open() }.getOrNull() ?: return
         sock = s; role = "guest"; hostIp = ip
+        // «я здесь» ведущему — он будет слать нам напрямую
+        Thread {
+            while (sock === s) {
+                val b = ("WTC" + JSONObject().put("cmd", "join")).toByteArray()
+                runCatching { s.send(DatagramPacket(b, b.size, ip, PORT)) }
+                Thread.sleep(3000)
+            }
+        }.start()
         Thread {
             val buf = ByteArray(2048)
             while (sock === s) {

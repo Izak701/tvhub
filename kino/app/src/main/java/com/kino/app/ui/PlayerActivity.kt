@@ -653,10 +653,45 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun togetherMenu() {
         if (T.role.isNotEmpty()) { T.stop(); handler.removeCallbacks(guestWatch); info("Совместный просмотр выключен"); return }
-        MaterialAlertDialogBuilder(this).setTitle("Смотреть вместе")
-            .setMessage("Устройства в одной сети Wi‑Fi смотрят синхронно: то же видео, та же секунда, общая пауза и перемотка.\n\nНа другом устройстве: Kino → Ещё → «Смотреть вместе» → выбрать это устройство.")
-            .setPositiveButton("Пригласить") { _, _ -> startHost() }
-            .setNegativeButton("Отмена", null).show()
+        // ведущий: включаем раздачу и сами зовём устройства рядом — у них появится «Присоединиться?»
+        startHost()
+        info("👥 Ищу устройства рядом…")
+        Thread {
+            val devs = runCatching { com.kino.app.data.Sync.discover() }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                when {
+                    devs.isEmpty() -> MaterialAlertDialogBuilder(this).setTitle("👥 Смотреть вместе")
+                        .setMessage("Рядом не нашлось других устройств с Kino в этой сети Wi‑Fi (или они не добавлены: Ещё → Синхронизация → «Добавить устройство»).\n\nМожно присоединиться вручную: на другом устройстве ⋮ в плеере → «Смотреть вместе».")
+                        .setPositiveButton("ОК", null).show()
+                    devs.size == 1 -> invite(devs)
+                    else -> {
+                        val names = devs.map { it.name } + "Все устройства"
+                        MaterialAlertDialogBuilder(this).setTitle("Кого пригласить?")
+                            .setItems(names.toTypedArray()) { _, w -> invite(if (w == devs.size) devs else listOf(devs[w])) }.show()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun invite(devs: List<com.kino.app.data.Sync.Device>) {
+        val s = svc ?: return
+        val cur = s.current() ?: return
+        val uri = s.streamUrl()?.takeIf { !com.kino.app.player.YouTube.isYoutube(cur.uri) && !cur.uri.startsWith("http") } ?: cur.uri
+        val page = s.referer; val pos = s.mp.time
+        Thread {
+            val ok = devs.filter { d ->
+                runCatching {
+                    com.kino.app.data.Sync.inviteTogether(d, uri, cur.name, page, pos)
+                    T.addPeer(java.net.InetAddress.getByName(d.host))
+                }.isSuccess
+            }
+            runOnUiThread {
+                info(if (ok.isNotEmpty()) "👥 Приглашение отправлено: " + ok.joinToString { it.name } + ". Ждём ответа…"
+                     else "Не удалось отправить приглашение")
+            }
+        }.start()
     }
 
     private fun startHost() {
@@ -673,7 +708,6 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 "seek" -> if (pos >= 0) s.seekTo(pos)
             }
         }
-        info("👥 Ждём гостей — Kino → Ещё → «Смотреть вместе»")
     }
 
     private fun startGuest(ip: java.net.InetAddress) {
@@ -682,16 +716,26 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         info("👥 Смотрим вместе")
     }
 
+    private var hostAt = 0L
+    /** где сейчас ведущий: его позиция + сколько прошло с пакета (если играет) */
+    private fun hostPos(): Long {
+        val o = hostState ?: return -1
+        return o.optLong("pos") + if (o.optBoolean("playing")) (System.currentTimeMillis() - hostAt) else 0
+    }
+
     private fun applyHost(o: org.json.JSONObject) {
         val s = svc ?: return
-        hostState = o
+        hostState = o; hostAt = System.currentTimeMillis()
         val uri = o.optString("uri"); val pos = o.optLong("pos"); val playing = o.optBoolean("playing")
         if (uri.isNotBlank() && uri != s.current()?.uri) {
             s.setPlaylist(listOf(PlaybackService.Item(uri, o.optString("title"))), 0, o.optString("page"), null, null, pos)
             appliedAt = System.currentTimeMillis(); expectPlaying = playing
             return
         }
-        if (Math.abs(s.mp.time - pos) > 1500) { s.seekTo(pos); appliedAt = System.currentTimeMillis() }
+        // подтягиваемся, только если разошлись заметно и давно не перематывали (иначе — дёрганье на буферизации)
+        if (s.mp.isPlaying == playing && Math.abs(s.mp.time - pos) > 2500 && System.currentTimeMillis() - appliedAt > 4000) {
+            s.seekTo(pos + 300); appliedAt = System.currentTimeMillis()
+        }
         if (playing != s.mp.isPlaying) { if (playing) s.play() else s.pause(); appliedAt = System.currentTimeMillis() }
         expectPlaying = playing
     }
@@ -703,7 +747,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (T.role == "guest" && s != null && o != null && System.currentTimeMillis() - appliedAt > 1500) {
                 val pos = s.mp.time
                 if (s.mp.isPlaying != expectPlaying) { T.send(if (s.mp.isPlaying) "play" else "pause", pos); expectPlaying = s.mp.isPlaying; appliedAt = System.currentTimeMillis() }
-                else if (Math.abs(pos - o.optLong("pos")) > 4000) { T.send("seek", pos); appliedAt = System.currentTimeMillis() }
+                else if (hostPos() >= 0 && Math.abs(pos - hostPos()) > 8000) { T.send("seek", pos); appliedAt = System.currentTimeMillis() }
             }
             if (T.role == "guest") handler.postDelayed(this, 700)
         }
