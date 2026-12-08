@@ -306,7 +306,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             val extra = !S.isMain() && V.has(ctx)
             val last = C.lastSync()
             val status = C.lastError().ifBlank {
-                if (last > 0) "Синхронизировано " + DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                if (last > 0) "Синхронизировано " + com.kino.app.ui.Ago.ru(last)
                 else "Ещё не синхронизировано"
             }
             when {
@@ -368,7 +368,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             val at = com.kino.app.data.Updater.lastCheck(ctx)
             val u = row(this, R.drawable.ic_refresh, cGreen, "Проверить обновления",
                 "Версия ${com.kino.app.data.Updater.currentName(ctx)}" +
-                    if (at > 0) " · проверено " + DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) else "")
+                    if (at > 0) " · проверено " + com.kino.app.ui.Ago.ru(at) else "")
             u.view.setOnClickListener { com.kino.app.data.Updater.check(requireActivity(), manual = true) { if (isAdded) build() } }
             switchRow(this, R.drawable.ic_download, cGreen, "Проверять автоматически", "При запуске, через GitHub",
                 com.kino.app.data.Updater.auto(ctx)) { prefs.edit().putBoolean("upd_auto", it).apply() }
@@ -396,7 +396,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             group(r).apply {
                 row(this, R.drawable.ic_info, cGray, "Устройство: " + com.kino.app.data.DeviceTier.label(ctx),
                     if (com.kino.app.data.DeviceTier.strong(ctx)) "Ссылки с сайтов обновляются заранее, параллельно с запуском видео"
-                    else "Слабое устройство: ссылки с сайтов обновляются только при необходимости, без картинок, память сразу освобождается",
+                    else "Слабое устройство: облегчённый режим — картинки меньше и экономнее, ссылки с сайтов обновляются только при необходимости",
                     clickable = false)
                 switchRow(this, R.drawable.ic_speed, cYellow, "Аппаратное декодирование",
                     "Выключите, если видео зелёное или идёт рывками", prefs.getBoolean("hw", true)) {
@@ -603,7 +603,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
         val at = AdBlock.lastUpdate()
         val n = "%,d".format(AdBlock.count()).replace(',', ' ').replace(' ', ' ')
         return if (at == 0L) "Ещё не загружены" else "Правил: $n · " +
-            DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+            com.kino.app.ui.Ago.ru(at)
     }
 
     private fun updateFilters(sub: TextView) {

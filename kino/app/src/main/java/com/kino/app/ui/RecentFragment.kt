@@ -172,7 +172,7 @@ class RecentFragment : Fragment(R.layout.fragment_recent), Refreshable {
                 }
                 else -> { h.badge.visibility = View.GONE; h.bar.visibility = View.GONE }
             }
-            h.meta.text = DateUtils.getRelativeTimeSpanString(r.time).toString()
+            h.meta.text = com.kino.app.ui.Ago.ru(r.time)
 
             h.root.setOnClickListener {
                 HomeActions.openRecent(requireActivity(), r)

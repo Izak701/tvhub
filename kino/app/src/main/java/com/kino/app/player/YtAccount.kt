@@ -105,6 +105,42 @@ object YtAccount {
         return out.values.toList()
     }
 
+    /** Плейлисты аккаунта (свои и сохранённые) + «Понравившиеся». */
+    fun playlists(): List<YouTube.Chan> {
+        val out = LinkedHashMap<String, YouTube.Chan>()
+        out["LL"] = YouTube.Chan("https://www.youtube.com/playlist?list=LL", "Понравившиеся", null)
+        for (b in listOf("FEplaylist_aggregation", "FElibrary")) {
+            val r = runCatching { call("browse", JSONObject().put("browseId", b)) }.getOrNull() ?: continue
+            walk(r) { k, o ->
+                when (k) {
+                    "gridPlaylistRenderer", "playlistRenderer" -> {
+                        val id = o.optString("playlistId").takeIf { it.isNotBlank() } ?: return@walk
+                        out.getOrPut(id) { YouTube.Chan("https://www.youtube.com/playlist?list=$id", text(o.optJSONObject("title")),
+                            (o.optJSONObject("thumbnail") ?: o.optJSONArray("thumbnails")?.optJSONObject(0))?.let { t -> thumb(t) }?.let { fix(it) }) }
+                    }
+                    "lockupViewModel" -> {
+                        if (o.optString("contentType") != "LOCKUP_CONTENT_TYPE_PLAYLIST") return@walk
+                        val id = o.optString("contentId").takeIf { it.isNotBlank() } ?: return@walk
+                        val title = o.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")?.optJSONObject("title")?.optString("content").orEmpty()
+                        var img: String? = null
+                        walk(o.optJSONObject("contentImage") ?: JSONObject()) { _, oo -> oo.optJSONArray("sources")?.optJSONObject(0)?.optString("url")?.let { if (img == null) img = it } }
+                        if (title.isNotBlank()) out.getOrPut(id) { YouTube.Chan("https://www.youtube.com/playlist?list=$id", title, img?.let { fix(it) }) }
+                    }
+                }
+            }
+            if (out.size > 1) break
+        }
+        return out.values.toList()
+    }
+
+    /** Ролики плейлиста от имени аккаунта (работает и для закрытых, и для «Понравившихся»). */
+    fun playlist(id: String): List<YouTube.Vid> = videos(call("browse", JSONObject().put("browseId", "VL$id")))
+
+    /** 👍 / 👎 / убрать оценку. kind: like, dislike, removelike */
+    fun rate(videoId: String, kind: String) {
+        call("like/$kind", JSONObject().put("target", JSONObject().put("videoId", videoId)))
+    }
+
     /**
      * Отметить ролик просмотренным в аккаунте — он появится в истории YouTube (как делает SmartTube).
      * Берём из ответа плеера адрес статистики просмотра и «стучимся» в него от имени аккаунта.
@@ -140,7 +176,7 @@ object YtAccount {
         val out = LinkedHashMap<String, YouTube.Vid>()
         walk(root) { k, o ->
             when (k) {
-                "videoRenderer", "gridVideoRenderer", "compactVideoRenderer" -> {
+                "videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "playlistVideoRenderer" -> {
                     val id = o.optString("videoId").takeIf { it.length == 11 } ?: return@walk
                     val owner = o.optJSONObject("ownerText") ?: o.optJSONObject("shortBylineText")
                     val chId = owner?.optJSONArray("runs")?.optJSONObject(0)?.optJSONObject("navigationEndpoint")
