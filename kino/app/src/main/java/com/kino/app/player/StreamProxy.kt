@@ -43,6 +43,77 @@ object StreamProxy {
         "http://127.0.0.1:${ensure()}/s?t=$secret&u=" + enc(url) + "&r=" + enc(referer)
     }.getOrDefault(url)
 
+    /**
+     * Ролик YouTube через посредника. Целиком (или «с N-го байта до конца») YouTube отдаёт файл медленно,
+     * со скоростью просмотра или ниже, — плеер то и дело встаёт на загрузку. Кусками до 10 МБ — на полной скорости,
+     * так делают NewPipe и SmartTube. Посредник берёт у YouTube куски подряд и отдаёт плееру одним потоком.
+     */
+    fun wrapYoutube(url: String): String = runCatching {
+        "http://127.0.0.1:${ensure()}/y?t=$secret&u=" + enc(url)
+    }.getOrDefault(url)
+
+    private const val CHUNK = 10L * 1024 * 1024
+
+    private fun total(url: String): Long {
+        Uri.parse(url).getQueryParameter("clen")?.toLongOrNull()?.let { if (it > 0) return it }
+        val cn = URL(url).openConnection() as HttpURLConnection
+        cn.connectTimeout = 15000; cn.readTimeout = 20000
+        cn.setRequestProperty("Range", "bytes=0-0")
+        cn.setRequestProperty("User-Agent", YT_UA)
+        val cr = cn.getHeaderField("Content-Range"); cn.disconnect()
+        return cr?.substringAfter('/')?.trim()?.toLongOrNull() ?: -1
+    }
+
+    private const val YT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+    private fun serveYoutube(url: String, range: String?, out: OutputStream) {
+        val size = runCatching { total(url) }.getOrDefault(-1L)
+        if (size <= 0) { status(out, 502, "text/plain", 0); return }
+        var start = 0L; var end = size - 1
+        val m = range?.let { Regex("""bytes=(\d*)-(\d*)""").find(it) }
+        if (m != null) {
+            val a = m.groupValues[1]; val b = m.groupValues[2]
+            if (a.isNotEmpty()) { start = a.toLong(); if (b.isNotEmpty()) end = minOf(b.toLong(), size - 1) }
+            else if (b.isNotEmpty()) start = maxOf(0, size - b.toLong())
+        }
+        if (start >= size) { status(out, 416, "text/plain", 0, "Content-Range: bytes */$size\r\n"); return }
+        val type = Uri.parse(url).getQueryParameter("mime") ?: "application/octet-stream"
+        if (m != null) status(out, 206, type, end - start + 1, "Accept-Ranges: bytes\r\nContent-Range: bytes $start-$end/$size\r\n")
+        else status(out, 200, type, size, "Accept-Ranges: bytes\r\n")
+        val b = ByteArray(65536)
+        var pos = start
+        while (pos <= end) {
+            val to = minOf(end, pos + CHUNK - 1)
+            var tries = 0
+            while (true) {
+                try {
+                    val cn = URL(url).openConnection() as HttpURLConnection
+                    cn.connectTimeout = 15000; cn.readTimeout = 30000
+                    cn.setRequestProperty("User-Agent", YT_UA)
+                    cn.setRequestProperty("Range", "bytes=$pos-$to")
+                    if (cn.responseCode >= 400) { cn.disconnect(); throw java.io.IOException("HTTP ${cn.responseCode}") }
+                    cn.inputStream.use { i ->
+                        while (pos <= to) {
+                            val r = i.read(b, 0, minOf(b.size.toLong(), to - pos + 1).toInt())
+                            if (r < 0) break
+                            out.write(b, 0, r)   // плеер закрыл соединение — тут вылетит исключение, и мы выйдем
+                            pos += r
+                        }
+                    }
+                    cn.disconnect()
+                    break
+                } catch (e: java.net.SocketException) {
+                    if (e.message?.contains("Broken pipe") == true || e.message?.contains("reset") == true) return
+                    if (++tries >= 3) return
+                } catch (e: java.io.IOException) {
+                    if (++tries >= 3) return
+                }
+            }
+            if (pos <= to) return // кусок не дочитали и за три попытки
+        }
+        out.flush()
+    }
+
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     private fun serve(c: Socket) {
@@ -60,6 +131,7 @@ object StreamProxy {
         val out = c.getOutputStream()
         if (q.getQueryParameter("t") != secret) { status(out, 403, "text/plain", 0); return }
         val url = q.getQueryParameter("u")?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+        if (q.path == "/y") { serveYoutube(url, headers["range"], out); return }
         val ref = q.getQueryParameter("r").orEmpty()
 
         var u = url
@@ -149,7 +221,7 @@ object StreamProxy {
     private fun abs(base: String, u: String) = runCatching { URL(URL(base), u).toString() }.getOrDefault(u)
 
     private fun status(out: OutputStream, code: Int, type: String, len: Long?, extra: String = "") {
-        val msg = when (code) { 200 -> "OK"; 206 -> "Partial Content"; 403 -> "Forbidden"; 404 -> "Not Found"; else -> "Status" }
+        val msg = when (code) { 200 -> "OK"; 206 -> "Partial Content"; 403 -> "Forbidden"; 404 -> "Not Found"; 416 -> "Range Not Satisfiable"; else -> "Status" }
         val h = StringBuilder("HTTP/1.1 $code $msg\r\nContent-Type: $type\r\nConnection: close\r\n")
         if (len != null && len >= 0) h.append("Content-Length: $len\r\n")
         h.append(extra).append("\r\n")
