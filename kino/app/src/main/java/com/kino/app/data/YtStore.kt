@@ -18,22 +18,36 @@ object YtStore {
     fun isChannelUrl(u: String) =
         Regex("""^https?://(www\.|m\.)?youtube\.com/(channel/UC[\w-]{20,24}|@[^/?#\s]{2,}|c/[^/?#\s]+|user/[^/?#\s]+)/?$""").matches(u.trim())
 
-    fun subs(c: Context): List<YouTube.Chan> = runCatching {
-        val a = JSONArray(sp(c).getString("yt_subs", "[]"))
-        (0 until a.length()).map { val o = a.getJSONObject(it); YouTube.Chan(o.getString("u"), o.optString("n"), o.optString("a").ifEmpty { null }) }
-            .filter { isChannelUrl(it.url) }
-    }.getOrDefault(emptyList())
+    // список подписок разбираем один раз и держим в памяти (раньше — на каждую карточку и проверку)
+    @Volatile private var cacheRaw: String? = null
+    @Volatile private var cache: List<YouTube.Chan> = emptyList()
+    @Volatile private var cacheKeys: Set<String> = emptySet()
+
+    @Synchronized fun subs(c: Context): List<YouTube.Chan> {
+        val raw = sp(c).getString("yt_subs", "[]") ?: "[]"
+        if (raw == cacheRaw) return cache
+        val l = runCatching {
+            val a = JSONArray(raw)
+            (0 until a.length()).map { val o = a.getJSONObject(it); YouTube.Chan(o.getString("u"), o.optString("n"), o.optString("a").ifEmpty { null }) }
+                .filter { isChannelUrl(it.url) }
+        }.getOrDefault(emptyList())
+        cache = l; cacheKeys = l.mapTo(HashSet()) { key(it.url) }; cacheRaw = raw
+        return l
+    }
 
     /** Аватар канала узнали позже — запоминаем. */
-    fun setAvatar(c: Context, url: String, avatar: String) =
-        saveSubs(c, subs(c).map { if (key(it.url) == key(url)) it.copy(avatar = avatar) else it })
+    fun setAvatar(c: Context, url: String, avatar: String) {
+        val k = key(url)
+        saveSubs(c, subs(c).map { if (key(it.url) == k) it.copy(avatar = avatar) else it })
+    }
 
     /** Подписки из аккаунта YouTube: добавляем к своим (каналы, подписанные только в Kino, не теряются). */
     fun replaceSubs(c: Context, l: List<YouTube.Chan>) {
         val acc = l.associateBy { key(it.url) }
-        // у известных каналов обновляем имя и аватар из аккаунта
+        // у известных каналов обновляем имя и аватар из аккаунта (поиск по таблице, а не перебором — список бывает большим)
         val mine = subs(c).map { m -> acc[key(m.url)]?.let { a -> m.copy(name = a.name.ifBlank { m.name }, avatar = a.avatar ?: m.avatar) } ?: m }
-        saveSubs(c, mine + l.filter { a -> mine.none { key(it.url) == key(a.url) } })
+        val have = mine.mapTo(HashSet()) { key(it.url) }
+        saveSubs(c, mine + l.filter { key(it.url) !in have })
         feedDirty = true
     }
 
@@ -46,7 +60,7 @@ object YtStore {
     /** Ссылки на канал бывают разные (/channel/UC…, /@имя) — сравниваем по хвосту. */
     private fun key(u: String) = u.trimEnd('/').substringAfterLast("/").lowercase()
 
-    fun subscribed(c: Context, url: String) = subs(c).any { key(it.url) == key(url) }
+    fun subscribed(c: Context, url: String): Boolean { subs(c); return key(url) in cacheKeys }
     fun subscribe(c: Context, ch: YouTube.Chan) { saveSubs(c, subs(c) + ch); feedDirty = true }
     fun unsubscribe(c: Context, url: String) { saveSubs(c, subs(c).filter { key(it.url) != key(url) }); feedDirty = true }
 
@@ -56,6 +70,7 @@ object YtStore {
      */
     fun importTakeout(c: Context, text: String): Int {
         val have = subs(c)
+        val seen = have.mapTo(HashSet()) { key(it.url) }
         val add = ArrayList<YouTube.Chan>()
         for (line in text.lines().drop(1)) {
             if (line.isBlank()) continue
@@ -63,7 +78,7 @@ object YtStore {
             val url = cols.getOrNull(1)?.replace("http://", "https://")?.takeIf { isChannelUrl(it) }
                 ?: cols.getOrNull(0)?.takeIf { Regex("^UC[\\w-]{20,24}$").matches(it) }?.let { "https://www.youtube.com/channel/$it" } ?: continue
             val ch = YouTube.Chan(url, cols.getOrNull(2).orEmpty(), null)
-            if (have.none { key(it.url) == key(ch.url) } && add.none { key(it.url) == key(ch.url) }) add += ch
+            if (seen.add(key(ch.url))) add += ch
         }
         if (add.isNotEmpty()) { saveSubs(c, have + add); feedDirty = true }
         return add.size
