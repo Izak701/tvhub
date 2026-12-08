@@ -282,7 +282,7 @@ object YouTube {
     fun playlist(url: String): Pair<String, List<Vid>> {
         init()
         val pi = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(NewPipe.getServiceByUrl(url), url)
-        return pi.name.orEmpty() to pi.relatedItems.orEmpty().filterIsInstance<StreamInfoItem>().map { vid(it) }
+        return pi.name.orEmpty() to pi.relatedItems.orEmpty().filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>().map { vid(it) }
     }
 
     fun videoId(url: String): String? = Regex("""(?:v=|youtu\.be/|shorts/|embed/|youtube:)([\w-]{11})""").find(url)?.groupValues?.get(1)
