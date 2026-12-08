@@ -23,7 +23,9 @@ data class AppInfo(
     val launch: Intent,
     val hasBanner: Boolean,
     val isAdd: Boolean = false,
-    val isAll: Boolean = false
+    val isAll: Boolean = false,
+    /** картинка карточки (обложка из Kino): http… или content://… */
+    val image: String? = null
 )
 
 /** Цвет плиток полосы: градиент из двух цветов. null = баннеры как на Android TV. */
@@ -146,6 +148,14 @@ class AppAdapter(
             h.icon.setPadding(44, 14, 44, 14)
             h.frame.background = if (a.isAll) grad((Theme.accent and 0x00FFFFFF) or 0x66000000, 0x1AFFFFFF)
             else grad(0x33FFFFFF, 0x1AFFFFFF)
+        } else if (!a.image.isNullOrBlank()) {
+            // «Продолжить в Kino»: обложка видео на всю плитку
+            h.icon.scaleType = ImageView.ScaleType.CENTER_CROP
+            h.icon.setPadding(0, 0, 0, 0)
+            h.frame.background = ColorDrawable(0xFF2B2D31.toInt())
+            h.icon.setImageDrawable(null)
+            h.icon.tag = a.image
+            Thumbs.load(ctx, a.image) { b -> if (h.icon.tag == a.image) h.icon.setImageBitmap(b) }
         } else {
             var useBanner = st == null && a.hasBanner
             var dr: Drawable? = if (useBanner) IconStore.get(ctx, a, true) else null
