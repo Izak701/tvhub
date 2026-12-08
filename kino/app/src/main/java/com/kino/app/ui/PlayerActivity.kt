@@ -285,6 +285,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onError(msg: String) = showError(msg)
 
+    override fun onInfo(msg: String) = info(msg)
+
     override fun onClosed() {
         if (sleepAtEnd) { sleepAtEnd = false; info("Спокойной ночи 🌙"); finish(); return }
         // серия закончилась, а на странице сайта есть следующая — включаем её
@@ -700,10 +702,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }.start()
     }
 
-    override fun onNeedWeb(url: String) {
+    override fun onNeedWeb(url: String, stay: Boolean) {
         val ref = svc?.referer.orEmpty()
         svc?.close()
-        startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", url).putExtra("referer", ref))
+        startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", url).putExtra("referer", ref).putExtra("stay", stay))
         finish()
     }
 
