@@ -105,6 +105,7 @@
                 <ImageButton android:id="@+id/rotateBtn" style="@style/CtrlBtn"
                     android:contentDescription="Поворот" android:src="@drawable/ic_rotate" />
                 <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+                <TextView android:id="@+id/nextChip" style="@style/CtrlChip" android:text="Дальше ▸" android:visibility="gone" />
                 <TextView android:id="@+id/qualityBtn" style="@style/CtrlChip" android:text="Авто" android:visibility="gone" />
                 <TextView android:id="@+id/speedBtn" style="@style/CtrlChip" android:text="1.0×" />
                 <TextView android:id="@+id/aspectBtn" style="@style/CtrlChip" android:text="Вписать" />
