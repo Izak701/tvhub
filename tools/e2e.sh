@@ -71,3 +71,4 @@ grep -E "KinoYT|AndroidRuntime|FATAL|ANR|VLC|libvlc|kino" $OUT/logcat_full.txt |
 adb shell "run-as $PKG cat files/crash.txt" > $OUT/crash.txt 2>&1
 adb shell "run-as $PKG cat files/crash_last.txt" > $OUT/crash_last.txt 2>&1
 echo done
+# прогон: 2026-12-08
