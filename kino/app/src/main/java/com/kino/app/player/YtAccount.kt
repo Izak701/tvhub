@@ -77,6 +77,26 @@ object YtAccount {
         return out.values.toList()
     }
 
+    /**
+     * Отметить ролик просмотренным в аккаунте — он появится в истории YouTube (как делает SmartTube).
+     * Берём из ответа плеера адрес статистики просмотра и «стучимся» в него от имени аккаунта.
+     */
+    fun markWatched(videoId: String) {
+        val pr = call("player", JSONObject().put("videoId", videoId))
+        val base = pr.optJSONObject("playbackTracking")?.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl")
+            ?.takeIf { it.startsWith("http") } ?: return
+        val abc = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+        val rnd = java.security.SecureRandom()
+        val cpn = (1..16).map { abc[rnd.nextInt(abc.length)] }.joinToString("")
+        val c = URL(base.replace("https://s.youtube.com", "https://www.youtube.com") + "&ver=2&cpn=$cpn").openConnection() as HttpURLConnection
+        c.connectTimeout = 10000; c.readTimeout = 10000
+        c.setRequestProperty("Cookie", cookies())
+        auth()?.let { c.setRequestProperty("Authorization", it) }
+        c.setRequestProperty("X-Goog-AuthUser", "0")
+        c.setRequestProperty("Origin", ORIGIN)
+        c.responseCode; c.disconnect()
+    }
+
     fun subscribe(channelId: String) { call("subscription/subscribe", JSONObject().put("channelIds", JSONArray().put(channelId))) }
     fun unsubscribe(channelId: String) { call("subscription/unsubscribe", JSONObject().put("channelIds", JSONArray().put(channelId))) }
 
