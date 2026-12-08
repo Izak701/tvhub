@@ -658,7 +658,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     setPadding(px(6f), px(6f), px(6f), px(6f)); isFocusable = true; isClickable = true
                 }
                 val img = android.widget.ImageView(c).apply {
-                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF); tag = "img"
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF)
                     clipToOutline = true
                     outlineProvider = object : android.view.ViewOutlineProvider() {
                         override fun getOutline(v: android.view.View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, px(10f).toFloat())
@@ -666,11 +666,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 }
                 col.addView(img, android.widget.LinearLayout.LayoutParams(cardW, cardW * 9 / 16))
                 col.addView(android.widget.TextView(c).apply {
-                    tag = "t"; setTextColor(android.graphics.Color.WHITE); textSize = 13f; maxLines = 2
+                    setTextColor(android.graphics.Color.WHITE); textSize = 13f; maxLines = 2
                     ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(2f), px(6f), px(2f), 0)
                 })
                 col.addView(android.widget.TextView(c).apply {
-                    tag = "s"; setTextColor(0x99FFFFFF.toInt()); textSize = 11f; maxLines = 1
+                    setTextColor(0x99FFFFFF.toInt()); textSize = 11f; maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(2f), px(2f), px(2f), 0)
                 })
                 val ring = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(12f).toFloat(); setColor(0x1AFFFFFF); setStroke(px(3f), accent) }
@@ -678,14 +678,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     v.background = if (f) ring else null
                     v.animate().scaleX(if (f) 1.05f else 1f).scaleY(if (f) 1.05f else 1f).setDuration(110).start()
                 }
-                return object : androidx.recyclerview.widget.RecyclerView.ViewHolder(col) {}
+                return CardHolder(col, img, col.getChildAt(1) as android.widget.TextView, col.getChildAt(2) as android.widget.TextView)
             }
             override fun onBindViewHolder(h: androidx.recyclerview.widget.RecyclerView.ViewHolder, pos: Int) {
                 val card = cards[pos]
+                val ch = h as CardHolder
                 val v = h.itemView
-                ImageLoader.load(v.findViewWithTag("img"), card.thumb)
-                v.findViewWithTag<android.widget.TextView>("t").text = card.name
-                v.findViewWithTag<android.widget.TextView>("s").text = card.sub
+                ImageLoader.load(ch.img, card.thumb)
+                ch.title.text = card.name
+                ch.sub.text = card.sub
                 v.setOnClickListener {
                     hideNextPanel()
                     if (card.queueIdx >= 0) s.playIndex(card.queueIdx) else s.playNextInserted(card.uri, card.name)
@@ -730,6 +731,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
         }.start()
     }
+
+    private class CardHolder(v: android.view.View, val img: android.widget.ImageView,
+                             val title: android.widget.TextView, val sub: android.widget.TextView) :
+        androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
 
     private fun hideNextPanel() {
         val p = nextPanel ?: return
