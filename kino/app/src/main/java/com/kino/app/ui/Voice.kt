@@ -18,8 +18,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
  */
 object Voice {
     fun listen(a: Activity, prompt: String = "Говорите…", done: (String) -> Unit) {
-        if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            a.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 77)
+        if (androidx.core.content.ContextCompat.checkSelfPermission(a, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            androidx.core.app.ActivityCompat.requestPermissions(a, arrayOf(Manifest.permission.RECORD_AUDIO), 77)
             android.widget.Toast.makeText(a, "Разрешите микрофон и нажмите ещё раз", android.widget.Toast.LENGTH_LONG).show()
             return
         }
