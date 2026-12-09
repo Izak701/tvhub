@@ -121,6 +121,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, backToMini)
         setContentView(R.layout.activity_player)
         hideSystemUi()
         // «Алиса, включи пятый канал» (через Пульт) → 5-я серия
@@ -216,10 +217,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return true
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (goMini()) return
-        @Suppress("DEPRECATION") super.onBackPressed()
+    /** Системное «Назад» (кнопка, жест, предиктивный жест Android 13+) — тоже в мини-плеер. */
+    private val backToMini = object : androidx.activity.OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (goMini()) return
+            isEnabled = false; onBackPressedDispatcher.onBackPressed()
+        }
     }
 
     override fun onStop() {
