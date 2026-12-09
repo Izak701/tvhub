@@ -102,6 +102,18 @@ shot 37_history_next 25
 adb logcat -d | grep -E "KinoEp" > $OUT/kinoep.txt
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
+echo "== 5e. Мини-плеер (телефонный режим): «Назад» — видео дальше в уголке"
+adb shell am force-stop $PKG
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"
+adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 4
+adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/ep2.mp4?tok=mini' --esal names 'Мини тест' --ei index 0"
+sleep 12; key KEYCODE_BACK; shot 38_mini 6
+p1=$(adb shell dumpsys media_session | grep -m1 -o "position=[0-9]*"); sleep 10
+p2=$(adb shell dumpsys media_session | grep -m1 -o "position=[0-9]*"); shot 39_mini_10s 0
+echo "мини-плеер: $p1 → $p2 (должно расти)"; adb logcat -d | grep -E "KinoMini|AndroidRuntime" | tail -20
+adb shell am force-stop $PKG
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
+
 echo "== 6. Обезьянка (случайные нажатия)"
 adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 200 -s 42 -v 1500 > $OUT/monkey.txt 2>&1
 shot 40_after_monkey 2
