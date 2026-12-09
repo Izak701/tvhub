@@ -206,6 +206,7 @@ class PlaybackService : Service() {
 
     /** @param startAtMs −1 — с сохранённого места (со спросом), иначе с этой позиции без вопросов */
     fun setPlaylist(list: List<Item>, start: Int, referer: String, titleId: String?, sourceId: String?, startAtMs: Long = -1L) {
+        loopOne = false
         savePos()
         items.clear(); items += list
         index = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))
@@ -446,6 +447,8 @@ class PlaybackService : Service() {
      * без посредника; не вышло — сообщаем причину (код ответа сервера), чтобы было что прислать в отчёте.
      */
     private var midEndTries = 0
+    /** Повторять текущее видео. */
+    var loopOne = false
     private fun midEnd(at: Long) {
         val it = current() ?: return
         listener?.onInfo("Связь с видео прервалась — продолжаю с ${at / 60000}:${"%02d".format(at / 1000 % 60)}")
@@ -578,6 +581,8 @@ class PlaybackService : Service() {
                     handler.post { earlyFail() }
                     listener?.onVlcEvent(ev); return
                 }
+                // «Повтор» (как в YouTube) — то же видео сначала
+                if (loopOne && current() != null) { handler.post { playCurrent(0L, keepQuality = true) }; listener?.onVlcEvent(ev); return }
                 // «Видео закончилось» посреди просмотра: поток оборвался (ссылка протухла, сеть, посредник) —
                 // это не конец ролика. Тихо открываем заново с того же места (до 3 раз на ролик).
                 val at = runCatching { mp.time }.getOrDefault(0L).coerceAtLeast(maxTime)

@@ -1840,6 +1840,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         items += "Масштаб · ${scales[scaleIdx].second}" to { findViewById<View>(R.id.aspectBtn).performClick() }
         if (ytChapters.isNotEmpty()) items += "Главы · ${ytChapters.size}" to { chaptersMenu() }
         if (!isTv()) items += "Заблокировать экран" to { setLocked(true) }
+        items += "Повтор видео · ${if (s.loopOne) "вкл" else "выкл"}" to { s.loopOne = !s.loopOne; info(if (s.loopOne) "Видео будет повторяться" else "Повтор выключен") }
         items += "Таймер сна · ${sleepLabel ?: "выкл"}" to { sleepMenu() }
         val ap = prefs().getBoolean("yt_autoplay", false)
         items += "Автовоспроизведение · ${if (ap) "вкл" else "выкл"}" to {
