@@ -1147,10 +1147,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun updateNavButtons() {
         val s = svc ?: return
         val d = epDriver
-        findViewById<View>(R.id.prevBtn).alpha = if (s.index > 0 || d?.prev() != null) 1f else 0.3f
-        findViewById<View>(R.id.nextBtn).alpha = if (s.index < s.items.lastIndex || d?.next() != null || ytFeed()) 1f else 0.3f
+        findViewById<View>(R.id.prevBtn)?.alpha = if (s.index > 0 || d?.prev() != null) 1f else 0.3f
+        findViewById<View>(R.id.nextBtn)?.alpha = if (s.index < s.items.lastIndex || d?.next() != null || ytFeed()) 1f else 0.3f
         // YouTube: заметная кнопка «Дальше ▸» внизу — откуда бы ни открыли ролик (из истории, ссылкой…)
-        findViewById<View>(R.id.nextChip).visibility = if (ytFeed()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.nextChip)?.visibility = if (ytFeed() && !shortsMode) View.VISIBLE else View.GONE
     }
 
     /** Кнопка «Серии» в верхней панели — когда на странице нашлись серии. */
@@ -2072,6 +2072,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // ----- Android TV -----
             listOf(back, more, subs).forEach { detach(it) }
             stash.addView(back)   // на ТВ «Назад» — кнопка пульта
+            stash.addView(nextChip); stash.addView(rotate) // на ТВ «Дальше» — кнопка ⏭ (раньше «Дальше» терялся и плеер падал)
             (findViewById<TextView>(R.id.title)).textSize = 20f
             center.visibility = View.GONE
             listOf(prev, playBtn, next).forEach { detach(it) }
