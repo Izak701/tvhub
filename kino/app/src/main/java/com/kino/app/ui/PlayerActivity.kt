@@ -1872,7 +1872,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 val subs = if (i.uploaderSubscriberCount >= 0) " · %,d подписчиков".format(i.uploaderSubscriberCount).replace(',', ' ') else ""
                 box.addView(line(i.uploaderName.orEmpty() + subs, 15f, bold = true))
                 val desc = i.description?.content.orEmpty()
-                val text: CharSequence = if (i.description?.type == org.schabi.newpipe.extractor.stream.Description.HTML)
+                val text: CharSequence = if (i.description?.type == 1 /* HTML */)
                     androidx.core.text.HtmlCompat.fromHtml(desc, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT) else desc
                 if (text.isNotBlank()) box.addView(line(text, 14f, alpha = 0xDD))
                 val scroll = android.widget.ScrollView(this).apply { addView(box) }
