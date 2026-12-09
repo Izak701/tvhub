@@ -73,6 +73,10 @@ class TvRail(private val a: Activity, private var current: String, private val o
             item.setOnClickListener { onPick(n.id) }
             r.addView(item, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6f) })
         }
+        // зажали «вниз»/«вверх» — фокус останавливается на последнем/первом пункте меню, а не улетает в содержимое
+        val all = (0 until r.childCount).map { r.getChildAt(it) }.filter { it.isFocusable }
+        all.firstOrNull()?.setOnKeyListener { _, k, e -> k == android.view.KeyEvent.KEYCODE_DPAD_UP && e.action == android.view.KeyEvent.ACTION_DOWN }
+        all.lastOrNull()?.setOnKeyListener { _, k, e -> k == android.view.KeyEvent.KEYCODE_DPAD_DOWN && e.action == android.view.KeyEvent.ACTION_DOWN }
         setOpen(false)
     }
 

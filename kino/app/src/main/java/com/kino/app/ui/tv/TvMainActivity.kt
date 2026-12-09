@@ -35,6 +35,9 @@ import com.kino.app.ui.home.Tint
  * ниже ряды карточек с картинками. Управление пультом.
  */
 class TvMainActivity : AppCompatActivity() {
+    /** Кнопка поиска/микрофона на пульте — голос в Kino, а не в Ассистента. */
+    override fun onSearchRequested(): Boolean { com.kino.app.ui.home.Home.voice(this) { q -> com.kino.app.ui.home.Home.searchOnSites(this, q) }; return true }
+
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var home: HomeView
     private lateinit var backdrop: ImageView

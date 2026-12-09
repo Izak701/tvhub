@@ -44,6 +44,9 @@ import com.kino.app.ui.home.px
  * Без входа в аккаунт: подписки свои (можно перенести из Google Takeout).
  */
 class YouTubeActivity : AppCompatActivity() {
+    /** Кнопка поиска/микрофона на пульте — голосовой поиск по YouTube в Kino. */
+    override fun onSearchRequested(): Boolean { voiceSearch(); return true }
+
     /** Ушли из Kino с открытым мини-плеером — видео продолжается в «картинке в картинке». */
     override fun onUserLeaveHint() { super.onUserLeaveHint(); MiniPlayer.onLeave(this) }
 
@@ -196,6 +199,11 @@ class YouTubeActivity : AppCompatActivity() {
             tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // аккаунт — внизу меню
             accountItem = railItem(R.drawable.ic_key, "Войти") { accountMenu() }
             tabs.addView(accountItem)
+            // зажали «вниз»/«вверх» — фокус останавливается на краю меню, а не улетает в ленту
+            (0 until tabs.childCount).map { tabs.getChildAt(it) }.filter { it.isFocusable }.let { l ->
+                l.firstOrNull()?.setOnKeyListener { _, k, e -> k == KeyEvent.KEYCODE_DPAD_UP && e.action == KeyEvent.ACTION_DOWN }
+                l.lastOrNull()?.setOnKeyListener { _, k, e -> k == KeyEvent.KEYCODE_DPAD_DOWN && e.action == KeyEvent.ACTION_DOWN }
+            }
             outer.addView(android.widget.ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(tabs) },
                 LinearLayout.LayoutParams(railW, -1))
         } else {
@@ -206,7 +214,8 @@ class YouTubeActivity : AppCompatActivity() {
                 setPadding(px(2f), px(4f), px(2f), px(4f))
             }
             fun bottom(v: LinearLayout) = v.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(1f); marginEnd = px(1f) }; tabs.addView(it) }
-            for (t in Tab.values()) bottom(railItem(t.icon, if (t == Tab.LATER) "Позже" else t.title) { show(t) }).also { railTabs += t to it }
+            // телефон: «В тренде» — значком у строки поиска (как «Навигатор» в YouTube), внизу места мало
+            for (t in Tab.values().filter { it != Tab.TRENDING }) bottom(railItem(t.icon, if (t == Tab.LATER) "Позже" else t.title) { show(t) }).also { railTabs += t to it }
             accountItem = bottom(railItem(R.drawable.ic_key, "Войти") { accountMenu() })
         }
         val root = LinearLayout(this).apply {
@@ -236,6 +245,17 @@ class YouTubeActivity : AppCompatActivity() {
             focusBg(this, pill(0x22FFFFFF, 0), pill(0x33FFFFFF, accent))
         }
         head.addView(search, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(android.widget.ImageButton(this).apply {
+            setImageResource(R.drawable.ic_mic); contentDescription = "Голосовой поиск"
+            setBackgroundColor(Color.TRANSPARENT); setColorFilter(Color.WHITE); isFocusable = true
+            setPadding(px(10f), px(10f), px(10f), px(10f)); setOnClickListener { voiceSearch() }
+            focusBg(this, pill(0x00000000, 0), pill(0x33FFFFFF, accent))
+        }, LinearLayout.LayoutParams(px(48f), px(48f)).apply { marginStart = px(6f) })
+        if (!tv) head.addView(android.widget.ImageButton(this).apply {
+            setImageResource(R.drawable.ic_star); contentDescription = "В тренде"
+            setBackgroundColor(Color.TRANSPARENT); setColorFilter(Color.WHITE)
+            setPadding(px(10f), px(10f), px(10f), px(10f)); setOnClickListener { show(Tab.TRENDING) }
+        }, LinearLayout.LayoutParams(px(48f), px(48f)))
         setupSuggest()
         root.addView(head, LinearLayout.LayoutParams(-1, -2))
         // заголовок раздела
@@ -519,6 +539,8 @@ class YouTubeActivity : AppCompatActivity() {
             }
         }.start()
     }
+
+    private fun voiceSearch() = Voice.listen(this, "Что найти на YouTube?") { q -> search.setText(q); doSearch() }
 
     private fun doSearch() {
         suggestPop?.dismiss()

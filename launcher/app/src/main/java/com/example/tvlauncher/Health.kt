@@ -89,6 +89,7 @@ object Health {
             if (pult != null && !pultSvc) openA11y()
         }
         add(MenuEntry(L.t("Проверить обновления"), L.t("все приложения семейства"))) { Updater.run(a, true) }
+        add(MenuEntry(L.t("Папка с обновлениями"), L.t("Загрузки → TvHub: установить скачанное вручную"))) { Updater.openUpdatesFolder(a) }
 
         add(MenuEntry(L.t("Устройство"), header = true))
         add(MenuEntry(L.t("Память"), L.f("свободно {} из {}", gb(availRamMb(a)), gb(ram))))

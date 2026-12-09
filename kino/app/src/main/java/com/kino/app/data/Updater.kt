@@ -205,7 +205,7 @@ object Updater {
             }
             main.post {
                 runCatching { dlg.dismiss() }
-                res.onSuccess { install(act, it) }
+                res.onSuccess { publish(act, it); install(act, it) }
                     .onFailure { if (!cancelled) Toast.makeText(act, "Не удалось скачать: ${it.message}", Toast.LENGTH_LONG).show() }
             }
         }.start()
@@ -224,6 +224,49 @@ object Updater {
             return c
         }
         error("слишком много перенаправлений")
+    }
+
+    /** Последнее скачанное обновление (в Kino). */
+    fun lastApk(c: Context): File? = File(c.cacheDir, "updates").listFiles()?.filter { it.name.endsWith(".apk") }?.maxByOrNull { it.lastModified() }
+
+    /** Копия обновления в «Загрузки/Kino» — чтобы найти и поставить вручную из любого файлового менеджера. */
+    private fun publish(c: Context, f: File) = runCatching {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val cr = c.contentResolver
+            val cv = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Kino")
+            }
+            cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)?.let { u ->
+                cr.openOutputStream(u)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+            }
+        } else {
+            val d = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Kino").apply { mkdirs() }
+            f.copyTo(File(d, f.name), overwrite = true)
+        }
+    }
+
+    /** «Папка с обновлением»: поставить скачанный файл вручную или открыть папку «Загрузки/Kino». */
+    fun folderDialog(act: Activity) {
+        val f = lastApk(act)
+        val b = dialog(act).setTitle("Папка с обновлением")
+            .setMessage((if (f != null) "Скачано: ${f.name} (%.1f МБ).\n\n".format(f.length() / 1048576.0) else "Обновление ещё не скачивалось.\n\n") +
+                "Копия лежит в «Загрузки → Kino». Если установка не началась сама — нажмите «Установить» или откройте папку и выберите файл.")
+            .setNegativeButton("Закрыть", null)
+            .setNeutralButton("Открыть папку") { _, _ -> openFolder(act) }
+        if (f != null) b.setPositiveButton("Установить") { _, _ -> install(act, f) }
+        b.show()
+    }
+
+    private fun openFolder(act: Activity) {
+        val doc = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/Kino")
+        val tries = listOf(
+            Intent(Intent.ACTION_VIEW).setDataAndType(doc, android.provider.DocumentsContract.Document.MIME_TYPE_DIR),
+            Intent(Intent.ACTION_VIEW).setDataAndType(doc, "resource/folder"),
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))
+        for (i in tries) if (runCatching { act.startActivity(i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }.isSuccess) return
+        Toast.makeText(act, "Нет приложения «Файлы» — нажмите «Установить»", Toast.LENGTH_LONG).show()
     }
 
     private fun install(act: Activity, f: File) {

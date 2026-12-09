@@ -372,6 +372,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 "Версия ${com.kino.app.data.Updater.currentName(ctx)}" +
                     if (at > 0) " · проверено " + com.kino.app.ui.Ago.ru(at) else "")
             u.view.setOnClickListener { com.kino.app.data.Updater.check(requireActivity(), manual = true) { if (isAdded) build() } }
+            row(this, R.drawable.ic_folder, cGreen, "Папка с обновлением", "Установить скачанное вручную · Загрузки → Kino")
+                .view.setOnClickListener { com.kino.app.data.Updater.folderDialog(requireActivity()) }
             switchRow(this, R.drawable.ic_download, cGreen, "Проверять автоматически", "При запуске, через GitHub",
                 com.kino.app.data.Updater.auto(ctx)) { prefs.edit().putBoolean("upd_auto", it).apply() }
             row(this, R.drawable.ic_info, cGreen, "Сообщить об ошибке", "Описание + журнал приложения → GitHub, Telegram или скопировать")

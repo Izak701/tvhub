@@ -1,0 +1,94 @@
+package com.kino.app.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.widget.TextView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+
+/**
+ * Голосовой ввод прямо в Kino. Сначала — распознавание внутри приложения (речь уходит к нам, а не в Ассистента,
+ * который сам открывал Google или обычный YouTube). Не вышло (нет звука, сервис занят) — запасной путь
+ * через окно распознавания устройства с возвратом текста в Kino.
+ */
+object Voice {
+    fun listen(a: Activity, prompt: String = "Говорите…", done: (String) -> Unit) {
+        if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            a.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 77)
+            android.widget.Toast.makeText(a, "Разрешите микрофон и нажмите ещё раз", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(a)) { fallback(a, prompt, done); return }
+        val sr = runCatching { SpeechRecognizer.createSpeechRecognizer(a) }.getOrNull() ?: run { fallback(a, prompt, done); return }
+        val d = a.resources.displayMetrics.density
+        val tv = TextView(a).apply { text = "🎤 $prompt"; textSize = 20f; setPadding((24 * d).toInt(), (20 * d).toInt(), (24 * d).toInt(), (8 * d).toInt()) }
+        var finished = false
+        val dlg = MaterialAlertDialogBuilder(a).setView(tv)
+            .setNegativeButton("Отмена") { _, _ -> finished = true; runCatching { sr.cancel(); sr.destroy() } }
+            .setOnCancelListener { finished = true; runCatching { sr.cancel(); sr.destroy() } }
+            .show()
+        fun end() { finished = true; runCatching { dlg.dismiss() }; a.window.decorView.post { runCatching { sr.destroy() } } }
+        var heard = false
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) { tv.text = "🎤 $prompt" }
+            override fun onBeginningOfSpeech() { heard = true }
+            override fun onRmsChanged(v: Float) { if (v > 2f) heard = true; tv.alpha = (0.6f + (v.coerceIn(0f, 10f) / 25f)) }
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() { tv.text = "Распознаю…" }
+            override fun onPartialResults(b: Bundle?) {
+                b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { tv.text = "🎤 $it" }
+            }
+            override fun onEvent(t: Int, b: Bundle?) {}
+            override fun onResults(b: Bundle?) {
+                if (finished) return
+                val r = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                end()
+                if (!r.isNullOrBlank()) done(r) else android.widget.Toast.makeText(a, "Не расслышал — попробуйте ещё раз", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            override fun onError(code: Int) {
+                if (finished) return
+                end()
+                android.util.Log.w("KinoVoice", "recognizer error $code heard=$heard")
+                when (code) {
+                    // звук до нас не дошёл (микрофон пульта отдаёт голос только Ассистенту) или сервис не работает — запасной путь
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_CLIENT,
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fallback(a, prompt, done)
+                    SpeechRecognizer.ERROR_NO_MATCH -> if (heard) android.widget.Toast.makeText(a, "Не расслышал — попробуйте ещё раз", android.widget.Toast.LENGTH_SHORT).show() else fallback(a, prompt, done)
+                    else -> fallback(a, prompt, done)
+                }
+            }
+        })
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, a.packageName)
+        runCatching { sr.startListening(i) }.onFailure { end(); fallback(a, prompt, done) }
+    }
+
+    /** Окно распознавания устройства; текст возвращается в Kino. */
+    private fun fallback(a: Activity, prompt: String, done: (String) -> Unit) {
+        val ca = a as? androidx.activity.ComponentActivity ?: return
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, a.packageName)
+        val holder = arrayOfNulls<androidx.activity.result.ActivityResultLauncher<Intent>>(1)
+        val launcher = ca.activityResultRegistry.register("voice" + System.nanoTime(),
+            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+            r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(done)
+            holder[0]?.unregister()
+        }
+        holder[0] = launcher
+        try { launcher.launch(i) } catch (e: Throwable) {
+            launcher.unregister()
+            android.widget.Toast.makeText(a, "Голосовой ввод на этом устройстве недоступен — скажите в приложении Пульт на телефоне", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+}

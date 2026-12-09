@@ -13,6 +13,9 @@ import com.kino.app.data.Catalogs
 import com.kino.app.data.Title
 
 class MainActivity : AppCompatActivity() {
+    /** Кнопка поиска/микрофона на пульте — голос в Kino, а не в Ассистента. */
+    override fun onSearchRequested(): Boolean { com.kino.app.ui.home.Home.voice(this) { q -> com.kino.app.ui.home.Home.searchOnSites(this, q) }; return true }
+
     /** Ушли из Kino с открытым мини-плеером — видео продолжается в «картинке в картинке». */
     override fun onUserLeaveHint() { super.onUserLeaveHint(); MiniPlayer.onLeave(this) }
 
