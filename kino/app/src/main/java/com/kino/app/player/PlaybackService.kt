@@ -206,6 +206,7 @@ class PlaybackService : Service() {
 
     /** @param startAtMs −1 — с сохранённого места (со спросом), иначе с этой позиции без вопросов */
     fun setPlaylist(list: List<Item>, start: Int, referer: String, titleId: String?, sourceId: String?, startAtMs: Long = -1L) {
+        loopOne = false
         savePos()
         items.clear(); items += list
         index = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))
@@ -255,7 +256,7 @@ class PlaybackService : Service() {
         val token = ++loadToken
         if (!keepQuality) {
             stallStep = 0; swDecode = false
-            if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyStep = 0; noChunk = false }
+            if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyStep = 0; noChunk = false; midEndTries = 0 }
             qualities = emptyList(); qualityIdx = 0
             if (LinkResolver.needsResolve(it.uri)) {
                 // сначала читаем master-плейлист, чтобы сразу стартовать в нужном качестве
@@ -445,6 +446,19 @@ class PlaybackService : Service() {
      * Видео «закончилось», не начавшись: пробуем по очереди — свежие ссылки, другой способ (HLS),
      * без посредника; не вышло — сообщаем причину (код ответа сервера), чтобы было что прислать в отчёте.
      */
+    private var midEndTries = 0
+    /** Повторять текущее видео. */
+    var loopOne = false
+    private fun midEnd(at: Long) {
+        val it = current() ?: return
+        listener?.onInfo("Связь с видео прервалась — продолжаю с ${at / 60000}:${"%02d".format(at / 1000 % 60)}")
+        val yt = YouTube.isYoutube(it.uri)
+        if (yt) { YouTube.forgetCaches(); playCurrent(at, keepQuality = true); return }
+        // сайт: ссылка могла протухнуть — свежая со страницы продолжит с текущего места
+        if (referer.startsWith("http") && listener?.onNeedFreshLink() == true) return
+        playCurrent(at, keepQuality = true)
+    }
+
     private fun earlyFail() {
         val it = current() ?: return
         android.util.Log.w("KinoYT", "early end step=$earlyStep q=$qualityIdx/${qualities.size} uri=${it.uri}")
@@ -565,6 +579,17 @@ class PlaybackService : Service() {
                 // «закончилось», так и не начав играть — это сбой загрузки, а не конец ролика
                 if (maxTime - startedAt < 3000 && (durationMs <= 0 || durationMs > 10_000)) {
                     handler.post { earlyFail() }
+                    listener?.onVlcEvent(ev); return
+                }
+                // «Повтор» (как в YouTube) — то же видео сначала
+                if (loopOne && current() != null) { handler.post { playCurrent(0L, keepQuality = true) }; listener?.onVlcEvent(ev); return }
+                // «Видео закончилось» посреди просмотра: поток оборвался (ссылка протухла, сеть, посредник) —
+                // это не конец ролика. Тихо открываем заново с того же места (до 3 раз на ролик).
+                val at = runCatching { mp.time }.getOrDefault(0L).coerceAtLeast(maxTime)
+                if (durationMs > 60_000 && at in 5_000 until durationMs - 20_000 && midEndTries < 3) {
+                    midEndTries++
+                    android.util.Log.w("KinoYT", "mid end at=$at dur=$durationMs try=$midEndTries")
+                    handler.post { midEnd(at) }
                     listener?.onVlcEvent(ev); return
                 }
                 markWatched(index)

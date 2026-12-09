@@ -308,6 +308,11 @@ object YouTube {
     }
 
     /** «Главная» без аккаунта: популярное из доступных подборок YouTube. */
+    /** Подсказки поиска, как в строке поиска YouTube. */
+    fun suggest(q: String): List<String> = runCatching {
+        init(); yt().suggestionExtractor.suggestionList(q).take(10)
+    }.getOrDefault(emptyList())
+
     fun trending(): List<Vid> {
         val s = yt()
         val kl = s.kioskList

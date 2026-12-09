@@ -264,6 +264,8 @@ object Updater {
                     }
                     if (!got.equals(u.sha256.trim(), true)) { f.delete(); throw java.io.IOException(L.t("файл повреждён или подменён (контрольная сумма не совпала)")) }
                 }
+                // копия в «Загрузки/TvHub» — если установка не пройдёт, файл можно поставить вручную («Папка с обновлениями»)
+                runCatching { publish(a, u, f) }
                 ui.post { install(a, u, f) { pr.close(); f.delete(); step(a, l, i + 1) } }
             } catch (e: Throwable) {
                 ui.post { pr.close(); downloadFailed(a, u, l, i, e) }
@@ -499,7 +501,10 @@ object Updater {
     }
 
     private fun openFolder(a: Activity) {
+        val doc = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/TvHub")
         val tries = listOf(
+            Intent(Intent.ACTION_VIEW).setDataAndType(doc, android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
             Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS),
             Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
         )

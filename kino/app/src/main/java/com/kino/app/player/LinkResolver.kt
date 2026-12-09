@@ -74,7 +74,8 @@ object LinkResolver {
 
     fun hls(url: String, referer: String): List<PlaybackService.Quality> {
         val text = Fetcher.get(url, referer)
-        if (!text.contains("#EXT-X-STREAM-INF")) return emptyList()
+        // сайт отдал уже одно качество (…/720.mp4:hls:manifest.m3u8, …/hls/720/index.m3u8) — ищем соседние 360/480/1080…
+        if (!text.contains("#EXT-X-STREAM-INF")) return runCatching { siblings(url, referer) }.getOrDefault(emptyList())
         val base = URL(url)
         val out = mutableListOf<PlaybackService.Quality>()
         val lines = text.lines()

@@ -25,6 +25,9 @@ import android.net.Uri
 
 /** Просмотр сайта как файлового менеджера: папки → видео → плеер (стриминг). */
 class SiteActivity : AppCompatActivity() {
+    /** Ушли из Kino с открытым мини-плеером — видео продолжается в «картинке в картинке». */
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); MiniPlayer.onLeave(this) }
+
     private val stack = ArrayList<String>()
     private var entries: List<SiteParser.Entry> = emptyList()
     private var siteName = ""

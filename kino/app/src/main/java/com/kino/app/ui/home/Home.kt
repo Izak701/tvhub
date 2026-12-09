@@ -180,24 +180,7 @@ object HomeActions {
     }
 
     /** Голосовой ввод (Google/Яндекс-ассистент устройства или пульт с микрофоном). */
-    fun voice(a: Activity, done: (String) -> Unit) {
-        val ca = a as? androidx.activity.ComponentActivity ?: return
-        val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Скажите название")
-        val holder = arrayOfNulls<androidx.activity.result.ActivityResultLauncher<Intent>>(1)
-        val launcher = ca.activityResultRegistry.register("voice" + System.nanoTime(),
-            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
-            r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(done)
-            holder[0]?.unregister()
-        }
-        holder[0] = launcher
-        try { launcher.launch(i) } catch (e: Throwable) {
-            launcher.unregister()
-            android.widget.Toast.makeText(a, "Голосовой ввод на этом устройстве недоступен", android.widget.Toast.LENGTH_LONG).show()
-        }
-    }
+    fun voice(a: Activity, done: (String) -> Unit) = com.kino.app.ui.Voice.listen(a, "Скажите название", done)
 
     /** Поле ввода → поиск на сайтах, где смотрели, или в Яндексе. */
     fun searchDialog(a: Activity) {

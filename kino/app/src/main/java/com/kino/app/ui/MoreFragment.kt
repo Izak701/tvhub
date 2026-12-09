@@ -207,6 +207,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             }
             if (!isTv(ctx)) switchRow(this, R.drawable.ic_tv, cYellow, "Картинка в картинке",
                 "Вышли на главный экран во время просмотра — видео в маленьком окне", prefs.getBoolean("pip", true)) { prefs.edit().putBoolean("pip", it).apply() }
+            if (!isTv(ctx)) switchRow(this, R.drawable.ic_layers, cYellow, "Мини-плеер",
+                "«Назад» или смахнуть вниз в плеере — видео дальше играет в уголке Kino", prefs.getBoolean("mini", true)) { prefs.edit().putBoolean("mini", it).apply() }
             row(this, R.drawable.ic_edit, cYellow, "Субтитры: размер, цвет, фон", "Применится при следующем запуске видео").view.setOnClickListener { subtitleDialog() }
             row(this, R.drawable.ic_speed, cYellow, "Регуляторы яркости и звука",
                 if (GestureCfg.on(ctx)) "Свайп у края экрана · толщина, размер и положение" else "Выключены")
@@ -370,6 +372,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 "Версия ${com.kino.app.data.Updater.currentName(ctx)}" +
                     if (at > 0) " · проверено " + com.kino.app.ui.Ago.ru(at) else "")
             u.view.setOnClickListener { com.kino.app.data.Updater.check(requireActivity(), manual = true) { if (isAdded) build() } }
+            row(this, R.drawable.ic_folder, cGreen, "Папка с обновлением", "Установить скачанное вручную · Загрузки → Kino")
+                .view.setOnClickListener { com.kino.app.data.Updater.folderDialog(requireActivity()) }
             switchRow(this, R.drawable.ic_download, cGreen, "Проверять автоматически", "При запуске, через GitHub",
                 com.kino.app.data.Updater.auto(ctx)) { prefs.edit().putBoolean("upd_auto", it).apply() }
             row(this, R.drawable.ic_info, cGreen, "Сообщить об ошибке", "Описание + журнал приложения → GitHub, Telegram или скопировать")
