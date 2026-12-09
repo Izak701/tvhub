@@ -154,7 +154,7 @@ class ShortsActivity : AppCompatActivity() {
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         likeV = side(R.drawable.ic_thumb_up, "Нравится") { rate("like", "Отмечено: нравится") }
         column.addView(likeV)
-        column.addView(side(R.drawable.ic_thumb_down, "Не нравится") { rate("dislike", "Отмечено: не нравится") })
+        column.addView(side(R.drawable.ic_thumb_down, "Не\nнравится") { rate("dislike", "Отмечено: не нравится") })
         column.addView(side(R.drawable.ic_comment, "Коммент.") { comments() })
         column.addView(side(R.drawable.ic_share, "Поделиться") { share() })
         column.addView(side(R.drawable.ic_more_vert, "") { more() })
@@ -216,7 +216,7 @@ class ShortsActivity : AppCompatActivity() {
     private fun TextView.shadow() = setShadowLayer(6f, 0f, 1f, 0xAA000000.toInt())
 
     private fun side(icon: Int, label: String, click: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 12.5f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; shadow()
+        text = label; textSize = 12f; maxLines = 2; setTextColor(Color.WHITE); gravity = Gravity.CENTER; shadow()
         setCompoundDrawablesWithIntrinsicBounds(null, ContextCompat.getDrawable(context, icon)?.mutate()?.apply { setBounds(0, 0, px(30f), px(30f)) }, null, null)
         compoundDrawablePadding = px(4f); isFocusable = true; isClickable = true
         setPadding(px(4f), px(8f), px(4f), px(8f))
@@ -224,7 +224,7 @@ class ShortsActivity : AppCompatActivity() {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { setColor(0x55FFFFFF); cornerRadius = px(14f).toFloat() })
         }
         setOnClickListener { click() }
-        layoutParams = LinearLayout.LayoutParams(px(72f), -2).apply { bottomMargin = px(10f) }
+        layoutParams = LinearLayout.LayoutParams(px(80f), -2).apply { bottomMargin = px(10f) }
     }
 
     /** Видео заполняет экран, как в Shorts (по краям обрезается). */
