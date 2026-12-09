@@ -207,6 +207,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             }
             if (!isTv(ctx)) switchRow(this, R.drawable.ic_tv, cYellow, "Картинка в картинке",
                 "Вышли на главный экран во время просмотра — видео в маленьком окне", prefs.getBoolean("pip", true)) { prefs.edit().putBoolean("pip", it).apply() }
+            if (!isTv(ctx)) switchRow(this, R.drawable.ic_layers, cYellow, "Мини-плеер",
+                "«Назад» или смахнуть вниз в плеере — видео дальше играет в уголке Kino", prefs.getBoolean("mini", true)) { prefs.edit().putBoolean("mini", it).apply() }
             row(this, R.drawable.ic_edit, cYellow, "Субтитры: размер, цвет, фон", "Применится при следующем запуске видео").view.setOnClickListener { subtitleDialog() }
             row(this, R.drawable.ic_speed, cYellow, "Регуляторы яркости и звука",
                 if (GestureCfg.on(ctx)) "Свайп у края экрана · толщина, размер и положение" else "Выключены")

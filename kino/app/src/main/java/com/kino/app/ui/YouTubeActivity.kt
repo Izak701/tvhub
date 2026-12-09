@@ -44,6 +44,9 @@ import com.kino.app.ui.home.px
  * Без входа в аккаунт: подписки свои (можно перенести из Google Takeout).
  */
 class YouTubeActivity : AppCompatActivity() {
+    /** Ушли из Kino с открытым мини-плеером — видео продолжается в «картинке в картинке». */
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); MiniPlayer.onLeave(this) }
+
 
     private sealed class Cell {
         data class V(val v: YouTube.Vid) : Cell()
@@ -53,7 +56,7 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     private enum class Tab(val title: String, val icon: Int) {
-        HOME("Главная", R.drawable.ic_home), SUBS("Подписки", R.drawable.ic_layers), LATER("Смотреть позже", R.drawable.ic_bookmark),
+        HOME("Главная", R.drawable.ic_home), TRENDING("В тренде", R.drawable.ic_star), SUBS("Подписки", R.drawable.ic_layers), LATER("Смотреть позже", R.drawable.ic_bookmark),
         HISTORY("История", R.drawable.ic_history), PLAYLISTS("Плейлисты", R.drawable.ic_list), CHANNELS("Каналы", R.drawable.ic_people)
     }
 
@@ -233,6 +236,7 @@ class YouTubeActivity : AppCompatActivity() {
             focusBg(this, pill(0x22FFFFFF, 0), pill(0x33FFFFFF, accent))
         }
         head.addView(search, LinearLayout.LayoutParams(0, -2, 1f))
+        setupSuggest()
         root.addView(head, LinearLayout.LayoutParams(-1, -2))
         // заголовок раздела
         sectionTitle = TextView(this).apply {
@@ -413,6 +417,7 @@ class YouTubeActivity : AppCompatActivity() {
                     uniq(acc?.items.orEmpty().ifEmpty { forYou() })
                 }
             }
+            Tab.TRENDING -> load(emptyText = "Не удалось загрузить «В тренде»") { YouTube.trending().map { Cell.V(it) } }
             Tab.LATER -> {
                 set(YtStore.later(this).map { Cell.V(it) }, "Здесь будут ролики, отложенные на потом.\nДолгое нажатие на ролик → «Смотреть позже».")
                 YtStore.fillTitles(this) { ui.post { if (tab == Tab.LATER && channel == null && query == null) set(YtStore.later(this).map { Cell.V(it) }, "") } }
@@ -483,7 +488,40 @@ class YouTubeActivity : AppCompatActivity() {
         Cell.A("search", "Найти канал", "через поиск")
     )
 
+    /** Подсказки при наборе (как в YouTube). На ТВ — тоже: список выбирается пультом. */
+    private var suggestPop: android.widget.ListPopupWindow? = null
+    private val suggestRun = Runnable { fetchSuggest() }
+    private fun setupSuggest() {
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                ui.removeCallbacks(suggestRun)
+                if (search.hasFocus() && (s?.length ?: 0) >= 2) ui.postDelayed(suggestRun, 350) else suggestPop?.dismiss()
+            }
+        })
+    }
+    private fun fetchSuggest() {
+        val q = search.text.toString().trim()
+        if (q.length < 2 || YouTube.isYoutube(q)) return
+        Thread {
+            val l = YouTube.suggest(q)
+            ui.post {
+                if (isFinishing || l.isEmpty() || search.text.toString().trim() != q) return@post
+                val pop = suggestPop ?: android.widget.ListPopupWindow(this).also { suggestPop = it }
+                pop.anchorView = search
+                pop.setAdapter(android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, l))
+                pop.setOnItemClickListener { _, _, pos, _ ->
+                    search.setText(l[pos]); search.setSelection(l[pos].length); pop.dismiss(); doSearch()
+                }
+                pop.inputMethodMode = android.widget.ListPopupWindow.INPUT_METHOD_NEEDED
+                runCatching { pop.show() }
+            }
+        }.start()
+    }
+
     private fun doSearch() {
+        suggestPop?.dismiss()
         val q = search.text.toString().trim()
         if (q.isEmpty()) return
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)

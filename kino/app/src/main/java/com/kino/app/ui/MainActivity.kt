@@ -13,6 +13,9 @@ import com.kino.app.data.Catalogs
 import com.kino.app.data.Title
 
 class MainActivity : AppCompatActivity() {
+    /** Ушли из Kino с открытым мини-плеером — видео продолжается в «картинке в картинке». */
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); MiniPlayer.onLeave(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)

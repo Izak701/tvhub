@@ -90,6 +90,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             pending?.let { applyIntent(s, it) }
             pending = null
             if (s.items.isEmpty()) { finish(); return }
+            MiniPlayer.active = false
+            runCatching { s.mp.detachViews() } // картинка могла быть в мини-плеере
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
             s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this@PlayerActivity))
             if (com.kino.app.player.Ambilight.enabled(this@PlayerActivity)) handler.post(ambiTick)
@@ -98,6 +100,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             onStateChanged()
             syncPlayState()
             prefetchFresh()
+            if (intent?.getBooleanExtra(EXTRA_PIP, false) == true) { intent.removeExtra(EXTRA_PIP); videoLayout.post { enterPipNow() } }
         }
         override fun onServiceDisconnected(name: ComponentName?) { svc = null }
     }
@@ -163,6 +166,20 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     override fun onPictureInPictureModeChanged(inPip: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, cfg)
         if (inPip) { setControls(false); skipChip?.visibility = View.GONE }
+        // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
+        else videoLayout.postDelayed({ reattachVideo() }, 250)
+    }
+
+    private fun reattachVideo() {
+        val s = svc ?: return
+        runCatching { s.mp.detachViews(); s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this)) }
+        runCatching { s.mp.setVideoScale(scales[scaleIdx].first) }
+    }
+
+    private fun enterPipNow() {
+        if (Build.VERSION.SDK_INT < 26) return
+        runCatching { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(android.util.Rational(16, 9)).build()) }
     }
 
     override fun onResume() {
@@ -182,6 +199,24 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         super.onDestroy()
     }
 
+    /** Свернуть в мини-плеер внутри Kino (телефон). false — нельзя (ТВ, выключено, нечего играть). */
+    private var toMini = false
+    private fun goMini(): Boolean {
+        val s = svc ?: return false
+        if (isTv() || locked || s.current() == null || !prefs().getBoolean("mini", true)) return false
+        toMini = true
+        MiniPlayer.minimize()
+        finish()
+        overridePendingTransition(0, android.R.anim.fade_out)
+        return true
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (goMini()) return
+        @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
     override fun onStop() {
         super.onStop()
         handler.removeCallbacksAndMessages(null)
@@ -189,6 +224,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             s.listener = null
             s.savePos()
             when {
+                isFinishing && toMini -> {} // свернули в мини-плеер — играет дальше, картинку покажет мини-окно
                 isFinishing -> s.close() // «Назад» — остановить
                 !prefs().getBoolean("bg", true) -> { s.pause(); s.mp.setVideoTrackEnabled(false) }
                 else -> s.mp.setVideoTrackEnabled(false) // в фоне — только звук
@@ -1323,7 +1359,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         })
         unlockBtn = findViewById(R.id.unlockBtn)
 
-        findViewById<View>(R.id.backBtn).setOnClickListener { finish() }
+        findViewById<View>(R.id.backBtn).setOnClickListener { if (!goMini()) finish() }
         playBtn.setOnClickListener { togglePlay() }
         findViewById<View>(R.id.prevBtn).setOnClickListener { navPrev() }
         findViewById<View>(R.id.nextBtn).setOnClickListener { navNext() }
@@ -1455,6 +1491,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 if (locked) { unlockBtn.visibility = View.VISIBLE; handler.postDelayed({ unlockBtn.visibility = View.GONE }, 2500) }
                 else setControls(!controlsVisible)
                 return true
+            }
+            // смахнуть вниз по середине — свернуть в мини-плеер (как в YouTube)
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                val x = e1?.x ?: return false
+                val w = videoLayout.width
+                if (!locked && vy > 2200 && kotlin.math.abs(vy) > 2 * kotlin.math.abs(vx) && x > w / 3f && x < w * 2 / 3f) return goMini()
+                return false
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (locked) return true
@@ -1807,6 +1850,92 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }.show()
     }
 
+    /** «Описание» — как под роликом в YouTube: канал и подписка, просмотры, дата, 👍, текст описания. */
+    private fun ytDescription() {
+        val u = svc?.current()?.uri ?: return
+        info("Загружаю описание…")
+        Thread {
+            val i = runCatching { com.kino.app.player.YouTube.info(u) }.getOrNull()
+            runOnUiThread {
+                if (i == null || isFinishing) { info("Не удалось загрузить описание"); return@runOnUiThread }
+                val d = resources.displayMetrics.density
+                val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding((20 * d).toInt(), (8 * d).toInt(), (20 * d).toInt(), 0) }
+                fun line(t: CharSequence, size: Float, bold: Boolean = false, alpha: Int = 0xFF) = TextView(this).apply {
+                    text = t; textSize = size; setTextColor((alpha shl 24) or 0xFFFFFF); if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding(0, (4 * d).toInt(), 0, (4 * d).toInt()); setTextIsSelectable(!isTv())
+                }
+                box.addView(line(i.name, 18f, bold = true))
+                val views = if (i.viewCount >= 0) "%,d просмотров".format(i.viewCount).replace(',', ' ') else ""
+                val date = i.textualUploadDate ?: i.uploadDate?.offsetDateTime()?.toLocalDate()?.toString() ?: ""
+                val likes = if (i.likeCount >= 0) "👍 %,d".format(i.likeCount).replace(',', ' ') else ""
+                box.addView(line(listOf(views, date, likes).filter { it.isNotBlank() }.joinToString(" · "), 14f, alpha = 0xBB))
+                val subs = if (i.uploaderSubscriberCount >= 0) " · %,d подписчиков".format(i.uploaderSubscriberCount).replace(',', ' ') else ""
+                box.addView(line(i.uploaderName.orEmpty() + subs, 15f, bold = true))
+                val desc = i.description?.content.orEmpty()
+                val text: CharSequence = if (i.description?.type == org.schabi.newpipe.extractor.stream.Description.HTML)
+                    androidx.core.text.HtmlCompat.fromHtml(desc, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT) else desc
+                if (text.isNotBlank()) box.addView(line(text, 14f, alpha = 0xDD))
+                val scroll = android.widget.ScrollView(this).apply { addView(box) }
+                val ch = i.uploaderUrl.orEmpty()
+                val subscribed = ch.isNotBlank() && com.kino.app.data.YtStore.subscribed(this, ch)
+                MaterialAlertDialogBuilder(this).setTitle("Описание").setView(scroll)
+                    .setPositiveButton("Закрыть", null)
+                    .apply {
+                        if (ch.isNotBlank()) setNeutralButton(if (subscribed) "Вы подписаны ✓" else "Подписаться") { _, _ ->
+                            ytSubscribe(ch, i.uploaderName.orEmpty(), !subscribed) }
+                        if (ch.isNotBlank()) setNegativeButton("Канал") { _, _ ->
+                            runCatching { startActivity(Intent(this@PlayerActivity, YouTubeActivity::class.java).putExtra("channel", ch)) } }
+                    }.show()
+            }
+        }.start()
+    }
+
+    /** Подписка: в Kino и, если вошли, в аккаунте YouTube. */
+    private fun ytSubscribe(ch: String, name: String, on: Boolean) {
+        if (on) com.kino.app.data.YtStore.subscribe(this, com.kino.app.player.YouTube.Chan(ch, name, null))
+        else com.kino.app.data.YtStore.unsubscribe(this, ch)
+        info(if (on) "Вы подписались на «$name»" else "Подписка отменена")
+        if (com.kino.app.player.YtAccount.signedIn()) Thread {
+            runCatching {
+                val id = com.kino.app.player.YtAccount.channelId(ch) ?: return@runCatching
+                if (on) com.kino.app.player.YtAccount.subscribe(id) else com.kino.app.player.YtAccount.unsubscribe(id)
+            }
+        }.start()
+    }
+
+    /** «Сохранить» — как в YouTube: «Смотреть позже» и плейлисты аккаунта. */
+    private fun ytSave() {
+        val s = svc ?: return
+        val cur = s.current() ?: return
+        val vid = com.kino.app.player.YouTube.videoId(cur.uri) ?: return
+        val v = com.kino.app.player.YouTube.Vid("https://www.youtube.com/watch?v=$vid", cur.name, "", "",
+            "https://i.ytimg.com/vi/$vid/hqdefault.jpg", s.durationMs, -1, 0, "")
+        val signed = com.kino.app.player.YtAccount.signedIn()
+        val later = com.kino.app.data.YtStore.isLater(this, v.url)
+        val items = arrayListOf<Pair<String, () -> Unit>>(
+            (if (later) "✓ Смотреть позже (убрать)" else "Смотреть позже") to {
+                val on = com.kino.app.data.YtStore.toggleLater(this, v)
+                info(if (on) "Добавлено в «Смотреть позже»" else "Убрано из «Смотреть позже»")
+            })
+        if (!signed) { MaterialAlertDialogBuilder(this).setTitle("Сохранить").setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
+            .setNegativeButton("Закрыть", null).show(); return }
+        info("Загружаю плейлисты…")
+        Thread {
+            val lists = runCatching { com.kino.app.player.YtAccount.playlists() }.getOrDefault(emptyList()).filter { !it.url.endsWith("list=LL") }
+            runOnUiThread {
+                lists.forEach { pl ->
+                    val id = pl.url.substringAfter("list=")
+                    items += "Плейлист: ${pl.name}" to {
+                        Thread { val ok = runCatching { com.kino.app.player.YtAccount.addToPlaylist(id, vid) }.isSuccess
+                            runOnUiThread { info(if (ok) "Добавлено в «${pl.name}»" else "Не удалось добавить в плейлист") } }.start()
+                    }
+                }
+                MaterialAlertDialogBuilder(this).setTitle("Сохранить в…").setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
+                    .setNegativeButton("Закрыть", null).show()
+            }
+        }.start()
+    }
+
     private fun ytShare() {
         val u = svc?.current()?.uri ?: return
         runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -1859,9 +1988,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             bottom.addView(row1, android.widget.LinearLayout.LayoutParams(-1, -2).apply { marginStart = (4 * d).toInt() })
             bottom.addView(seek, seekLp)
             val actions = android.widget.LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(0, (6 * d).toInt(), 0, 0) }
+            actions.addView(ytPill(R.drawable.ic_info, "Описание") { ytDescription() })
             actions.addView(ytPill(R.drawable.ic_thumb_up, "Нравится") { rate(uri(), "like", "Отмечено: нравится") })
             actions.addView(ytPill(R.drawable.ic_thumb_down, "") { rate(uri(), "dislike", "Отмечено: не нравится") })
             actions.addView(ytPill(R.drawable.ic_comment, "Комментарии") { commentsMenu(uri()) })
+            actions.addView(ytPill(R.drawable.ic_bookmark, "Сохранить") { ytSave() })
             actions.addView(ytPill(R.drawable.ic_download, "Скачать") { download() })
             actions.addView(ytPill(R.drawable.ic_share, "Поделиться") { ytShare() })
             (nextChip.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.marginStart = 0
@@ -1890,6 +2021,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             playBtn.setPadding((14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
             row.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
             row.addView(subs); row.addView(like()); row.addView(dislike()); row.addView(comments())
+            row.addView(ytBtn(R.drawable.ic_bookmark, "Сохранить") { ytSave() })
+            row.addView(ytBtn(R.drawable.ic_info, "Описание") { ytDescription() })
             row.addView(gear); row.addView(more)
             bottom.addView(row, android.widget.LinearLayout.LayoutParams(-1, -2))
         }
@@ -2134,6 +2267,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     companion object {
         const val EXTRA_FROM_SERVICE = "fromService"
+        const val EXTRA_PIP = "pipNow"
 
         fun fmt(ms: Long): String {
             val s = ms / 1000

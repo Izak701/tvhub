@@ -161,6 +161,12 @@ object YtAccount {
         c.responseCode; c.disconnect()
     }
 
+    /** Добавить ролик в плейлист аккаунта (WL — «Смотреть позже» YouTube). */
+    fun addToPlaylist(playlistId: String, videoId: String) {
+        call("browse/edit_playlist", JSONObject().put("playlistId", playlistId)
+            .put("actions", JSONArray().put(JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", videoId))))
+    }
+
     fun subscribe(channelId: String) { call("subscription/subscribe", JSONObject().put("channelIds", JSONArray().put(channelId))) }
     fun unsubscribe(channelId: String) { call("subscription/unsubscribe", JSONObject().put("channelIds", JSONArray().put(channelId))) }
 
