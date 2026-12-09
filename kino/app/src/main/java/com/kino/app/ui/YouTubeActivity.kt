@@ -535,8 +535,12 @@ class YouTubeActivity : AppCompatActivity() {
             Tab.HISTORY -> set(Repo.recent.filter { YouTube.isYoutube(it.uri) }.map { r ->
                 Cell.V(YouTube.Vid(r.uri, r.name, "", "", thumbOf(r.uri), -1, -1, r.time, ""))
             }, "Здесь будет то, что вы смотрели на YouTube в Kino.")
-            Tab.PLAYLISTS -> load(emptyText = "Плейлисты появятся после входа в аккаунт YouTube (внизу меню — «Войти»)") {
-                if (!YtAccount.signedIn()) emptyList() else YtAccount.playlists().map { Cell.C(it) }
+            Tab.PLAYLISTS -> load(emptyText = "Плейлистов пока нет — в меню ролика ⋮ «Сохранить в плейлист» → «Новый плейлист»") {
+                // свои плейлисты Kino + плейлисты аккаунта, как в «Вы → Плейлисты» в YouTube
+                val mine = YtStore.lists(this).map { Cell.A("plist:" + it.id, it.name, "${it.vids.size} видео · в Kino") }
+                val acc = if (!YtAccount.signedIn()) emptyList() else runCatching { YtAccount.playlists() }.getOrDefault(emptyList()).map { Cell.C(it) }
+                (if (mine.isNotEmpty()) listOf<Cell>(Cell.H("Мои плейлисты")) + mine else emptyList()) +
+                    (if (acc.isNotEmpty()) listOf<Cell>(Cell.H("Плейлисты аккаунта")) + acc else emptyList())
             }
             Tab.CHANNELS -> {
                 val subs = YtStore.subs(this).sortedBy { it.name.lowercase() }
@@ -785,6 +789,7 @@ class YouTubeActivity : AppCompatActivity() {
             Toast.makeText(this, if (on) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show()
             if (tab == Tab.LATER && channel == null && query == null) show(Tab.LATER)
         }
+        items += "Сохранить в плейлист" to { YtSave.show(this, v) }
         if (v.channelUrl.isNotBlank()) {
             items += "Канал: ${v.channel}" to { openChannel(YouTube.Chan(v.channelUrl, v.channel, null)) }
             val s = YtStore.subscribed(this, v.channelUrl)
@@ -818,6 +823,18 @@ class YouTubeActivity : AppCompatActivity() {
     private fun action(id: String) {
         if (id.startsWith("tab:")) { runCatching { show(Tab.valueOf(id.removePrefix("tab:"))) }; return }
         if (id == "account") { accountMenu(); return }
+        if (id.startsWith("plist:")) {
+            val p = YtStore.lists(this).firstOrNull { it.id == id.removePrefix("plist:") } ?: return
+            sectionTitle.visibility = View.VISIBLE; sectionTitle.text = p.name
+            set(p.vids.map { Cell.V(it) } + Cell.A("pdel:" + p.id, "Удалить плейлист", "Ролики останутся на YouTube"),
+                if (p.vids.isEmpty()) "В плейлисте пока нет видео" else "")
+            return
+        }
+        if (id.startsWith("pdel:")) {
+            MaterialAlertDialogBuilder(this).setTitle("Удалить плейлист?").setNegativeButton("Отмена", null)
+                .setPositiveButton("Удалить") { _, _ -> YtStore.deleteList(this, id.removePrefix("pdel:")); show(Tab.PLAYLISTS) }.show()
+            return
+        }
         when (id) {
             "takeout" -> {
                 MaterialAlertDialogBuilder(this).setTitle("Подписки из Google")
@@ -1067,7 +1084,8 @@ class YouTubeActivity : AppCompatActivity() {
             icon.setImageResource(when (a.id) { "takeout" -> R.drawable.ic_upload; "addlink" -> R.drawable.ic_link
                 "tab:HISTORY" -> R.drawable.ic_history; "tab:LATER" -> R.drawable.ic_bookmark; "tab:PLAYLISTS" -> R.drawable.ic_list
                 "tab:CHANNELS" -> R.drawable.ic_people; "tab:COMMUNITY" -> R.drawable.ic_comment; "tab:TRENDING" -> R.drawable.ic_star
-                "account" -> R.drawable.ic_key; else -> R.drawable.ic_search })
+                "account" -> R.drawable.ic_key
+                else -> when { a.id.startsWith("plist:") -> R.drawable.ic_list; a.id.startsWith("pdel:") -> R.drawable.ic_close_x; else -> R.drawable.ic_search } })
             icon.setBackgroundColor(0x00000000); icon.setPadding(px(12f), px(12f), px(12f), px(12f))
             icon.scaleType = ImageView.ScaleType.FIT_CENTER
             name.text = a.label; sub.text = a.sub

@@ -1928,153 +1928,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }.start()
     }
 
-    /** «Сохранить» — как в YouTube: «Смотреть позже» и плейлисты аккаунта. */
+    /** «Сохранить» — как в YouTube: «Смотреть позже», свои плейлисты, плейлисты аккаунта, «+ Новый плейлист». */
     private fun ytSave() {
         val s = svc ?: return
         val cur = s.current() ?: return
         val vid = com.kino.app.player.YouTube.videoId(cur.uri) ?: return
-        val v = com.kino.app.player.YouTube.Vid("https://www.youtube.com/watch?v=$vid", cur.name, "", "",
-            "https://i.ytimg.com/vi/$vid/hqdefault.jpg", s.durationMs, -1, 0, "")
-        val signed = com.kino.app.player.YtAccount.signedIn()
-        val later = com.kino.app.data.YtStore.isLater(this, v.url)
-        val items = arrayListOf<Pair<String, () -> Unit>>(
-            (if (later) "✓ Смотреть позже (убрать)" else "Смотреть позже") to {
-                val on = com.kino.app.data.YtStore.toggleLater(this, v)
-                info(if (on) "Добавлено в «Смотреть позже»" else "Убрано из «Смотреть позже»")
-            })
-        if (!signed) { MaterialAlertDialogBuilder(this).setTitle("Сохранить").setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
-            .setNegativeButton("Закрыть", null).show(); return }
-        info("Загружаю плейлисты…")
-        Thread {
-            val lists = runCatching { com.kino.app.player.YtAccount.playlists() }.getOrDefault(emptyList()).filter { !it.url.endsWith("list=LL") }
-            runOnUiThread {
-                lists.forEach { pl ->
-                    val id = pl.url.substringAfter("list=")
-                    items += "Плейлист: ${pl.name}" to {
-                        Thread { val ok = runCatching { com.kino.app.player.YtAccount.addToPlaylist(id, vid) }.isSuccess
-                            runOnUiThread { info(if (ok) "Добавлено в «${pl.name}»" else "Не удалось добавить в плейлист") } }.start()
-                    }
-                }
-                MaterialAlertDialogBuilder(this).setTitle("Сохранить в…").setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
-                    .setNegativeButton("Закрыть", null).show()
-            }
-        }.start()
-    }
-
-    // ---------------- Shorts: вертикальная лента, как в YouTube ----------------
-    // Телефон: вертикально, смахнуть вверх — следующий, вниз — предыдущий; справа 👍 👎 💬 ↗ ⚙.
-    // ТВ: пульт «вверх/вниз» — предыдущий/следующий, «ОК» — пауза. Каждый шортс повторяется, пока не листнёте.
-    private var shortsMode = false
-    private var shortsUi = false
-    private var shortsLoading = false
-
-    private var shortsTitle: TextView? = null
-    private var shortsChannel: TextView? = null
-    private var shortsSub: TextView? = null
-    private var shortsAvatar: android.widget.ImageView? = null
-    private var shortsLike: TextView? = null
-    private var shortsProgress: android.widget.ProgressBar? = null
-
-    private fun applyShortsLayout() {
-        if (shortsUi) { shortsInfo(); return }
-        shortsUi = true
-        val d = resources.displayMetrics.density
-        fun px(v: Float) = (v * d).toInt()
-        if (!isTv()) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        setControls(false)
-        val root = findViewById<View>(R.id.root) as android.view.ViewGroup
-        val uri = { svc?.current()?.uri.orEmpty() }
-        // правый столбец: значок и подпись под ним — как в Shorts
-        val col = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL }
-        fun b(icon: Int, label: String, click: () -> Unit): TextView = TextView(this).apply {
-            text = label; textSize = 12.5f; setTextColor(android.graphics.Color.WHITE); gravity = android.view.Gravity.CENTER
-            setShadowLayer(6f, 0f, 1f, 0xAA000000.toInt())
-            setCompoundDrawablesWithIntrinsicBounds(null, androidx.core.content.ContextCompat.getDrawable(context, icon)?.mutate()?.apply {
-                setBounds(0, 0, px(30f), px(30f)) }, null, null)
-            compoundDrawablePadding = px(4f); isFocusable = true; isClickable = true
-            setPadding(px(6f), px(6f), px(6f), px(6f))
-            background = android.graphics.drawable.StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), android.graphics.drawable.GradientDrawable().apply { setColor(0x44FFFFFF); cornerRadius = px(12f).toFloat() })
-            }
-            setOnClickListener { click() }
-            layoutParams = android.widget.LinearLayout.LayoutParams(px(64f), -2).apply { bottomMargin = px(14f) }
-        }
-        shortsLike = b(R.drawable.ic_thumb_up, "Нравится") { rate(uri(), "like", "Отмечено: нравится") }
-        col.addView(shortsLike)
-        col.addView(b(R.drawable.ic_thumb_down, "Не нравится") { rate(uri(), "dislike", "Отмечено: не нравится") })
-        col.addView(b(R.drawable.ic_comment, "Коммент.") { commentsMenu(uri()) })
-        col.addView(b(R.drawable.ic_share, "Поделиться") { ytShare() })
-        col.addView(b(R.drawable.ic_more_vert, "Ещё") { ytSettings() })
-        if (isTv()) { col.addView(b(R.drawable.ic_skip_prev, "Назад") { shortsGo(-1) }); col.addView(b(R.drawable.ic_skip_next, "Дальше") { shortsGo(1) }) }
-        root.addView(col, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END or android.view.Gravity.BOTTOM).apply { setMargins(0, 0, px(4f), px(28f)) })
-        // снизу слева: канал, «Подписаться», название
-        val info = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
-        val chRow = android.widget.LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
-        shortsAvatar = android.widget.ImageView(this).apply { clipToOutline = true; outlineProvider = YtSheet.circle(); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x33FFFFFF) }
-        chRow.addView(shortsAvatar, android.widget.LinearLayout.LayoutParams(px(34f), px(34f)).apply { marginEnd = px(8f) })
-        shortsChannel = TextView(this).apply { setTextColor(android.graphics.Color.WHITE); textSize = 14f; typeface = android.graphics.Typeface.DEFAULT_BOLD; maxLines = 1; setShadowLayer(6f, 0f, 1f, 0xAA000000.toInt()) }
-        chRow.addView(shortsChannel, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10f) })
-        shortsSub = YtSheet.subscribeButton(this, false) { b -> shortsChannelUrl?.let { ch -> ytSubscribe(ch, shortsChannel?.text?.toString().orEmpty(), b.tag as Boolean) } }
-            .apply { textSize = 12.5f; setPadding(px(12f), px(5f), px(12f), px(5f)) }
-        chRow.addView(shortsSub)
-        info.addView(chRow)
-        shortsTitle = TextView(this).apply { setTextColor(android.graphics.Color.WHITE); textSize = 14.5f; maxLines = 2; setPadding(0, px(8f), 0, 0); setShadowLayer(6f, 0f, 1f, 0xAA000000.toInt()) }
-        info.addView(shortsTitle)
-        root.addView(info, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM).apply { setMargins(px(14f), 0, px(80f), px(20f)) })
-        // тонкая полоса прогресса внизу
-        shortsProgress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1000; progressTintList = android.content.res.ColorStateList.valueOf(0xFFFF0033.toInt())
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
-        }
-        root.addView(shortsProgress, FrameLayout.LayoutParams(-1, px(3f), android.view.Gravity.BOTTOM))
-        // «назад» сверху слева
-        root.addView(ImageButton(this, null, 0, R.style.CtrlBtn).apply { setImageResource(R.drawable.ic_back); contentDescription = "Назад"; setOnClickListener { finish() } },
-            FrameLayout.LayoutParams(px(48f), px(48f), android.view.Gravity.TOP or android.view.Gravity.START).apply { setMargins(px(6f), px(18f), 0, 0) })
-        shortsInfo()
-    }
-
-    private var shortsChannelUrl: String? = null
-
-    /** Подписи под текущий шортс: канал, аватар, название, лайки. */
-    private fun shortsInfo() {
-        val cur = svc?.current() ?: return
-        shortsTitle?.text = cur.name
-        shortsChannel?.text = ""; shortsAvatar?.setImageDrawable(null); shortsLike?.text = "Нравится"
-        val u = cur.uri
-        Thread {
-            val i = runCatching { com.kino.app.player.YouTube.info(u) }.getOrNull() ?: return@Thread
-            runOnUiThread {
-                if (svc?.current()?.uri != u) return@runOnUiThread
-                shortsTitle?.text = i.name
-                shortsChannel?.text = i.uploaderName.orEmpty()
-                shortsChannelUrl = i.uploaderUrl
-                i.uploaderAvatars?.maxByOrNull { it.height }?.url?.let { a -> shortsAvatar?.let { ImageLoader.load(it, a) } }
-                if (i.likeCount >= 0) shortsLike?.text = Num.short(i.likeCount)
-                shortsSub?.let { b -> YtSheet.paintSub(b, i.uploaderUrl?.let { com.kino.app.data.YtStore.subscribed(this, it) } == true) }
-            }
-        }.start()
-    }
-
-    /** Следующий (+1) / предыдущий (−1) шортс; в конце ленты — подгружаем ещё. */
-    private fun shortsGo(dir: Int) {
-        val s = svc ?: return
-        val to = s.index + dir
-        if (to < 0) { info("Это первый шортс"); return }
-        if (to <= s.items.lastIndex) { s.playIndex(to); s.loopOne = true; return }
-        if (shortsLoading) return
-        shortsLoading = true
-        info("Загружаю ещё Shorts…")
-        Thread {
-            val have = s.items.map { com.kino.app.player.YouTube.videoId(it.uri) }.toHashSet()
-            val more = runCatching { com.kino.app.player.YtAccount.shortsPage(null, listOf("shorts", "смешные shorts", "shorts игры", "shorts музыка", "shorts факты").random()).items }
-                .getOrDefault(emptyList()).filter { com.kino.app.player.YouTube.videoId(it.url) !in have }
-            runOnUiThread {
-                shortsLoading = false
-                if (more.isEmpty()) { info("Больше Shorts не нашлось"); return@runOnUiThread }
-                more.forEach { v -> s.items += com.kino.app.player.PlaybackService.Item(v.url, v.title.ifBlank { "Shorts" }) }
-                s.playIndex(to); s.loopOne = true
-            }
-        }.start()
+        YtSave.show(this, com.kino.app.player.YouTube.Vid("https://www.youtube.com/watch?v=$vid", cur.name, "", "",
+            "https://i.ytimg.com/vi/$vid/hqdefault.jpg", s.durationMs, -1, 0, ""))
     }
 
     private fun ytShare() {
@@ -2432,6 +2292,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
         fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int, referer: String = "",
                  titleId: String? = null, sourceId: String? = null, startAt: Long = -1L, shorts: Boolean = false) {
+            // Shorts — свой экран, как в YouTube, а не обычный плеер
+            if (shorts) { ShortsActivity.open(ctx, uris, names, index); return }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
                 .putExtra("shorts", shorts)
                 .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }

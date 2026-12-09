@@ -72,7 +72,7 @@ object MiniPlayer {
         })
     }
 
-    private fun eligible(a: Activity) = a !is PlayerActivity && a !is OpenLinkActivity && a !is WebPlayerActivity &&
+    private fun eligible(a: Activity) = a !is PlayerActivity && a !is ShortsActivity && a !is OpenLinkActivity && a !is WebPlayerActivity &&
         !isTv(a)
 
     /** Свернуть: вызывает плеер при «Назад»/свайпе вниз. */

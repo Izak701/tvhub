@@ -161,6 +161,12 @@ object YtAccount {
         c.responseCode; c.disconnect()
     }
 
+    /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */
+    fun createPlaylist(title: String, videoId: String, privacy: String = "PRIVATE") {
+        call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)
+            .put("videoIds", JSONArray().put(videoId)))
+    }
+
     /** Добавить ролик в плейлист аккаунта (WL — «Смотреть позже» YouTube). */
     fun addToPlaylist(playlistId: String, videoId: String) {
         call("browse/edit_playlist", JSONObject().put("playlistId", playlistId)

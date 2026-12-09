@@ -161,6 +161,45 @@ object YtStore {
         return on
     }
 
+    // ---------- свои плейлисты (без аккаунта — хранятся в Kino) ----------
+
+    data class Plist(val id: String, val name: String, val vids: List<YouTube.Vid>)
+
+    fun lists(c: Context): List<Plist> = runCatching {
+        val a = JSONArray(sp(c).getString("yt_lists", "[]"))
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
+            val v = o.optJSONArray("v") ?: JSONArray()
+            Plist(o.getString("id"), o.optString("n"), (0 until v.length()).map { fromJson(v.getJSONObject(it)) })
+        } }
+    }.getOrDefault(emptyList())
+
+    private fun saveLists(c: Context, l: List<Plist>) {
+        val a = JSONArray()
+        l.forEach { p -> a.put(JSONObject().put("id", p.id).put("n", p.name).put("v", JSONArray().apply { p.vids.take(500).forEach { put(toJson(it)) } })) }
+        sp(c).edit().putString("yt_lists", a.toString()).apply()
+    }
+
+    fun createList(c: Context, name: String, first: YouTube.Vid?): Plist {
+        val p = Plist("l" + System.currentTimeMillis(), name.trim().ifBlank { "Плейлист" }, listOfNotNull(first))
+        saveLists(c, lists(c) + p); return p
+    }
+
+    fun inList(p: Plist, url: String) = p.vids.any { Repo.bare(it.url) == Repo.bare(url) }
+
+    /** Добавить/убрать ролик в своём плейлисте; true — теперь в плейлисте. */
+    fun toggleInList(c: Context, id: String, v: YouTube.Vid): Boolean {
+        var on = false
+        saveLists(c, lists(c).map { p ->
+            if (p.id != id) p else {
+                on = !inList(p, v.url)
+                p.copy(vids = if (on) listOf(v) + p.vids else p.vids.filter { Repo.bare(it.url) != Repo.bare(v.url) })
+            }
+        })
+        return on
+    }
+
+    fun deleteList(c: Context, id: String) = saveLists(c, lists(c).filter { it.id != id })
+
     // ---------- кэш ленты ----------
 
     @Volatile var feedDirty = false
