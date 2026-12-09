@@ -72,6 +72,7 @@ class ShortsActivity : AppCompatActivity() {
     private lateinit var column: LinearLayout
     private var channelUrl: String? = null
     private var loadingMore = false
+    private var errors = 0
     private var uris = arrayListOf<String>()
     private var names = arrayListOf<String>()
     private var startIndex = 0
@@ -103,12 +104,15 @@ class ShortsActivity : AppCompatActivity() {
         override fun onVlcEvent(ev: MediaPlayer.Event) {
             when (ev.type) {
                 MediaPlayer.Event.TimeChanged -> svc?.let { s -> val len = s.mp.length; if (len > 0) progress.progress = (s.mp.time * 1000 / len).toInt() }
-                MediaPlayer.Event.Playing -> { pauseIcon.visibility = View.GONE; applyScale() }
+                MediaPlayer.Event.Playing -> { errors = 0; pauseIcon.visibility = View.GONE; applyScale() }
                 MediaPlayer.Event.Vout -> applyScale()
             }
         }
         override fun onStateChanged() { svc?.loopOne = true; updateInfo() }
-        override fun onError(msg: String) { toast(msg); go(1) }
+        override fun onError(msg: String) {
+            // не открылся — следующий, но не больше 3 подряд (иначе пролистали бы всю ленту)
+            if (++errors <= 3) go(1) else toast(msg)
+        }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() {}
         override fun onInfo(msg: String) {}
