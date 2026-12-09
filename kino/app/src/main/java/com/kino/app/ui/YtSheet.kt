@@ -131,7 +131,6 @@ object YtSheet {
     }
 
     /** Пункт меню ⋮: значок и подпись. */
-    class Item(val icon: Int, val label: String, val action: () -> Unit)
 
     private fun row(a: Activity, icon: Int?, label: String, checked: Boolean?, hint: String? = null, click: () -> Unit): View {
         val tv = isTv(a)
