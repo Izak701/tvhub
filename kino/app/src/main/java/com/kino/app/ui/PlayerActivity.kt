@@ -1216,12 +1216,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (freshBusy) { freshWaiting = done; return }
         freshBusy = true; freshWaiting = done
         val d = driver() ?: run { freshBusy = false; done(null); return }
-        // сайт с сериями на одной странице: просим именно эту серию, а не ту, что сайт включает по умолчанию
-        val tag = com.kino.app.data.Repo.epTag(name)
-        val ep = tag?.let { t -> d.episodes.firstOrNull { e ->
-            val sl = d.seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
-            com.kino.app.data.Repo.epTag("$sl ${e.label}")?.let { it == t || it.substringAfter('e') == t.substringAfter('e') && (it.startsWith("s0") || t.startsWith("s0")) } == true
-        } } ?: EpisodeDriver.Ep(-1, name, true, page)
+        // серию по названию driver подберёт сам, когда список серий найдётся (см. EpisodeDriver.start)
+        val ep = d.byName(name) ?: EpisodeDriver.Ep(-1, name, true, page)
         d.fetch(ep) { url ->
             freshBusy = false
             if (url != null) freshUrl = "$page|$name" to url

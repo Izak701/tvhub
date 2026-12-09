@@ -72,6 +72,7 @@ jobs:
           done
           grep -qhE "ANR in (com\.kino\.app|com\.example\.)" e2e-out/logcat_full.txt e2e-out/apps_runtime.txt 2>/dev/null && { echo "::error::Приложение зависло (ANR)"; grep -hE -A6 "ANR in (com\.kino\.app|com\.example\.)" e2e-out/logcat_full.txt e2e-out/apps_runtime.txt | head -40; fail=1; }
           [ "$(grep -c 'scan: 6 серий' e2e-out/kinoep.txt 2>/dev/null)" -ge 2 ] || { echo "::error::Автопоиск серий не сработал при открытии «как из истории»"; fail=1; }
+          grep -q "bg «Серия 3»" e2e-out/kinoep.txt 2>/dev/null || { echo "::error::Свежая ссылка взята не для той серии (ждали «Серия 3»)"; fail=1; }
           for n in 2 3 4 5 6; do grep -q "/v/ep$n.mp4.* VLC" e2e-out/mock.log 2>/dev/null || { echo "::error::Серия $n не включилась в плеере (переключение серий)"; fail=1; }; done
           grep -qh "playing ok" e2e-out/logcat_full.txt 2>/dev/null && echo "YouTube играет ✓" || echo "::warning::YouTube на эмуляторе не заиграл (бывает с серверов GitHub — YouTube просит «не робот»)"
           exit $fail

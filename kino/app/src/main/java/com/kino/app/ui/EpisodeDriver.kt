@@ -262,6 +262,16 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
             }.onFailure { episodes = emptyList(); seasons = emptyList() }
     }
 
+    /** Серия из списка по названию видео («…Сезон 2, Серия 4»); null — списка нет или такой серии нет. */
+    fun byName(name: String): Ep? {
+        val t = com.kino.app.data.Repo.epTag(name) ?: return null
+        return episodes.firstOrNull { e ->
+            val sl = seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
+            val et = com.kino.app.data.Repo.epTag("$sl ${e.label}") ?: return@firstOrNull false
+            et == t || (et.substringAfter('e') == t.substringAfter('e') && (et.startsWith("s0e") || t.startsWith("s0e")))
+        }
+    }
+
     /** Сверить «активную» серию с названием текущего видео («Сезон 2, Серия 4»): сайт мог пометить не ту. */
     fun alignActive(name: String?) {
         if (name.isNullOrBlank() || episodes.isEmpty()) return
@@ -388,6 +398,9 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
             if ((busy && jobUser) || tries >= 30) { done(null); return }  // занято нажатой серией — фоновое не нужно
             h.postDelayed({ start(ep, false, tries + 1, done) }, 1500); return
         }
+        // «серия по названию» (свежая ссылка): к этому моменту список серий мог уже найтись — просим именно её,
+        // а не ту, что сайт включает по умолчанию
+        if (ep.index < 0) byName(ep.label)?.let { found -> return start(found, user, tries, done) }
         // отменяем идущее: фоновому сообщаем «нет», нажатое пользователем просто заменяется новым
         val old = jobDone.takeIf { busy && !jobUser }
         val my = ++gen
