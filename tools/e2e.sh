@@ -63,6 +63,26 @@ adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://test-stream
 shot 32_hls_20s 20
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
+echo "== 5c. Сериал на сайте: переключение серий подряд (сайт-заглушка, плеер во вложенном окне)"
+mkdir -p /tmp/mockv
+for n in 1 2 3 4 5 6; do
+  ffmpeg -loglevel error -y -f lavfi -i "color=c=0x$(printf '%02x' $((n*40)))4080:s=320x240:r=15:d=120" \
+    -c:v libx264 -pix_fmt yuv420p -movflags +faststart /tmp/mockv/ep$n.mp4 || echo "ffmpeg ep$n failed"
+done
+nohup python3 tools/mock-site/server.py $OUT/mock.log >/dev/null 2>&1 &
+sleep 2
+adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
+adb logcat -c
+adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/ep1.mp4?tok=start' --esal names 'Тестовый сериал · Серия 1' --ei index 0 --es referer 'http://10.0.2.2:8000/series.html' --el startAt 0"
+shot 34_series_start 25
+for n in 2 3 4 5 6; do
+  adb shell input keyevent KEYCODE_MEDIA_NEXT
+  shot 35_series_next$n 25
+  echo "после «дальше» №$n: $(grep -c "VLC" $OUT/mock.log) запросов плеера; последний: $(grep VLC $OUT/mock.log | tail -1)"
+done
+adb logcat -d | grep -E "KinoEp" > $OUT/kinoep.txt
+key KEYCODE_BACK KEYCODE_BACK; sleep 2
+
 echo "== 6. Обезьянка (случайные нажатия)"
 adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 200 -s 42 -v 1500 > $OUT/monkey.txt 2>&1
 shot 40_after_monkey 2

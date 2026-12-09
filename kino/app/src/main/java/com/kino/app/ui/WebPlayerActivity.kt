@@ -90,6 +90,7 @@ class WebPlayerActivity : AppCompatActivity() {
     private val askHandoff = Runnable { askHandOff() }
     /** страница, где уже спросили (или отказались) — больше не спрашиваем */
     private var askedPage = ""
+    private val askedStreams = HashSet<String>()
     private var askDialog: androidx.appcompat.app.AlertDialog? = null
     @Volatile private var lastTouch = 0L
     private val adLike = listOf("vast", "vpaid", "preroll", "midroll", "/ads", "advert", "banner", "promo", "reklama", "/ad/")
@@ -503,7 +504,12 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
     private fun askHandOff() {
         if (isFinishing || found.isEmpty() || askDialog?.isShowing == true) return
         val page = web.url.orEmpty()
-        if (page == askedPage) return
+        // та же страница — спрашиваем снова, если появился НОВЫЙ поток (на сайтах с сериями на одной странице
+        // адрес не меняется, и раньше после первой-второй серии предложение «в плеер» больше не появлялось)
+        val fresh = found.keys.filter { it !in handed && adLike.none { a -> it.lowercase().contains(a) } }
+        if (fresh.isEmpty()) return
+        if (page == askedPage && fresh.all { it in askedStreams }) return
+        askedStreams += found.keys
         // страница результатов поиска — там играют превью и трейлеры, не спрашиваем
         if (searchQuery != null || Regex("""(?i)[?&/](q|query|search|story|s|do=search|k)=|/search""").containsMatchIn(page)) return
         askedPage = page
@@ -512,7 +518,7 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
             .setTitle("Открыть в плеере Kino?")
             .setMessage(title + (if (pageQualities.size > 1) "\nКачеств: ${pageQualities.size}" else ""))
             .setPositiveButton("Открыть") { _, _ -> handOff() }
-            .setNegativeButton("Смотреть на сайте", null)
+            .setNegativeButton("Смотреть на сайте") { _, _ -> handed += found.keys }
             .show()
         askDialog?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.requestFocus()
     }
@@ -746,6 +752,9 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // «ОК» на пульте — тоже действие пользователя (как касание): видео, запущенное им, можно переносить в плеер
+        if (event.action == KeyEvent.ACTION_UP && (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER))
+            lastTouch = System.currentTimeMillis()
         // на экране: кнопки наушников управляют видео на сайте
         if (com.kino.app.player.MediaKeys.isMedia(event.keyCode) && webKeys.handle(event)) return true
         return super.dispatchKeyEvent(event)
