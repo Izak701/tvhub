@@ -112,6 +112,7 @@ p1=$(adb shell dumpsys media_session | grep -m1 -o "position=[0-9]*"); sleep 10
 p2=$(adb shell dumpsys media_session | grep -m1 -o "position=[0-9]*"); shot 39_mini_10s 0
 adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; shot 39b_yt_phone 20
 echo "мини-плеер: $p1 → $p2 (должно расти)"; adb logcat -d | grep -E "KinoMini|AndroidRuntime" | tail -20
+adb shell am force-stop $PKG; sleep 1
 adb shell "am start -n $PKG/.ui.ShortsActivity --esal uris 'http://10.0.2.2:8001/v/ep3.mp4?tok=s1,http://10.0.2.2:8001/v/ep4.mp4?tok=s2' --esal names 'Тестовый шортс про котов #shorts,Второй шортс' --ei index 0"
 shot 39c_shorts 12
 adb shell input swipe 500 1400 500 300 150; shot 39d_shorts_next 8
