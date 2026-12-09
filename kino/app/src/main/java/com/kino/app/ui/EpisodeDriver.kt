@@ -86,7 +86,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 true
             } else false
         }.getOrDefault(false)
-        android.util.Log.i("KinoEp", "webview ${runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()} docStart=$docStart")
+        android.util.Log.i("KinoEp", "webview ${runCatching { androidx.webkit.WebViewCompat.getCurrentWebViewPackage(a)?.versionName }.getOrNull()} docStart=$docStart")
         w.addJavascriptInterface(object {
             @android.webkit.JavascriptInterface fun report(json: String, frame: String) {
                 if (json.length > 200_000 || !frame.startsWith("http")) return
