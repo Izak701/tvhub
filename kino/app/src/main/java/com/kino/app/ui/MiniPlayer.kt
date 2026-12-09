@@ -132,10 +132,13 @@ object MiniPlayer {
         card.addView(prog, LinearLayout.LayoutParams(-1, px(2f)))
         progV = prog
         // нажатие или смахнуть вверх — во весь экран; смахнуть вниз или вбок — закрыть
-        var downX = 0f; var downY = 0f; var moved = false
+        var downX = 0f; var downY = 0f; var moved = false; var done = false
         val touch = View.OnTouchListener { _, e ->
+            // окно убирается прямо во время касания — Android присылает ACTION_CANCEL тому же слушателю;
+            // без этой защиты «развернуть» вызывалось снова и снова (переполнение стека, вылет)
+            if (done && e.actionMasked != MotionEvent.ACTION_DOWN) return@OnTouchListener true
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; moved = false }
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; moved = false; done = false }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
                     if (kotlin.math.abs(dx) > px(10f) || kotlin.math.abs(dy) > px(10f)) moved = true
@@ -143,11 +146,13 @@ object MiniPlayer {
                     else if (dy > 0) { card.translationY = dy; card.alpha = 1f - minOf(0.8f, dy / (h * 2f)) }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    val dy = e.rawY - downY
+                    val up = e.actionMasked == MotionEvent.ACTION_UP
+                    done = true
                     when {
-                        kotlin.math.abs(card.translationX) > card.width / 3f || card.translationY > h * 0.8f -> close()
-                        dy < -px(40f) -> expand(a)
-                        else -> { card.animate().translationX(0f).translationY(0f).alpha(1f).start(); if (!moved && e.actionMasked == MotionEvent.ACTION_UP) expand(a) }
+                        up && (kotlin.math.abs(card.translationX) > card.width / 3f || card.translationY > h * 0.8f) -> card.post { close() }
+                        up && dy < -px(40f) -> card.post { expand(a) }
+                        else -> { card.animate().translationX(0f).translationY(0f).alpha(1f).start(); if (!moved && up) card.post { expand(a) } }
                     }
                 }
             }
