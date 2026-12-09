@@ -43,14 +43,16 @@ class OpenLinkActivity : Activity() {
         if (url != null && com.kino.app.player.YouTube.isYoutube(url) && youtubeInPlayer()) {
             // YouTube → наш плеер: сначала узнаём название (заодно разбор ссылок уже готов к старту)
             android.widget.Toast.makeText(this, "YouTube: открываю в плеере Kino…", android.widget.Toast.LENGTH_SHORT).show()
-            val app = applicationContext
+            // окно (прозрачное) не закрываем, пока не откроем плеер: из фона Android 10+ не даёт запускать окна —
+            // ссылка, присланная из другого приложения, иначе «ничего не открывала»
             Thread {
-                val title = com.kino.app.player.YouTube.title(url) ?: "YouTube"
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    PlayerActivity.open(app, listOf(url), listOf(title), 0)
+                val title = runCatching { com.kino.app.player.YouTube.title(url) }.getOrNull() ?: "YouTube"
+                runOnUiThread {
+                    if (!isFinishing) PlayerActivity.open(this, listOf(url), listOf(title), 0)
+                    finish()
                 }
             }.start()
-            finish(); return
+            return
         }
         if (url != null) {
             val media = Regex("""(?i)\.(m3u8|mpd|mp4|mkv|webm|avi|mov|ts|mp3|m4a)(\?|$)""").containsMatchIn(url)

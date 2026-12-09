@@ -171,6 +171,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     override fun onDestroy() {
+        runCatching { contentResolver.unregisterContentObserver(brightObserver) }
         if (com.kino.app.player.Together.role.isNotEmpty()) com.kino.app.player.Together.stop()
         handler.removeCallbacks(guestWatch)
         runCatching { unregisterReceiver(channelRx) }
@@ -1429,8 +1430,19 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         volBar.place(root, left = swap)
     }
 
+    /** Яркость изменили в шторке/настройках — снимаем свою, экран снова следует общей яркости. */
+    private val brightObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (window.attributes.screenBrightness >= 0) window.attributes = window.attributes.apply { screenBrightness = -1f }
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun setupGestures() {
+        runCatching {
+            contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, brightObserver)
+            contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), false, brightObserver)
+        }
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         var drag = Drag.NONE
@@ -1473,6 +1485,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                         drag = when {
                             abs(dx) > abs(dy) -> if (duration > 0) Drag.SEEK else Drag.NONE
                             !GestureCfg.on(this@PlayerActivity) -> Drag.NONE
+                            // яркость и громкость жестом — только когда видна панель (кнопки и шторка — всегда)
+                            !controlsVisible -> Drag.NONE
                             // зона у каждого края — из настроек; середина экрана для яркости/громкости не реагирует
                             startX < v.width * GestureCfg.zone(this@PlayerActivity) / 100f ->
                                 if (GestureCfg.swap(this@PlayerActivity)) Drag.VOLUME else Drag.BRIGHTNESS
@@ -1489,13 +1503,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                         }
                         Drag.VOLUME -> {
                             val vol = (startVol + dy / v.height * maxVol * 1.5f).toInt().coerceIn(0, maxVol)
-                            am.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
-                            volBar.level = vol.toFloat() / maxVol; volBar.flash()
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)   // общая громкость телефона
+                            volBar.level = vol.toFloat() / maxVol; volBar.flash(); scheduleHide()
                         }
                         Drag.BRIGHTNESS -> {
                             val b = (startBright + dy / v.height * 1.5f).coerceIn(0.01f, 1f)
                             window.attributes = window.attributes.apply { screenBrightness = b }
-                            briBar.level = b; briBar.flash()
+                            briBar.level = b; briBar.flash(); scheduleHide()
                         }
                         Drag.NONE -> {}
                     }
@@ -1544,6 +1558,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // громкость кнопками — всегда, даже с замочком (это обычная громкость телефона)
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)
+            return super.onKeyDown(keyCode, event)
         if (nextPanel != null) return super.onKeyDown(keyCode, event) // не перематывать, пока выбираем ролик
         if (sheet != null) return true // открыта панель настроек
         if (locked && keyCode != KeyEvent.KEYCODE_BACK) {
