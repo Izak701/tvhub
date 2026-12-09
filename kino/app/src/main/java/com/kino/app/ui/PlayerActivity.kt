@@ -1928,37 +1928,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }.start()
     }
 
-    /** «Сохранить» — как в YouTube: «Смотреть позже» и плейлисты аккаунта. */
+    /** «Сохранить» — как в YouTube: «Смотреть позже», свои плейлисты, плейлисты аккаунта, «+ Новый плейлист». */
     private fun ytSave() {
         val s = svc ?: return
         val cur = s.current() ?: return
         val vid = com.kino.app.player.YouTube.videoId(cur.uri) ?: return
-        val v = com.kino.app.player.YouTube.Vid("https://www.youtube.com/watch?v=$vid", cur.name, "", "",
-            "https://i.ytimg.com/vi/$vid/hqdefault.jpg", s.durationMs, -1, 0, "")
-        val signed = com.kino.app.player.YtAccount.signedIn()
-        val later = com.kino.app.data.YtStore.isLater(this, v.url)
-        val items = arrayListOf<Pair<String, () -> Unit>>(
-            (if (later) "✓ Смотреть позже (убрать)" else "Смотреть позже") to {
-                val on = com.kino.app.data.YtStore.toggleLater(this, v)
-                info(if (on) "Добавлено в «Смотреть позже»" else "Убрано из «Смотреть позже»")
-            })
-        if (!signed) { MaterialAlertDialogBuilder(this).setTitle("Сохранить").setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
-            .setNegativeButton("Закрыть", null).show(); return }
-        info("Загружаю плейлисты…")
-        Thread {
-            val lists = runCatching { com.kino.app.player.YtAccount.playlists() }.getOrDefault(emptyList()).filter { !it.url.endsWith("list=LL") }
-            runOnUiThread {
-                lists.forEach { pl ->
-                    val id = pl.url.substringAfter("list=")
-                    items += "Плейлист: ${pl.name}" to {
-                        Thread { val ok = runCatching { com.kino.app.player.YtAccount.addToPlaylist(id, vid) }.isSuccess
-                            runOnUiThread { info(if (ok) "Добавлено в «${pl.name}»" else "Не удалось добавить в плейлист") } }.start()
-                    }
-                }
-                MaterialAlertDialogBuilder(this).setTitle("Сохранить в…").setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
-                    .setNegativeButton("Закрыть", null).show()
-            }
-        }.start()
+        YtSave.show(this, com.kino.app.player.YouTube.Vid("https://www.youtube.com/watch?v=$vid", cur.name, "", "",
+            "https://i.ytimg.com/vi/$vid/hqdefault.jpg", s.durationMs, -1, 0, ""))
     }
 
     // ---------------- Shorts: вертикальная лента, как в YouTube ----------------
@@ -2432,6 +2408,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
         fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int, referer: String = "",
                  titleId: String? = null, sourceId: String? = null, startAt: Long = -1L, shorts: Boolean = false) {
+            // Shorts — свой экран, как в YouTube, а не обычный плеер
+            if (shorts) { ShortsActivity.open(ctx, uris, names, index); return }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
                 .putExtra("shorts", shorts)
                 .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }

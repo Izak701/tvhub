@@ -83,6 +83,11 @@
         <activity android:name=".ui.EditTitleActivity" android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.ShortsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.Kino.Fullscreen" />
+        <activity
             android:name=".ui.PlayerActivity"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
