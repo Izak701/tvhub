@@ -52,11 +52,12 @@ echo "== 4. Плеер: другое видео YouTube (короткое)"
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
 shot 24_yt2_25s 25
 echo "== 4c. YouTube в режиме ТВ (кнопки как в YouTube для Android TV) и телефона"
+adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
 adb push tools/e2e-uimode.sh /data/local/tmp/uimode.sh >/dev/null
 for m in tv phone; do
   adb shell am force-stop $PKG; adb shell am force-stop com.android.settings; key KEYCODE_HOME
   adb shell "run-as $PKG sh /data/local/tmp/uimode.sh $m"
-  adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=aqz-KE-bpKQ" >/dev/null
+  adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny 60fps 4K' --ei index 0"
   sleep 25; echo "сверху: $(adb shell dumpsys activity activities | grep -m1 mResumedActivity)"; if [ $m = tv ]; then key KEYCODE_DPAD_CENTER; else adb shell input tap 300 300; fi; shot 25_yt_layout_$m 2
 done
 adb shell am force-stop $PKG
