@@ -382,6 +382,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             val epLabel = if (seasonLabel != null && !ep.label.contains("сезон", true)) "$seasonLabel, ${ep.label}" else ep.label
             val name = if (base.isNotBlank() && !epLabel.contains(base, true)) "$base · $epLabel" else epLabel
             com.kino.app.data.Repo.touchRecent(url, name, page)
+            siteFresh += url
             prefetchAsked = false
             s.setPlaylist(listOf(PlaybackService.Item(url, name)), 0, page, s.titleId, s.sourceId)
             updateEpButton()
@@ -1198,13 +1199,19 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** Достать свежую ссылку со страницы; done(null) — не вышло. */
     private fun fetchFresh(page: String, name: String, done: (String?) -> Unit) {
-        freshUrl?.takeIf { it.first == page }?.let { done(it.second); return }
+        freshUrl?.takeIf { it.first == "$page|$name" }?.let { done(it.second); return }
         if (freshBusy) { freshWaiting = done; return }
         freshBusy = true; freshWaiting = done
         val d = driver() ?: run { freshBusy = false; done(null); return }
-        d.fetch(EpisodeDriver.Ep(-1, name, true, page)) { url ->
+        // сайт с сериями на одной странице: просим именно эту серию, а не ту, что сайт включает по умолчанию
+        val tag = com.kino.app.data.Repo.epTag(name)
+        val ep = tag?.let { t -> d.episodes.firstOrNull { e ->
+            val sl = d.seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
+            com.kino.app.data.Repo.epTag("$sl ${e.label}")?.let { it == t || it.substringAfter('e') == t.substringAfter('e') && (it.startsWith("s0") || t.startsWith("s0")) } == true
+        } } ?: EpisodeDriver.Ep(-1, name, true, page)
+        d.fetch(ep) { url ->
             freshBusy = false
-            if (url != null) freshUrl = page to url
+            if (url != null) freshUrl = "$page|$name" to url
             // страница больше не нужна: останавливаем (иначе её видео играет вторым звуком);
             // слабое устройство — браузер совсем убираем из памяти
             // (если на странице нашлись серии — браузер оставляем, список нужен для переключения)
@@ -1215,12 +1222,16 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     /** Мощное устройство: сразу при открытии видео с сайта готовим свежую ссылку про запас. */
+    /** Ссылки, только что полученные со страницы сайта в этом окне. */
+    private val siteFresh = HashSet<String>()
+
     private fun prefetchFresh() {
         val s = svc ?: return
         val page = s.referer.takeIf { it.startsWith("http") } ?: return
         val it = s.current() ?: return
         if (com.kino.app.player.YouTube.isYoutube(it.uri) || !it.uri.startsWith("http")) return
         if (!com.kino.app.data.DeviceTier.strong(this)) return
+        if (it.uri in siteFresh) return   // ссылку только что взяли с сайта — она свежая
         handler.postDelayed({ if (!isFinishing && svc?.current()?.uri == it.uri && (svc?.mp?.time ?: 0) < 3000) fetchFresh(page, it.name) {} }, 1500)
     }
 
@@ -1234,13 +1245,14 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         buffering(true)
         fetchFresh(page, cur.name) { url ->
             if (isFinishing) return@fetchFresh
+            if (svc?.current()?.uri != cur.uri) { buffering(false); return@fetchFresh } // уже включили другую серию
             if (url == null || url == cur.uri) {
                 buffering(false)
                 info("Сайт не отдал видео — открываю страницу")
                 onNeedWeb(page, true)
                 return@fetchFresh
             }
-            freshTried.add(url)
+            freshTried.add(url); siteFresh += url
             com.kino.app.data.Repo.touchRecent(url, cur.name, page)
             s.setPlaylist(listOf(PlaybackService.Item(url, cur.name)), 0, page, s.titleId, s.sourceId, startAtMs = pos)
         }

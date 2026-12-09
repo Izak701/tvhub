@@ -55,6 +55,8 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     private var pageReady: (() -> Unit)? = null
     private var waiting: ((String) -> Unit)? = null
     private val seen = HashSet<String>()
+    private var lastGiven = ""
+    private var jobStart = 0L
     var episodes: List<Ep> = emptyList(); private set
     var seasons: List<Season> = emptyList(); private set
     private var nextHref = ""         // отдельная кнопка «Следующая серия», если списка нет
@@ -114,6 +116,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
 
     private fun open(url: String, then: () -> Unit) {
         val w = webView()
+        w.onResume()  // после найденной ссылки браузер ставится на паузу — без этого второй раз «не нажимается»
         if (loaded == url) { then(); return }
         loaded = url
         frameReports.clear()
@@ -133,8 +136,11 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         val stream = lower.contains(".m3u8") || lower.contains(".mpd") || ext in Formats.video
         if (!stream || adLike.any { lower.contains(it) }) return
         h.post {
+            // страница «проснулась» и дозапросила поток прошлой серии — это не ответ на нажатие
+            if (url == lastGiven && SystemClock.uptimeMillis() - jobStart < 2500) return@post
             if (!seen.add(url)) return@post
             val cb = waiting ?: return@post
+            lastGiven = url
             waiting = null
             web?.evaluateJavascript(MUTE_JS, null)
             h.postDelayed({ web?.onPause(); cb(url) }, 300) // первым обычно приходит master-плейлист
@@ -147,6 +153,8 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     fun load(done: (List<Ep>) -> Unit) {
         // уже нашли (фоновый поиск при открытии) — сразу, без повторной загрузки страницы
         if (ready && readyPage == page) { done(episodes); return }
+        // идёт включение серии — не перезагружаем страницу у него из-под ног
+        if (busy && loadWaiters.isEmpty()) { h.postDelayed({ load(done) }, 1000); return }
         loadWaiters += done
         if (loadWaiters.size > 1) return  // поиск уже идёт — дождёмся его
         val flush = { eps: List<Ep> -> val w = loadWaiters.toList(); loadWaiters.clear(); w.forEach { it(eps) } }
@@ -244,9 +252,12 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
 
     /** Переключить озвучку на сайте и поймать новый поток. done(ссылка или null). */
     fun pickVoice(v: Voice, done: (String?) -> Unit) {
+        val old = jobDone.takeIf { busy && !jobUser }
+        val my = ++gen; jobDone = null; jobUser = true
+        old?.let { cb -> h.post { cb(null) } }
         busy = true
         var finished = false
-        val finish: (String?) -> Unit = { u -> if (!finished) { finished = true; busy = false; waiting = null; done(u) } }
+        val finish: (String?) -> Unit = { u -> if (!finished) { finished = true; if (my == gen) { busy = false; waiting = null }; done(u) } }
         seen.clear()
         open(page) {
             extras {
@@ -255,9 +266,9 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                     "if(e.tagName==='OPTION'){var s=e.parentElement;while(s&&s.tagName!=='SELECT')s=s.parentElement;" +
                     "if(s){s.value=e.value;s.dispatchEvent(new Event('input',{bubbles:true}));s.dispatchEvent(new Event('change',{bubbles:true}));}}" +
                     "else{try{e.scrollIntoView({block:'center'});}catch(x){} e.click();}return 'ok';})()", null)
-                h.postDelayed({ if (!finished) tapPlayer() }, 2500)
-                h.postDelayed({ if (!finished) tapPlayer() }, 7000)
-                h.postDelayed({ if (!finished) tapPlayer() }, 13000)
+                h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 2500)
+                h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 7000)
+                h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 13000)
             }
         }
         h.postDelayed({ finish(null) }, 30_000)
@@ -287,7 +298,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         onExtras?.invoke()
         val key = ep.label + "|" + ep.href
         prefetched?.let { (k, url) -> if (k == key) { prefetched = null; mark(ep); done(url, ep.href.ifBlank { page }); return } }
-        start(ep) { url -> if (url != null) mark(ep); done(url, ep.href.ifBlank { page }) }
+        start(ep, user = true) { url -> if (url != null) mark(ep); done(url, ep.href.ifBlank { page }) }
     }
 
     /** Заранее получить ссылку на следующую серию (под конец текущей), чтобы переключиться сразу. */
@@ -295,7 +306,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         val nx = next() ?: return
         val key = nx.label + "|" + nx.href
         if (busy || prefetched?.first == key) return
-        start(nx) { url -> if (url != null) prefetched = key to url }
+        start(nx, user = false) { url -> if (url != null) prefetched = key to url }
     }
 
     private fun mark(ep: Ep) {
@@ -307,14 +318,37 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     }
 
     /** Только получить ссылку на поток серии (для скачивания сезона), не переключая текущую. */
-    fun fetch(ep: Ep, done: (String?) -> Unit) = start(ep, done)
+    fun fetch(ep: Ep, done: (String?) -> Unit) = start(ep, user = false, done = done)
 
-    /** Включить серию; не вышло — перезагрузить страницу и попробовать ещё раз. */
-    private fun start(ep: Ep, done: (String?) -> Unit) {
-        startOnce(ep, 22_000) { u ->
-            if (u != null) { done(u); return@startOnce }
+    /**
+     * Задания невидимого браузера идут строго по одному. Раньше фоновые (свежая ссылка, следующая серия)
+     * шли одновременно с нажатой серией в том же браузере: перезагружали страницу, перехватывали её поток —
+     * и после пары переключений серии «переставали включаться».
+     * Нажатая пользователем серия отменяет фоновое задание; фоновое ждёт, пока браузер освободится.
+     */
+    private var gen = 0
+    private var jobDone: ((String?) -> Unit)? = null
+    private var jobUser = false
+
+    private fun start(ep: Ep, user: Boolean, tries: Int = 0, done: (String?) -> Unit) {
+        if (busy && !user) {
+            if (jobUser || tries >= 20) { done(null); return }  // занято нажатой серией — фоновое не нужно
+            h.postDelayed({ start(ep, false, tries + 1, done) }, 1500); return
+        }
+        // отменяем идущее: фоновому сообщаем «нет», нажатое пользователем просто заменяется новым
+        val old = jobDone.takeIf { busy && !jobUser }
+        val my = ++gen
+        jobDone = done; jobUser = user
+        waiting = null; pageReady = null
+        old?.let { cb -> h.post { cb(null) } }
+        android.util.Log.i("KinoEp", "job#$my ${if (user) "user" else "bg"} «${ep.label}» s=${ep.season} i=${ep.index} frame=${ep.frame.isNotEmpty()}")
+        val end: (String?) -> Unit = { u -> android.util.Log.i("KinoEp", "job#$my result=${u ?: "null"} current=${my == gen}"); if (my == gen) { jobDone = null; done(u) } }
+        startOnce(ep, 22_000, my) { u ->
+            if (my != gen) return@startOnce
+            if (u != null) { end(u); return@startOnce }
+            android.util.Log.i("KinoEp", "job#$my retry")
             loaded = ""; seen.clear()   // страница могла «зависнуть» или потерять отметки серий — с чистого листа
-            startOnce(ep, 28_000, done)
+            startOnce(ep, 28_000, my, end)
         }
     }
 
@@ -345,20 +379,27 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 val top = runCatching { JSONObject(org.json.JSONTokener(r).nextValue().toString()) }.getOrNull()
                 val hit = top?.let { runCatching { match(it, "") }.getOrNull() }
                     ?: frameReports.entries.toList().firstNotNullOfOrNull { (f, j) -> runCatching { match(JSONObject(j), f) }.getOrNull() }
-                if (hit != null || tries++ >= 10) cb(hit ?: ep) else h.postDelayed({ attempt() }, 500)
+                if (hit != null || tries++ >= 10) { android.util.Log.i("KinoEp", "locate «${ep.label}» -> ${hit?.let { "i=${it.index} frame=${it.frame.isNotEmpty()}" } ?: "not found"}"); cb(hit ?: ep) } else h.postDelayed({ attempt() }, 500)
             }
         }
         attempt()
     }
 
-    private fun startOnce(ep0: Ep, timeout: Long, done: (String?) -> Unit) {
+    private fun startOnce(ep0: Ep, timeout: Long, my: Int, done: (String?) -> Unit) {
         busy = true
         var finished = false
-        val finish: (String?) -> Unit = { u -> if (!finished) { finished = true; busy = false; waiting = null; done(u) } }
+        val finish: (String?) -> Unit = { u ->
+            if (!finished) {
+                finished = true
+                if (my == gen) { busy = false; waiting = null; done(u) }   // устаревшее задание — молча
+            }
+        }
         val target = ep0.href.ifBlank { page }
-        if (target != loaded) seen.clear()
-        open(target) { locate(ep0) { ep ->
-            if (finished) return@locate
+        // уже виденные ссылки забываем всегда: при возврате к прошлой серии на той же странице
+        // сайт отдаёт тот же адрес — раньше он игнорировался, и серия «не включалась»
+        seen.clear(); jobStart = SystemClock.uptimeMillis()
+        open(target) { if (my != gen) return@open; locate(ep0) { ep ->
+            if (finished || my != gen) return@locate
             waiting = { u -> finish(u) }
             if (ep.frame.isNotEmpty()) {
                 // серия во встроенном плеере: просим его скрипт нажать (сначала сезон, потом серию)
@@ -366,7 +407,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 fun post(kind: String, i: Int) = web?.evaluateJavascript("(function(){var d={kino:'$kind',i:$i,frame:$f};" +
                     "document.querySelectorAll('iframe').forEach(function(x){try{x.contentWindow.postMessage(d,'*')}catch(e){}});})()", null)
                 if (ep.season >= 0) { post("season", ep.season); h.postDelayed({ post("ep", ep.index) }, 1300) } else post("ep", ep.index)
-                h.postDelayed({ if (!finished) tapPlayer() }, 3000)
+                h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 3000)
             } else if (ep.href.isBlank()) {
                 // серия из другого сезона: сначала открыть вкладку сезона, потом нажать серию
                 web?.evaluateJavascript("(function(){var e=document.querySelector('[data-kino-ep=\"${ep.index}\"]');if(!e)return 'no';" +
@@ -374,13 +415,13 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                     "function go(){try{e.scrollIntoView({block:'center'});}catch(x){} e.click();}" +
                     "if(s && (e.offsetParent===null || !/active|current|selected/.test((s.className||'')+''))){try{s.click();}catch(x){} setTimeout(go,1300);} else go();" +
                     "return 'ok';})()", null)
-                h.postDelayed({ if (!finished) tapPlayer() }, 2500)
+                h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 2500)
             } else {
-                h.postDelayed({ if (!finished) tapPlayer() }, 800)
+                h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 800)
             }
             // заставка или реклама перед видео — нажимаем ещё раз
-            h.postDelayed({ if (!finished) tapPlayer() }, 6000)
-            h.postDelayed({ if (!finished) tapPlayer() }, 12000)
+            h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 6000)
+            h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 12000)
         } }
         h.postDelayed({ finish(null) }, timeout)
     }
@@ -405,7 +446,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
 
     /** Ссылку получили — останавливаем страницу целиком (звук, видео, трафик), но браузер оставляем. */
     fun stopPage() {
-        if (scanning) { web?.evaluateJavascript(MUTE_JS, null); return } // список серий ещё читается
+        if (scanning || busy) { web?.evaluateJavascript(MUTE_JS, null); return } // список серий читается / идёт включение серии
         web?.let { it.stopLoading(); it.loadUrl("about:blank"); it.onPause() }
         loaded = ""; waiting = null; pageReady = null
     }

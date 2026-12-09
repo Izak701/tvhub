@@ -49,6 +49,8 @@ jobs:
         if: always()
         run: |
           echo "---- KinoYT"; grep -h "KinoYT" e2e-out/logcat_full.txt | head -60 || true
+          echo "---- серии (запросы к сайту-заглушке)"; cat e2e-out/mock.log 2>/dev/null | grep -v "player.html\|series.html" | head -80 || true
+          echo "---- KinoEp"; cat e2e-out/kinoep.txt 2>/dev/null | head -80 || true
           echo "---- crash buffer"; head -80 e2e-out/logcat_crash.txt || true
           echo "---- crash.txt"; head -60 e2e-out/crash.txt || true
           echo "---- media"; cat e2e-out/media_session_yt.txt || true
@@ -67,6 +69,7 @@ jobs:
             fi
           done
           grep -qhE "ANR in (com\.kino\.app|com\.example\.)" e2e-out/logcat_full.txt e2e-out/apps_runtime.txt 2>/dev/null && { echo "::error::Приложение зависло (ANR)"; grep -hE -A6 "ANR in (com\.kino\.app|com\.example\.)" e2e-out/logcat_full.txt e2e-out/apps_runtime.txt | head -40; fail=1; }
+          for n in 2 3 4 5 6; do grep -q "/v/ep$n.mp4.* VLC" e2e-out/mock.log 2>/dev/null || { echo "::error::Серия $n не включилась в плеере (переключение серий)"; fail=1; }; done
           grep -qh "playing ok" e2e-out/logcat_full.txt 2>/dev/null && echo "YouTube играет ✓" || echo "::warning::YouTube на эмуляторе не заиграл (бывает с серверов GitHub — YouTube просит «не робот»)"
           exit $fail
       - name: Скриншоты в журнал (уменьшенные, base64)
