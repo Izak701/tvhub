@@ -49,6 +49,16 @@ key KEYCODE_BACK KEYCODE_BACK; sleep 2
 echo "== 4. Плеер: другое видео YouTube (короткое)"
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
 shot 24_yt2_25s 25
+echo "== 4c. YouTube в режиме ТВ (кнопки как в YouTube для Android TV) и телефона"
+adb push tools/e2e-uimode.sh /data/local/tmp/uimode.sh >/dev/null
+for m in tv phone; do
+  adb shell am force-stop $PKG
+  adb shell "run-as $PKG sh /data/local/tmp/uimode.sh $m"
+  adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=aqz-KE-bpKQ" >/dev/null
+  sleep 25; if [ $m = tv ]; then key KEYCODE_DPAD_CENTER; else adb shell input tap 300 300; fi; shot 25_yt_layout_$m 2
+done
+adb shell am force-stop $PKG
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
 echo "== 5. Плеер: обычный mp4 (https и http)"
