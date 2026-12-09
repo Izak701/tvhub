@@ -62,7 +62,7 @@ object YtSheet {
         }
         if (title != null) {
             val head = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(a, 16f), dp(a, 4f), dp(a, 4f), dp(a, 4f)) }
-            head.addView(TextView(a).apply { text = title; setTextColor(Color.WHITE); textSize = if (tv) 20f else 17f; typeface = Typeface.DEFAULT_BOLD },
+            head.addView(TextView(a).apply { text = title; setTextColor(Color.WHITE); textSize = if (tv) 20f else 17f; typeface = Typeface.DEFAULT_BOLD; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
                 LinearLayout.LayoutParams(0, -2, 1f))
             head.addView(ImageButton(a).apply {
                 setImageResource(R.drawable.ic_close_x); setBackgroundResource(rippleRes(a)); setColorFilter(Color.WHITE)
@@ -89,6 +89,10 @@ object YtSheet {
         root.addView(box, lp)
         d.box = box; d.shade = shade; d.side = tv
         d.setContentView(root)
+        // во весь экран, как и сам плеер: панели не вытаскивают системные полосы
+        @Suppress("DEPRECATION")
+        d.window?.decorView?.systemUiVisibility = a.window.decorView.systemUiVisibility
+        d.window?.setLayout(-1, -1)
         // появление: панель выезжает, фон темнеет
         box.visibility = View.INVISIBLE
         box.post {
@@ -129,29 +133,59 @@ object YtSheet {
     /** Пункт меню ⋮: значок и подпись. */
     class Item(val icon: Int, val label: String, val action: () -> Unit)
 
+    private fun row(a: Activity, icon: Int?, label: String, checked: Boolean?, hint: String? = null, click: () -> Unit): View {
+        val tv = isTv(a)
+        val row = LinearLayout(a).apply {
+            gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true
+            setPadding(dp(a, 20f), 0, dp(a, 20f), 0)
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { setColor(0x33FFFFFF) })
+                addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(0x22FFFFFF) })
+            }
+            setOnClickListener { click() }
+        }
+        val ic = ImageView(a).apply { setColorFilter(Color.WHITE) }
+        when {
+            checked != null -> { ic.setImageResource(R.drawable.ic_check); ic.visibility = if (checked) View.VISIBLE else View.INVISIBLE }
+            icon != null -> ic.setImageResource(icon)
+        }
+        if (icon != null || checked != null) row.addView(ic, LinearLayout.LayoutParams(dp(a, 24f), dp(a, 24f)).apply { marginEnd = dp(a, 20f) })
+        row.addView(TextView(a).apply { text = label; setTextColor(Color.WHITE); textSize = if (tv) 17f else 15.5f; maxLines = 1
+            if (checked == true) typeface = Typeface.DEFAULT_BOLD
+            ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (hint != null) row.addView(TextView(a).apply { text = hint; setTextColor(0xFFAAAAAA.toInt()); textSize = 14f; maxLines = 1 })
+        row.layoutParams = LinearLayout.LayoutParams(-1, dp(a, if (tv) 56f else 50f))
+        return row
+    }
+
+    private fun divider(a: Activity) = View(a).apply {
+        setBackgroundColor(0x22FFFFFF)
+        layoutParams = LinearLayout.LayoutParams(-1, 1).apply { topMargin = dp(a, 4f); bottomMargin = dp(a, 4f) }
+    }
+
+    /** Пункт меню ⋮: значок и подпись (и серая подсказка справа). */
+    class Item(val icon: Int, val label: String, val hint: String? = null, val action: () -> Unit)
+
     /** Меню ⋮ как в YouTube: снизу панель со значками, без заголовка (на ТВ — справа). */
     fun menu(a: Activity, items: List<Item>, title: String? = null): Dialog {
         val tv = isTv(a)
         val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(a, 4f), 0, dp(a, 4f)) }
         lateinit var d: Dialog
-        for (it in items) {
-            val row = LinearLayout(a).apply {
-                gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true
-                setPadding(dp(a, 20f), 0, dp(a, 20f), 0)
-                background = android.graphics.drawable.StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { setColor(0x33FFFFFF) })
-                    addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(0x22FFFFFF) })
-                }
-                setOnClickListener { _ -> d.dismiss(); it.action() }
-            }
-            row.addView(ImageView(a).apply { setImageResource(it.icon); setColorFilter(Color.WHITE) },
-                LinearLayout.LayoutParams(dp(a, 24f), dp(a, 24f)).apply { marginEnd = dp(a, 20f) })
-            row.addView(TextView(a).apply { text = it.label; setTextColor(Color.WHITE); textSize = if (tv) 17f else 15.5f; maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
-            list.addView(row, LinearLayout.LayoutParams(-1, dp(a, if (tv) 56f else 50f)))
-        }
+        for (it in items) list.addView(row(a, it.icon, it.label, null, it.hint) { d.dismiss(); it.action() })
         d = show(a, title, list, wrap = true)
         if (tv) list.post { list.getChildAt(0)?.requestFocus() }
+        return d
+    }
+
+    /** Выбор одного из вариантов (качество, скорость, субтитры…): ✓ у выбранного, как в YouTube. */
+    fun choice(a: Activity, title: String, labels: List<String>, selected: Int, extra: Item? = null, pick: (Int) -> Unit): Dialog {
+        val tv = isTv(a)
+        val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(a, 4f), 0, dp(a, 4f)) }
+        lateinit var d: Dialog
+        labels.forEachIndexed { i, l -> list.addView(row(a, null, l, i == selected) { d.dismiss(); pick(i) }) }
+        if (extra != null) { list.addView(divider(a)); list.addView(row(a, extra.icon, extra.label, null, extra.hint) { d.dismiss(); extra.action() }) }
+        d = show(a, title, list, wrap = true)
+        if (tv) list.post { (list.getChildAt(selected.coerceAtLeast(0)) ?: list.getChildAt(0))?.requestFocus() }
         return d
     }
 

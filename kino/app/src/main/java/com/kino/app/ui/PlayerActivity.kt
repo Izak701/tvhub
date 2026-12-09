@@ -506,7 +506,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun sleepMenu() {
         val opts = arrayOf("15 минут", "30 минут", "45 минут", "1 час", "1,5 часа", "В конце серии", "Выключить таймер")
         val mins = intArrayOf(15, 30, 45, 60, 90)
-        MaterialAlertDialogBuilder(this).setTitle("Таймер сна").setItems(opts) { _, w ->
+        val curOpt = when { sleepAtEnd -> 5; sleepLabel != null -> opts.indexOf(sleepLabel); else -> 6 }
+        YtSheet.choice(this, "Таймер сна", opts.toList(), curOpt) { w ->
             handler.removeCallbacks(sleepStart); handler.removeCallbacks(sleepFade); svc?.mp?.setVolume(100)
             sleepAtEnd = false; sleepLabel = null
             when {
@@ -514,7 +515,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 w == 5 -> { sleepAtEnd = true; sleepLabel = "в конце серии"; info("Выключу в конце серии") }
                 else -> info("Таймер выключен")
             }
-        }.show()
+        }
     }
 
     // ---------------- субтитры: сдвиг ----------------
@@ -692,9 +693,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val ch = ytChapters; if (ch.isEmpty()) return
         val t = svc?.mp?.time ?: 0
         val cur = ch.indexOfLast { it.startMs <= t }.coerceAtLeast(0)
-        MaterialAlertDialogBuilder(this).setTitle("Главы")
-            .setSingleChoiceItems(ch.map { fmt(it.startMs) + "   " + it.title }.toTypedArray(), cur) { d, w -> d.dismiss(); svc?.seekTo(ch[w].startMs) }
-            .show()
+        YtSheet.choice(this, "Главы", ch.map { fmt(it.startMs) + "   " + it.title }, cur) { w -> svc?.seekTo(ch[w].startMs) }
     }
 
     private fun commentsMenu(uri: String) {
@@ -938,7 +937,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val dp = resources.displayMetrics.density
         fun px(v: Float) = (v * dp).toInt()
         val accent = androidx.core.content.ContextCompat.getColor(c, R.color.accent)
-        data class Card(val uri: String, val name: String, val sub: String, val thumb: String?, val queueIdx: Int)
+        data class Card(val uri: String, val name: String, val sub: String, val thumb: String?, val queueIdx: Int,
+                        val channel: String = "", val channelUrl: String = "", val dur: Long = 0)
         val cards = ArrayList<Card>()
         for (i in s.index + 1 until s.items.size) {
             val it = s.items[i]
@@ -948,17 +948,18 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(px(24f), px(14f), px(24f), px(18f))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(0xF2000000.toInt(), 0xCC000000.toInt(), 0x00000000))
+                intArrayOf(0xF5000000.toInt(), 0xE6000000.toInt(), 0x00000000))
             isClickable = true
         }
         val head = android.widget.TextView(c).apply {
-            text = title ?: "Дальше"; setTextColor(android.graphics.Color.WHITE); textSize = 18f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(px(4f), px(20f), 0, px(8f))
+            text = "Дальше"; setTextColor(android.graphics.Color.WHITE); textSize = 20f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(px(4f), px(28f), 0, px(10f))
         }
         box.addView(head)
         val hint = android.widget.TextView(c).apply {
-            text = if (isTv()) "◀ ▶ — выбрать · ОК — смотреть · Назад — закрыть" else "Нажмите на ролик · смахните вниз, чтобы закрыть"
-            setTextColor(0x99FFFFFF.toInt()); textSize = 12f; setPadding(px(4f), 0, 0, px(8f))
+            text = "◀ ▶ — выбрать · ОК — смотреть · долгое ОК — меню · Назад — закрыть"
+            setTextColor(0x88FFFFFF.toInt()); textSize = 12f; setPadding(px(4f), 0, 0, px(8f))
+            visibility = if (isTv()) android.view.View.VISIBLE else android.view.View.GONE
         }
         box.addView(hint)
         val rv = androidx.recyclerview.widget.RecyclerView(c).apply {
@@ -981,21 +982,40 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                         override fun getOutline(v: android.view.View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, px(10f).toFloat())
                     }
                 }
-                col.addView(img, android.widget.LinearLayout.LayoutParams(cardW, cardW * 9 / 16))
-                col.addView(android.widget.TextView(c).apply {
-                    setTextColor(android.graphics.Color.WHITE); textSize = 13f; maxLines = 2
-                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(2f), px(6f), px(2f), 0)
+                val frame = android.widget.FrameLayout(c)
+                frame.addView(img, android.widget.FrameLayout.LayoutParams(-1, -1))
+                val badge = android.widget.TextView(c).apply {
+                    setTextColor(android.graphics.Color.WHITE); textSize = 11f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setPadding(px(5f), px(1f), px(5f), px(1f))
+                    background = android.graphics.drawable.GradientDrawable().apply { setColor(0xCC000000.toInt()); cornerRadius = px(4f).toFloat() }
+                }
+                frame.addView(badge, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM or android.view.Gravity.END).apply { setMargins(0, 0, px(6f), px(6f)) })
+                col.addView(frame, android.widget.LinearLayout.LayoutParams(cardW, cardW * 9 / 16))
+                val trow = android.widget.LinearLayout(c).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+                val texts = android.widget.LinearLayout(c).apply { orientation = android.widget.LinearLayout.VERTICAL }
+                texts.addView(android.widget.TextView(c).apply {
+                    setTextColor(android.graphics.Color.WHITE); textSize = 13.5f; maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(2f), px(8f), px(2f), 0)
                 })
-                col.addView(android.widget.TextView(c).apply {
-                    setTextColor(0x99FFFFFF.toInt()); textSize = 11f; maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(2f), px(2f), px(2f), 0)
+                texts.addView(android.widget.TextView(c).apply {
+                    setTextColor(0xFFAAAAAA.toInt()); textSize = 12f; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(2f), px(3f), px(2f), 0)
                 })
+                trow.addView(texts, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+                val dots = android.widget.ImageView(c).apply {
+                    setImageResource(R.drawable.ic_more_vert); setColorFilter(android.graphics.Color.WHITE)
+                    setPadding(px(4f), px(8f), 0, px(4f)); isFocusable = false
+                    visibility = if (isTv()) android.view.View.GONE else android.view.View.VISIBLE
+                }
+                trow.addView(dots, android.widget.LinearLayout.LayoutParams(px(28f), px(40f)))
+                col.addView(trow)
+                col.tag = Triple(badge, dots, Unit)
                 val ring = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(12f).toFloat(); setColor(0x1AFFFFFF); setStroke(px(3f), accent) }
                 col.setOnFocusChangeListener { v, f ->
                     v.background = if (f) ring else null
                     v.animate().scaleX(if (f) 1.05f else 1f).scaleY(if (f) 1.05f else 1f).setDuration(110).start()
                 }
-                return CardHolder(col, img, col.getChildAt(1) as android.widget.TextView, col.getChildAt(2) as android.widget.TextView)
+                return CardHolder(col, img, texts.getChildAt(0) as android.widget.TextView, texts.getChildAt(1) as android.widget.TextView)
             }
             override fun onBindViewHolder(h: androidx.recyclerview.widget.RecyclerView.ViewHolder, pos: Int) {
                 val card = cards[pos]
@@ -1004,10 +1024,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 ImageLoader.load(ch.img, card.thumb)
                 ch.title.text = card.name
                 ch.sub.text = card.sub
-                v.setOnClickListener {
-                    hideNextPanel()
-                    if (card.queueIdx >= 0) s.playIndex(card.queueIdx) else s.playNextInserted(card.uri, card.name)
-                }
+                @Suppress("UNCHECKED_CAST") val tg = v.tag as Triple<android.widget.TextView, android.widget.ImageView, Unit>
+                tg.first.text = if (card.dur > 0) fmt(card.dur * 1000) else ""
+                tg.first.visibility = if (card.dur > 0) android.view.View.VISIBLE else android.view.View.GONE
+                fun play() { hideNextPanel(); if (card.queueIdx >= 0) s.playIndex(card.queueIdx) else s.playNextInserted(card.uri, card.name) }
+                v.setOnClickListener { play() }
+                // ⋮ / долгое нажатие — меню ролика, как в YouTube
+                val menu = { cardMenu(card.uri, card.name, card.channel, card.channelUrl, card.thumb, card.dur, card.queueIdx >= 0) { play() } }
+                tg.second.setOnClickListener { menu() }
+                v.setOnLongClickListener { menu(); true }
             }
         }
         rv.adapter = adapter
@@ -1019,9 +1044,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         box.addView(empty)
         // кнопки — чтобы из панели всегда был выход, даже если похожих нет
         val btns = android.widget.LinearLayout(c).apply { orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(0, px(10f), 0, 0) }
-        fun btn(t: String, act: () -> Unit) = android.widget.TextView(c).apply {
-            text = t; setTextColor(android.graphics.Color.WHITE); textSize = 15f
-            setPadding(px(18f), px(10f), px(18f), px(10f))
+        fun btn(t: String, icon: Int, act: () -> Unit) = android.widget.TextView(c).apply {
+            text = t; setTextColor(android.graphics.Color.WHITE); textSize = 14.5f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setCompoundDrawablesWithIntrinsicBounds(androidx.core.content.ContextCompat.getDrawable(c, icon)?.mutate()?.apply {
+                setTint(android.graphics.Color.WHITE); setBounds(0, 0, px(20f), px(20f)) }, null, null, null)
+            compoundDrawablePadding = px(8f)
+            setPadding(px(16f), px(9f), px(18f), px(9f))
             isFocusable = true; isClickable = true
             val bg = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(20f).toFloat(); setColor(0x33FFFFFF) }
             background = bg
@@ -1029,12 +1058,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             setOnClickListener { act() }
             btns.addView(this, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10f) })
         }
-        btn("↻ Сначала") { hideNextPanel(); s.playIndex(s.index) }
-        btn("✕ Закрыть") { hideNextPanel() }
-        btn("⏏ Выйти") { finish() }
-        fun apLabel() = "Автопереход: " + if (prefs().getBoolean("yt_autoplay", false)) "вкл" else "выкл"
+        btn("Повторить", R.drawable.ic_refresh) { hideNextPanel(); s.playIndex(s.index) }
+        btn("Закрыть", R.drawable.ic_close_x) { hideNextPanel() }
+        btn("Выйти", R.drawable.ic_back) { finish() }
+        fun apLabel() = "Автовоспроизведение: " + if (prefs().getBoolean("yt_autoplay", false)) "вкл." else "выкл."
         lateinit var apBtn: android.widget.TextView
-        apBtn = btn(apLabel()) {
+        apBtn = btn(apLabel(), R.drawable.ic_skip_next) {
             prefs().edit().putBoolean("yt_autoplay", !prefs().getBoolean("yt_autoplay", false)).apply()
             apBtn.text = apLabel()
         }
@@ -1089,7 +1118,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     if (nextPanel !== scrim) return@runOnUiThread
                     cont = nextCont
                     val start = cards.size
-                    rel.forEach { v -> cards += Card(v.url, v.title, listOf(v.channel, if (v.duration > 0) fmt(v.duration * 1000) else "").filter { it.isNotBlank() }.joinToString(" · "), v.thumb, -1) }
+                    rel.forEach { v -> cards += Card(v.url, v.title, listOf(v.channel, if (v.views > 0) Num.short(v.views) + " просмотров" else "", v.dateText).filter { it.isNotBlank() }.joinToString(" · "),
+                        v.thumb, -1, v.channel, v.channelUrl, v.duration) }
                     adapter.notifyItemRangeInserted(start, rel.size)
                     empty.text = "Похожих не нашлось"
                     empty.visibility = if (cards.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
@@ -1104,6 +1134,30 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
         })
         loadMore()
+    }
+
+    /** ⋮ у ролика в «Дальше»: как меню ролика в YouTube. */
+    private fun cardMenu(uri: String, name: String, channel: String, channelUrl: String, thumb: String?, dur: Long, queued: Boolean, play: () -> Unit) {
+        val s = svc ?: return
+        val v = com.kino.app.player.YouTube.Vid(uri, name, channel, channelUrl, thumb, dur, -1, 0, "")
+        val items = ArrayList<YtSheet.Item>()
+        items += YtSheet.Item(R.drawable.ic_play, "Смотреть") { play() }
+        if (!queued) {
+            items += YtSheet.Item(R.drawable.ic_skip_next, "Воспроизвести следующим") {
+                s.items.add((s.index + 1).coerceAtMost(s.items.size), PlaybackService.Item(uri, name)); info("Будет следующим")
+                hideNextPanel(); showNextPanel(null) }
+            items += YtSheet.Item(R.drawable.ic_list, "Добавить в очередь") {
+                s.items.add(PlaybackService.Item(uri, name)); info("Добавлено в очередь"); hideNextPanel(); showNextPanel(null) }
+        }
+        val later = com.kino.app.data.YtStore.isLater(this, uri)
+        items += YtSheet.Item(R.drawable.ic_bookmark, if (later) "Убрать из «Смотреть позже»" else "Смотреть позже") {
+            info(if (com.kino.app.data.YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано") }
+        items += YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) }
+        items += YtSheet.Item(R.drawable.ic_share, "Поделиться") {
+            runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, uri), "Поделиться")) } }
+        if (channelUrl.isNotBlank()) items += YtSheet.Item(R.drawable.ic_people, "Перейти на канал") {
+            runCatching { startActivity(Intent(this, YouTubeActivity::class.java).putExtra("channel", channelUrl)) } }
+        YtSheet.menu(this, items, name)
     }
 
     private class CardHolder(v: android.view.View, val img: android.widget.ImageView,
@@ -1675,10 +1729,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 .setPositiveButton("ОК", null).show()
             return
         }
-        MaterialAlertDialogBuilder(this).setTitle("Качество")
-            .setSingleChoiceItems(s.qualities.map { it.label }.toTypedArray(), s.qualityIdx) { d, w ->
-                d.dismiss(); s.setQuality(w); info(s.qualities[w].label.substringBefore(" ·"))
-            }.show()
+        YtSheet.choice(this, "Качество", s.qualities.map { it.label }, s.qualityIdx) { w ->
+            s.setQuality(w); info(s.qualities[w].label.substringBefore(" ·"))
+        }
     }
 
     // ---------------- озвучка и субтитры ----------------
@@ -1704,13 +1757,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val names = tracks.map { "🔊 " + it.name } + voices.map { "🎙 " + it.label }
         val cur = tracks.indexOfFirst { it.id == p.audioTrack }.takeIf { it >= 0 }
             ?: voices.indexOfFirst { it.active }.takeIf { it >= 0 }?.plus(tracks.size) ?: -1
-        MaterialAlertDialogBuilder(this).setTitle(if (voices.isNotEmpty()) "Озвучка · 🎙 с сайта — экспериментально" else "Аудиодорожка")
-            .setSingleChoiceItems(names.toTypedArray(), cur) { d, w ->
-                d.dismiss()
-                if (w < tracks.size) p.setAudioTrack(tracks[w].id) else pickVoice(voices[w - tracks.size])
-            }
-            .setNeutralButton("Задержка звука") { _, _ -> delayDialog(audio = true) }
-            .show()
+        YtSheet.choice(this, if (voices.isNotEmpty()) "Озвучка" else "Аудиодорожка", names, cur,
+            YtSheet.Item(R.drawable.ic_history, "Задержка звука") { delayDialog(audio = true) }) { w ->
+            if (w < tracks.size) p.setAudioTrack(tracks[w].id) else pickVoice(voices[w - tracks.size])
+        }
     }
 
     /** Озвучка на сайте: переключаем её на странице и продолжаем с той же секунды. */
@@ -1738,17 +1788,14 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val site = siteSubs().entries.toList()
         val names = mutableListOf("Выключить") + tracks.map { it.name } + site.map { "🌐 " + it.value }
         val cur = if (p.spuTrack < 0) 0 else tracks.indexOfFirst { it.id == p.spuTrack } + 1
-        MaterialAlertDialogBuilder(this).setTitle("Субтитры")
-            .setSingleChoiceItems(names.toTypedArray(), cur) { d, w ->
-                d.dismiss()
+        YtSheet.choice(this, "Субтитры", names, cur,
+            YtSheet.Item(R.drawable.ic_history, "Задержка субтитров") { delayDialog(audio = false) }) { w ->
                 when {
                     w == 0 -> p.setSpuTrack(-1)
                     w <= tracks.size -> p.setSpuTrack(tracks[w - 1].id)
                     else -> loadSiteSub(site[w - 1 - tracks.size].key, site[w - 1 - tracks.size].value)
                 }
             }
-            .setNeutralButton("Задержка субтитров") { _, _ -> delayDialog(audio = false) }
-            .show()
     }
 
     /** Скачать субтитры с сайта (с его адресом и браузером, как просит сайт) и подключить к видео. */
@@ -1786,22 +1833,20 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val p = mp ?: return
         val steps = listOf(-2000, -1000, -500, -250, -100, 0, 100, 250, 500, 1000, 2000)
         val cur = ((if (audio) p.audioDelay else p.spuDelay) / 1000).toInt()
-        MaterialAlertDialogBuilder(this)
-            .setTitle((if (audio) "Задержка звука" else "Задержка субтитров") + ": $cur мс")
-            .setItems(steps.map { if (it == 0) "Сбросить" else (if (it > 0) "+$it мс" else "$it мс") }.toTypedArray()) { _, w ->
-                val v = if (steps[w] == 0) 0L else (cur + steps[w]) * 1000L
-                if (audio) p.setAudioDelay(v) else p.setSpuDelay(v)
-                info("${v / 1000} мс")
-            }.show()
+        YtSheet.choice(this, (if (audio) "Задержка звука" else "Задержка субтитров") + ": $cur мс",
+            steps.map { if (it == 0) "Сбросить" else (if (it > 0) "+$it мс" else "$it мс") }, -1) { w ->
+            val v = if (steps[w] == 0) 0L else (cur + steps[w]) * 1000L
+            if (audio) p.setAudioDelay(v) else p.setSpuDelay(v)
+            info("${v / 1000} мс")
+        }
     }
 
     private fun speedMenu() {
         val s = svc ?: return
         val speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
-        MaterialAlertDialogBuilder(this).setTitle("Скорость")
-            .setSingleChoiceItems(speeds.map { "${it}×" }.toTypedArray(), speeds.indexOf(s.rate)) { d, w ->
-                s.setSpeed(speeds[w]); findViewById<TextView>(R.id.speedBtn).text = "${speeds[w]}×"; d.dismiss()
-            }.show()
+        YtSheet.choice(this, "Скорость", speeds.map { if (it == 1f) "Обычная" else "${it}×" }, speeds.indexOf(s.rate)) { w ->
+            s.setSpeed(speeds[w]); findViewById<TextView>(R.id.speedBtn).text = "${speeds[w]}×"
+        }
     }
 
     // ---------------- меню «⋮»: красивая панель справа ----------------
@@ -1840,23 +1885,25 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** Настройки ⚙ — как в YouTube: качество, скорость, субтитры, дорожка, масштаб, блокировка, таймер, автопереход. */
     private fun ytSettings() {
         val s = svc ?: return
-        val items = ArrayList<Pair<String, () -> Unit>>()
-        if (s.qualities.isNotEmpty()) items += "Качество · ${s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто"}" to { qualityMenu() }
-        items += "Скорость воспроизведения · ${s.rate}×" to { speedMenu() }
-        if (realSpu().isNotEmpty() || siteSubs().isNotEmpty()) items += "Субтитры" to { subsMenu() }
-        if (realAudio().size > 1 || epDriver?.voices.orEmpty().size > 1) items += "Звуковая дорожка" to { audioMenu() }
-        items += "Масштаб · ${scales[scaleIdx].second}" to { findViewById<View>(R.id.aspectBtn).performClick() }
-        if (ytChapters.isNotEmpty()) items += "Главы · ${ytChapters.size}" to { chaptersMenu() }
-        if (!isTv()) items += "Заблокировать экран" to { setLocked(true) }
-        items += "Повтор видео · ${if (s.loopOne) "вкл" else "выкл"}" to { s.loopOne = !s.loopOne; info(if (s.loopOne) "Видео будет повторяться" else "Повтор выключен") }
-        items += "Таймер сна · ${sleepLabel ?: "выкл"}" to { sleepMenu() }
+        // как ⚙ в YouTube: значки, справа серым — текущее значение
+        val items = ArrayList<YtSheet.Item>()
+        if (s.qualities.isNotEmpty()) items += YtSheet.Item(R.drawable.ic_layers, "Качество",
+            s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто") { qualityMenu() }
+        items += YtSheet.Item(R.drawable.ic_speed, "Скорость", if (s.rate == 1f) "Обычная" else "${s.rate}×") { speedMenu() }
+        if (realSpu().isNotEmpty() || siteSubs().isNotEmpty()) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры",
+            if ((mp?.spuTrack ?: -1) < 0) "Выкл." else "Вкл.") { subsMenu() }
+        if (realAudio().size > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audioMenu() }
+        items += YtSheet.Item(R.drawable.ic_rotate, "Повтор видео", if (s.loopOne) "Вкл." else "Выкл.") {
+            s.loopOne = !s.loopOne; info(if (s.loopOne) "Видео будет повторяться" else "Повтор выключен") }
+        items += YtSheet.Item(R.drawable.ic_history, "Таймер сна", sleepLabel ?: "Выкл.") { sleepMenu() }
         val ap = prefs().getBoolean("yt_autoplay", false)
-        items += "Автовоспроизведение · ${if (ap) "вкл" else "выкл"}" to {
+        items += YtSheet.Item(R.drawable.ic_skip_next, "Автовоспроизведение", if (ap) "Вкл." else "Выкл.") {
             prefs().edit().putBoolean("yt_autoplay", !ap).apply()
             info(if (!ap) "Следующий ролик включится сам" else "Автовоспроизведение выключено")
         }
-        MaterialAlertDialogBuilder(this).setTitle("Настройки")
-            .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }.show()
+        if (!isTv()) items += YtSheet.Item(R.drawable.ic_lock, "Заблокировать экран") { setLocked(true) }
+        items += YtSheet.Item(R.drawable.ic_settings, "Дополнительные настройки") { moreMenu(window.decorView) }
+        YtSheet.menu(this, items)
     }
 
     /** «Описание» — как в YouTube: название, три цифры (лайки · просмотры · дата), канал с «Подписаться», текст. */
@@ -2195,9 +2242,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 if (epDriver?.next() != null) add(MItem(R.drawable.ic_skip_next, "Следующая серия") { epDriver?.next()?.let { e -> playEpisode(e) } })
             }
             add(MItem(R.drawable.ic_list, "Плейлист", "${s.items.size}") {
-                MaterialAlertDialogBuilder(this@PlayerActivity).setTitle("Плейлист")
-                    .setSingleChoiceItems(s.items.map { x -> x.name }.toTypedArray(), s.index) { d, w -> d.dismiss(); s.playIndex(w) }
-                    .show()
+                YtSheet.choice(this@PlayerActivity, "Плейлист", s.items.map { x -> x.name }, s.index) { w -> s.playIndex(w) }
             })
             add(MItem(R.drawable.ic_skip_next, "Отметить конец заставки здесь") { markIntro() })
         }

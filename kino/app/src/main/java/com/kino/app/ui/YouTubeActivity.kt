@@ -504,7 +504,8 @@ class YouTubeActivity : AppCompatActivity() {
             Tab.HOME -> {
                 // лента без конца: долистали вниз — подгружаем следующую порцию
                 val shown = java.util.Collections.synchronizedSet(HashSet<String>())
-                fun uniq(l: List<YouTube.Vid>) = l.filter { shown.add(Repo.bare(it.url)) }.map { Cell.V(it) }
+                val hidden = hiddenSet()
+                fun uniq(l: List<YouTube.Vid>) = l.filter { Repo.bare(it.url) !in hidden && it.channelUrl !in hidden && shown.add(Repo.bare(it.url)) }.map { Cell.V(it) }
                 var cont: String? = null
                 var seedIdx = 0
                 val next: () -> List<Cell> = {
@@ -605,6 +606,16 @@ class YouTubeActivity : AppCompatActivity() {
         val s = homeSeen()
         l.take(24).forEach { val k = Repo.bare(it.url); s.remove(k); s.add(k) }
         homePrefs().edit().putString("seen", s.takeLast(500).joinToString("\n")).apply()
+    }
+
+    // «Не интересует» / «Не рекомендовать канал» — больше не показываем на «Главной»
+    private fun hiddenSet(): Set<String> = homePrefs().getStringSet("hidden", emptySet()).orEmpty().toHashSet()
+    private fun hide(key: String, msg: String, v: YouTube.Vid) {
+        homePrefs().edit().putStringSet("hidden", hiddenSet() + key).apply()
+        val i = cells.indexOfFirst { it is Cell.V && (Repo.bare(it.v.url) == key || it.v.channelUrl == key) }
+        cells = cells.filterNot { it is Cell.V && (Repo.bare(it.v.url) == key || it.v.channelUrl == key) }
+        if (i >= 0) adapter.notifyDataSetChanged()
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
     private fun forYou(): List<YouTube.Vid> {
@@ -854,6 +865,10 @@ class YouTubeActivity : AppCompatActivity() {
                 toggleSub(YouTube.Chan(v.channelUrl, v.channel, v.avatar))
             }
         }
+        if (tab == Tab.HOME && channel == null && query == null) {
+            items += "Не интересует" to { hide(Repo.bare(v.url), "Ролик скрыт", v) }
+            if (v.channelUrl.isNotBlank()) items += "Не рекомендовать канал" to { hide(v.channelUrl, "Канал больше не будет в рекомендациях", v) }
+        }
         items += "Поделиться ссылкой" to {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, v.url), null))
         }
@@ -865,9 +880,12 @@ class YouTubeActivity : AppCompatActivity() {
             "Отписаться" in l -> R.drawable.ic_block
             "Подписаться" in l -> R.drawable.ic_add
             "Поделиться" in l -> R.drawable.ic_share
+            l == "Скачать" -> R.drawable.ic_download
+            "Не интересует" in l -> R.drawable.ic_block
+            "Не рекомендовать" in l -> R.drawable.ic_close_x
             else -> R.drawable.ic_more_vert
         }
-        YtSheet.menu(this, items.map { YtSheet.Item(icon(it.first), it.first, it.second) })
+        YtSheet.menu(this, items.map { YtSheet.Item(icon(it.first), it.first, action = it.second) })
     }
 
     /** «Вы» (телефон): библиотека и всё, что не влезло вниз. */
