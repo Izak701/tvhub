@@ -91,7 +91,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             pending = null
             if (s.items.isEmpty()) { finish(); return }
             MiniPlayer.active = false
-            runCatching { s.mp.detachViews() } // картинка могла быть в мини-плеере
+            runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } // картинка могла быть в мини-плеере
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
             s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this@PlayerActivity))
             if (com.kino.app.player.Ambilight.enabled(this@PlayerActivity)) handler.post(ambiTick)
@@ -206,7 +206,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return false
         if (isTv() || locked || shortsMode || s.current() == null || !prefs().getBoolean("mini", true)) return false
         toMini = true
-        MiniPlayer.minimize()
+        // картинку отдаём мини-окну правильно: выключить видео → отвязать экран (звук идёт дальше);
+        // мини-плеер привяжет своё окно и включит видео. Иначе экран отвязывался уже ПОСЛЕ мини-окна — чёрный экран и зависание
+        val playing = s.mp.isPlaying
+        runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() }
+        MiniPlayer.minimize(playing)
         finish()
         overridePendingTransition(0, android.R.anim.fade_out)
         return true
@@ -225,7 +229,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             s.listener = null
             s.savePos()
             when {
-                isFinishing && toMini -> {} // свернули в мини-плеер — играет дальше, картинку покажет мини-окно
+                isFinishing && toMini -> { s.listener = null; if (bound) { unbindService(conn); bound = false }; svc = null; return } // мини-плеер уже держит картинку — не трогаем
                 isFinishing -> s.close() // «Назад» — остановить
                 !prefs().getBoolean("bg", true) -> { s.pause(); s.mp.setVideoTrackEnabled(false) }
                 else -> s.mp.setVideoTrackEnabled(false) // в фоне — только звук

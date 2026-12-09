@@ -45,7 +45,9 @@ object MiniPlayer {
             svc = s
             if (s.current() == null) { hide(); active = false; return }
             titleV?.text = s.current()?.name
-            video?.let { v -> runCatching { s.mp.detachViews(); s.mp.setVideoTrackEnabled(true); s.mp.attachViews(v, null, false, false) } }
+            video?.let { v -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews(); s.mp.attachViews(v, null, false, false); s.mp.setVideoTrackEnabled(true) } }
+            if (wasPlaying && !s.mp.isPlaying && s.current() != null) runCatching { s.play() } // продолжить, если встало при переходе
+            wasPlaying = false
             playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         }
         override fun onServiceDisconnected(n: ComponentName?) { svc = null }
@@ -67,7 +69,8 @@ object MiniPlayer {
         !isTv(a)
 
     /** Свернуть: вызывает плеер при «Назад»/свайпе вниз. */
-    fun minimize() { active = true }
+    private var wasPlaying = true
+    fun minimize(playing: Boolean = true) { active = true; wasPlaying = playing }
 
     /** Ушли из Kino, когда открыт мини-плеер, — продолжить в «картинке в картинке» (вызывается из onUserLeaveHint экранов). */
     fun onLeave(a: Activity) {
@@ -128,7 +131,7 @@ object MiniPlayer {
     }
 
     private fun hide() {
-        svc?.let { s -> runCatching { s.mp.detachViews() } }
+        svc?.let { s -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } } // звук продолжается
         if (bound) { runCatching { host?.applicationContext?.unbindService(conn) }; bound = false }
         (view?.parent as? ViewGroup)?.removeView(view)
         view = null; video = null; titleV = null; playV = null; host = null; svc = null
