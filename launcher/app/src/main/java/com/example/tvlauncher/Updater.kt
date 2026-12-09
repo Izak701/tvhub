@@ -207,6 +207,11 @@ object Updater {
 
     /** Скачивание с ручной обработкой переадресаций (GitHub отдаёт файл с другого адреса) и понятными ошибками. */
     private fun download(a: Context, url0: String, f: File, progress: ((Long, Long) -> Unit)? = null) {
+        // сначала — в несколько соединений (быстро); не вышло — прежний способ одним потоком
+        val fast = runCatching { FastDownload.run(url0, f, "TvHub-Updater") { g, t -> progress?.invoke(g, t) } }
+        if (fast.isSuccess) return
+        if (fast.exceptionOrNull()?.message?.contains("404") == true) throw java.io.IOException("файл не найден (HTTP 404): $url0 — проверьте, что APK приложен к последнему релизу")
+        f.delete()
         var url = url0
         var hops = 0
         while (true) {

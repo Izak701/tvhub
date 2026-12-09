@@ -138,6 +138,7 @@ jobs:
         id: u
         env: { NOTES: "${{ inputs.notes }}" }
         run: |
+          TAG="v$(date +%Y.%m.%d)-${{ github.run_number }}"; export TAG
           python3 - <<'PY'
           import json, hashlib, os, glob, sys
           pkgs = {"Launcher.apk": "com.example.tvlauncher", "Kino.apk": "com.kino.app", "Pult.apk": "com.example.pult",
@@ -148,7 +149,9 @@ jobs:
               m = json.load(open(meta)); apk = m["apk"]
               if not m.get("signed"): bad.append(apk); continue
               sha = lambda f: hashlib.sha256(open("art/" + f, "rb").read()).hexdigest()
-              dl = "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/latest/download/"
+              # ссылка на ЭТОТ релиз, а не «latest»: если два выпуска идут подряд, «latest» мог указывать на файл
+              # другой сборки, контрольная сумма не совпадала — и приложение писало «файл битый»
+              dl = "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/download/" + os.environ["TAG"] + "/"
               p = pkgs[apk]; prev = old.get(p, {})
               # что нового: release-notes.json (по приложениям) → поле «Что нового» при запуске → прежний текст
               rn = json.load(open("release-notes.json", encoding="utf-8")) if os.path.exists("release-notes.json") else {}
@@ -166,7 +169,7 @@ jobs:
           open("updates.json", "w", encoding="utf-8").write('{"apps":[\n' + ",\n".join(" " + json.dumps(a, ensure_ascii=False, separators=(",", ":")) for a in apps) + "\n]}\n")
           print("\n".join(f'{a["pkg"]} {a["name"]} ({a["code"]})' for a in apps))
           PY
-          echo "tag=v$(date +%Y.%m.%d)-${{ github.run_number }}" >> $GITHUB_OUTPUT
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
 
       - name: Релиз
         uses: softprops/action-gh-release@v2
@@ -182,4 +185,5 @@ jobs:
           git config user.name "tvhub-bot"; git config user.email "tvhub-bot@users.noreply.github.com"
           git add updates.json
           git commit -m "updates.json: ${{ steps.u.outputs.tag }}" || echo "без изменений"
-          git push
+          # два выпуска подряд: подтянуть чужой коммит и положить свой поверх (наш updates.json — от этого релиза)
+          git push || { git pull --rebase -X theirs origin main && git push; }

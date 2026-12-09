@@ -177,25 +177,14 @@ object Updater {
             val res = runCatching {
                 val dir = File(act.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                 val f = File(dir, "Kino-${r.name}.apk")
-                val c = connect(r.apk)
-                val total = if (android.os.Build.VERSION.SDK_INT >= 24) c.contentLengthLong else c.contentLength.toLong()
-                var got = 0L
-                c.inputStream.use { inp ->
-                    f.outputStream().use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            if (cancelled) error("отменено")
-                            val n = inp.read(buf); if (n < 0) break
-                            out.write(buf, 0, n); got += n
-                            val pct = if (total > 0) (got * 100 / total).toInt() else -1
-                            main.post {
-                                bar.isIndeterminate = pct < 0; if (pct >= 0) bar.progress = pct
-                                txt.text = "%.1f МБ".format(got / 1048576.0) + if (total > 0) " из %.1f МБ".format(total / 1048576.0) else ""
-                            }
-                        }
+                // несколько соединений сразу — GitHub отдаёт одному соединению медленно
+                FastDownload.run(r.apk, f, "Kino-Updater", { cancelled }) { got, total ->
+                    val pct = if (total > 0) (got * 100 / total).toInt() else -1
+                    main.post {
+                        bar.isIndeterminate = pct < 0; if (pct >= 0) bar.progress = pct
+                        txt.text = "%.1f МБ".format(got / 1048576.0) + if (total > 0) " из %.1f МБ".format(total / 1048576.0) else ""
                     }
                 }
-                c.disconnect()
                 if (r.sha256.isNotBlank()) {
                     val md = java.security.MessageDigest.getInstance("SHA-256")
                     f.inputStream().use { i -> val b = ByteArray(65536); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
