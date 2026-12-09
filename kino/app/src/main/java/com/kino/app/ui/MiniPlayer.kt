@@ -46,7 +46,10 @@ object MiniPlayer {
             android.util.Log.i("KinoMini", "connected cur=${s.current()?.name} playing=${s.mp.isPlaying}")
             if (s.current() == null) { hide(); active = false; return }
             titleV?.text = s.current()?.name
-            video?.let { v -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews(); s.mp.attachViews(v, null, false, false); s.mp.setVideoTrackEnabled(true) } }
+            video?.let { v -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews(); s.mp.attachViews(v, null, false, false); s.mp.setVideoTrackEnabled(true)
+                // размер картинки — по мини-окну (иначе VLC мог оставить размер прошлого экрана)
+                s.mp.setVideoScale(org.videolan.libvlc.MediaPlayer.ScaleType.SURFACE_BEST_FIT)
+                v.post { runCatching { s.mp.updateVideoSurfaces() } } } }
             if (wasPlaying && !s.mp.isPlaying && s.current() != null) runCatching { s.play() } // продолжить, если встало при переходе
             wasPlaying = false
             playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
@@ -76,9 +79,13 @@ object MiniPlayer {
     private var wasPlaying = true
     fun minimize(playing: Boolean = true) { active = true; wasPlaying = playing }
 
+    private var internalAt = 0L
+    fun noteInternalNav() { internalAt = android.os.SystemClock.uptimeMillis() }
+
     /** Ушли из Kino, когда открыт мини-плеер, — продолжить в «картинке в картинке» (вызывается из onUserLeaveHint экранов). */
     fun onLeave(a: Activity) {
         if (!active || !eligible(a) || android.os.Build.VERSION.SDK_INT < 26) return
+        if (android.os.SystemClock.uptimeMillis() - internalAt < 1500) return  // открыли другой экран Kino — это не уход
         if (!a.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("pip", true)) return
         if (svc?.mp?.isPlaying != true) return
         active = false; hide()
@@ -92,52 +99,88 @@ object MiniPlayer {
         host = a
         val d = a.resources.displayMetrics.density
         fun px(v: Float) = (v * d).toInt()
-        val w = minOf(px(240f), (a.resources.displayMetrics.widthPixels * 0.55f).toInt())
+        // как в YouTube: полоса на всю ширину над нижним меню — видео слева, название, ⏯ и ✕ справа
+        val h = px(62f)
         val card = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(0xF0202024.toInt()); cornerRadius = px(12f).toFloat() }
-            elevation = px(12f).toFloat(); clipToOutline = true
+            setBackgroundColor(0xFF212121.toInt()); elevation = px(10f).toFloat()
         }
-        val box = FrameLayout(a)
+        val bar = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
+        val box = FrameLayout(a).apply { setBackgroundColor(Color.BLACK) }
         val v = VLCVideoLayout(a)
         box.addView(v, FrameLayout.LayoutParams(-1, -1))
-        card.addView(box, LinearLayout.LayoutParams(w, w * 9 / 16))
-        val bar = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(10f), 0, px(2f), 0) }
-        val t = TextView(a).apply { setTextColor(Color.WHITE); textSize = 12.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-        bar.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(box, LinearLayout.LayoutParams(h * 16 / 9, h))
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), 0, px(4f), 0) }
+        val t = TextView(a).apply { setTextColor(Color.WHITE); textSize = 13.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        val sub = TextView(a).apply { setTextColor(0xFFAAAAAA.toInt()); textSize = 12f; maxLines = 1; text = "Kino" }
+        col.addView(t); col.addView(sub)
+        bar.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         fun btn(icon: Int, desc: String, click: () -> Unit) = ImageButton(a).apply {
             setImageResource(icon); contentDescription = desc; setBackgroundColor(Color.TRANSPARENT)
             setColorFilter(Color.WHITE); scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-            setPadding(px(8f), px(8f), px(8f), px(8f)); setOnClickListener { click() }
+            setPadding(px(10f), px(10f), px(10f), px(10f)); setOnClickListener { click() }
         }
         val play = btn(R.drawable.ic_pause, "Пауза") { svc?.let { s -> s.toggle(); playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play) } }
-        bar.addView(play, LinearLayout.LayoutParams(px(40f), px(40f)))
-        bar.addView(btn(R.drawable.ic_close_x, "Закрыть") { close() }, LinearLayout.LayoutParams(px(40f), px(40f)))
-        card.addView(bar, LinearLayout.LayoutParams(w, px(42f)))
-        // нажатие — во весь экран; смахнуть в сторону — закрыть
-        var downX = 0f; var moved = false
-        box.setOnTouchListener { _, e ->
+        bar.addView(play, LinearLayout.LayoutParams(px(48f), px(48f)))
+        bar.addView(btn(R.drawable.ic_close_x, "Закрыть") { close() }, LinearLayout.LayoutParams(px(48f), px(48f)))
+        card.addView(bar, LinearLayout.LayoutParams(-1, h))
+        // тонкая красная полоса просмотра
+        val prog = android.widget.ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000; progressTintList = android.content.res.ColorStateList.valueOf(0xFFFF0033.toInt())
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x33FFFFFF)
+        }
+        card.addView(prog, LinearLayout.LayoutParams(-1, px(2f)))
+        progV = prog
+        // нажатие или смахнуть вверх — во весь экран; смахнуть вниз или вбок — закрыть
+        var downX = 0f; var downY = 0f; var moved = false
+        val touch = View.OnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; moved = false }
-                MotionEvent.ACTION_MOVE -> { val dx = e.rawX - downX; if (kotlin.math.abs(dx) > px(12f)) moved = true; card.translationX = dx; card.alpha = 1f - minOf(0.8f, kotlin.math.abs(dx) / w) }
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; moved = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (kotlin.math.abs(dx) > px(10f) || kotlin.math.abs(dy) > px(10f)) moved = true
+                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) { card.translationX = dx; card.alpha = 1f - minOf(0.8f, kotlin.math.abs(dx) / card.width.coerceAtLeast(1)) }
+                    else if (dy > 0) { card.translationY = dy; card.alpha = 1f - minOf(0.8f, dy / (h * 2f)) }
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (kotlin.math.abs(card.translationX) > w / 2.5f) close()
-                    else { card.animate().translationX(0f).alpha(1f).start(); if (!moved && e.actionMasked == MotionEvent.ACTION_UP) expand(a) }
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    when {
+                        kotlin.math.abs(card.translationX) > card.width / 3f || card.translationY > h * 0.8f -> close()
+                        dy < -px(40f) -> expand(a)
+                        else -> { card.animate().translationX(0f).translationY(0f).alpha(1f).start(); if (!moved && e.actionMasked == MotionEvent.ACTION_UP) expand(a) }
+                    }
                 }
             }
             true
         }
+        box.setOnTouchListener(touch); col.setOnTouchListener(touch)
         val root = a.findViewById<ViewGroup>(android.R.id.content)
-        val lp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(12f), px(72f)) }
+        val lp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(0, 0, 0, px(64f)) }
         root.addView(card, lp)
         view = card; video = v; titleV = t; playV = play
         bound = a.applicationContext.bindService(Intent(a, PlaybackService::class.java), conn, Context.BIND_AUTO_CREATE)
+        tick.run()
+    }
+
+    private var progV: android.widget.ProgressBar? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            val s = svc
+            if (s != null) runCatching {
+                val len = s.mp.length; if (len > 0) progV?.progress = (s.mp.time * 1000 / len).toInt()
+                playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+            }
+            if (view != null) handler.postDelayed(this, 1000)
+        }
     }
 
     private fun hide() {
         svc?.let { s -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } } // звук продолжается
         if (bound) { runCatching { host?.applicationContext?.unbindService(conn) }; bound = false }
+        handler.removeCallbacks(tick)
         (view?.parent as? ViewGroup)?.removeView(view)
+        progV = null
         view = null; video = null; titleV = null; playV = null; host = null; svc = null
     }
 

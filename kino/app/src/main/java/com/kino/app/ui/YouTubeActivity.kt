@@ -50,6 +50,12 @@ class YouTubeActivity : AppCompatActivity() {
     /** Ушли из Kino с открытым мини-плеером — видео продолжается в «картинке в картинке». */
     override fun onUserLeaveHint() { super.onUserLeaveHint(); MiniPlayer.onLeave(this) }
 
+    /** Переход внутри Kino — не «уход из приложения»: мини-плеер остаётся мини-плеером. */
+    @Suppress("DEPRECATION")
+    override fun startActivityForResult(intent: android.content.Intent, requestCode: Int, options: android.os.Bundle?) {
+        MiniPlayer.noteInternalNav(); super.startActivityForResult(intent, requestCode, options)
+    }
+
 
     private sealed class Cell {
         data class V(val v: YouTube.Vid) : Cell()
@@ -79,6 +85,33 @@ class YouTubeActivity : AppCompatActivity() {
     private lateinit var tabs: LinearLayout
     private lateinit var chanBar: LinearLayout
     private lateinit var accountItem: LinearLayout
+    /** Телефон, лента в одну колонку. */
+    private var phoneOneCol = false
+    private var logoRow: LinearLayout? = null
+    private var searchHead: LinearLayout? = null
+    private var chips: LinearLayout? = null
+    private var chipsBox: View? = null
+
+    /** Телефон: строка поиска вместо логотипа (как в YouTube) и обратно. */
+    private fun openSearchBar(open: Boolean) {
+        val h = searchHead ?: return
+        h.visibility = if (open) View.VISIBLE else View.GONE
+        logoRow?.visibility = if (open) View.GONE else View.VISIBLE
+        if (open) { search.requestFocus(); showKeyboard() }
+        else {
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
+            if (query != null) { search.setText(""); show(tab) }
+        }
+    }
+
+    private fun paintChips(sel: String?) {
+        val c = chips ?: return
+        for (i in 0 until c.childCount) (c.getChildAt(i) as TextView).let { t ->
+            val on = t.text == sel
+            t.setTextColor(if (on) Color.BLACK else Color.WHITE)
+            t.background = GradientDrawable().apply { setColor(if (on) Color.WHITE else 0x26FFFFFF); cornerRadius = px(8f).toFloat() }
+        }
+    }
     private var youItem: LinearLayout? = null
     private lateinit var sectionTitle: TextView
     private lateinit var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -255,13 +288,38 @@ class YouTubeActivity : AppCompatActivity() {
             setPadding(px(10f), px(10f), px(10f), px(10f)); setOnClickListener { voiceSearch() }
             focusBg(this, pill(0x00000000, 0), pill(0x33FFFFFF, accent))
         }, LinearLayout.LayoutParams(px(48f), px(48f)).apply { marginStart = px(6f) })
-        if (!tv) head.addView(android.widget.ImageButton(this).apply {
-            setImageResource(R.drawable.ic_star); contentDescription = "В тренде"
-            setBackgroundColor(Color.TRANSPARENT); setColorFilter(Color.WHITE)
-            setPadding(px(10f), px(10f), px(10f), px(10f)); setOnClickListener { show(Tab.TRENDING) }
-        }, LinearLayout.LayoutParams(px(48f), px(48f)))
         setupSuggest()
+        if (!tv) {
+            // телефон — шапка как в YouTube: логотип слева, 🎤 и 🔍 справа; поиск открывается по значку
+            fun icon(res: Int, desc: String, click: () -> Unit) = android.widget.ImageButton(this).apply {
+                setImageResource(res); contentDescription = desc; setBackgroundColor(Color.TRANSPARENT); setColorFilter(Color.WHITE)
+                setPadding(px(11f), px(11f), px(11f), px(11f)); setOnClickListener { click() }
+            }
+            logoRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(4f), 0, 0, 0) }
+            logoRow!!.addView(ImageView(this).apply { setImageResource(R.drawable.ic_youtube) }, LinearLayout.LayoutParams(px(30f), px(30f)))
+            logoRow!!.addView(TextView(this).apply { text = "YouTube"; setTextColor(Color.WHITE); textSize = 20f
+                typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD); setPadding(px(4f), 0, 0, 0) })
+            logoRow!!.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            logoRow!!.addView(icon(R.drawable.ic_mic, "Голосовой поиск") { voiceSearch() }, LinearLayout.LayoutParams(px(46f), px(46f)))
+            logoRow!!.addView(icon(R.drawable.ic_search, "Поиск") { openSearchBar(true) }, LinearLayout.LayoutParams(px(46f), px(46f)))
+            root.addView(logoRow, LinearLayout.LayoutParams(-1, -2))
+            head.addView(icon(R.drawable.ic_back, "Назад") { openSearchBar(false) }, 0, LinearLayout.LayoutParams(px(46f), px(46f)))
+            head.visibility = View.GONE
+            searchHead = head
+        }
         root.addView(head, LinearLayout.LayoutParams(-1, -2))
+        // темы под шапкой, как в YouTube: «Все», «Музыка», «Игры»…
+        if (!tv) {
+            chips = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(8f), 0, px(2f)) }
+            for (c in listOf("Все", "Музыка", "Игры", "Новости", "Спорт", "Фильмы", "Мультфильмы", "Подкасты", "Кулинария", "Наука"))
+                chips!!.addView(TextView(this).apply {
+                    text = c; textSize = 14f; setPadding(px(12f), px(6f), px(12f), px(6f)); isClickable = true
+                    setOnClickListener { if (c == "Все") show(Tab.HOME) else { search.setText(c); doSearch(); paintChips(c) } }
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8f) })
+            chipsBox = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
+            root.addView(chipsBox, LinearLayout.LayoutParams(-1, -2))
+            paintChips("Все")
+        }
         // заголовок раздела
         sectionTitle = TextView(this).apply {
             textSize = if (tv) 22f else 18f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -280,6 +338,7 @@ class YouTubeActivity : AppCompatActivity() {
             adapter = this@YouTubeActivity.adapter
         }
         val cols = maxOf(1, ((resources.displayMetrics.widthPixels - railW) / resources.displayMetrics.density / (if (tv) 290f else 300f)).toInt())
+        phoneOneCol = !tv && cols == 1
         val span = cols * 3
         grid.layoutManager = GridLayoutManager(this, span).apply {
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -385,6 +444,10 @@ class YouTubeActivity : AppCompatActivity() {
         sectionTitle.text = t.title
         for ((tt, v) in railTabs) styleRail(v, tt == t)
         youItem?.let { styleRail(it, false) }
+        chipsBox?.visibility = if (t == Tab.HOME) View.VISIBLE else View.GONE
+        if (!tv && t == Tab.HOME) sectionTitle.visibility = View.GONE   // как в YouTube: у «Главной» нет заголовка
+        if (t == Tab.HOME) paintChips("Все")
+        // телефон: шапку прячем у Shorts (они открываются во весь экран)
         when (t) {
             Tab.SUBS -> {
                 if (signedIn) {
@@ -454,7 +517,13 @@ class YouTubeActivity : AppCompatActivity() {
                 load(emptyText = "Не удалось загрузить Shorts", more = more) {
                     val p = runCatching { YtAccount.shortsPage(null) }.getOrNull()
                     cont = p?.next
-                    p?.items.orEmpty().filter { shown.add(it.url) }.map { Cell.V(it) }
+                    val l = p?.items.orEmpty().filter { shown.add(it.url) }
+                    // как в YouTube: «Shorts» сразу открывает вертикальную ленту во весь экран
+                    if (l.isNotEmpty()) ui.post {
+                        if (tab == Tab.SHORTS && channel == null && query == null && !isFinishing)
+                            PlayerActivity.open(this, l.take(60).map { it.url }, l.take(60).map { it.title.ifBlank { "Shorts" } }, 0, shorts = true)
+                    }
+                    l.map { Cell.V(it) }
                 }
             }
             Tab.COMMUNITY -> load(emptyText = "Записей сообщества пока нет") { communityCells() }
@@ -565,6 +634,9 @@ class YouTubeActivity : AppCompatActivity() {
 
     private fun doSearch() {
         suggestPop?.dismiss()
+        chips?.let { c -> val q = search.text.toString().trim()
+            val isChip = (0 until c.childCount).any { (c.getChildAt(it) as TextView).text == q }
+            chipsBox?.visibility = if (isChip) View.VISIBLE else View.GONE }
         val q = search.text.toString().trim()
         if (q.isEmpty()) return
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
@@ -794,37 +866,46 @@ class YouTubeActivity : AppCompatActivity() {
         }
     }
 
-    /** Пост из «Сообщества»: канал, время, текст, картинка, опрос, видео во вложении. */
+    /** Пост из «Сообщества» — как в YouTube: аватар, канал и время, текст, фото, опрос, 👍 👎 💬 снизу. */
     private inner class PostHolder(c: Context) : RecyclerView.ViewHolder(LinearLayout(c)) {
         val root = (itemView as LinearLayout).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(px(14f), px(12f), px(14f), px(12f))
-            background = pill(0x14FFFFFF, 0); isFocusable = true; isClickable = true
-            focusBg(this, pill(0x14FFFFFF, 0), pill(0x26FFFFFF, ContextCompat.getColor(c, R.color.accent)))
-            layoutParams = RecyclerView.LayoutParams(-1, -2).apply { setMargins(px(4f), px(6f), px(4f), px(6f)) }
+            orientation = LinearLayout.VERTICAL; setPadding(px(16f), px(14f), px(16f), px(10f))
+            isFocusable = true; isClickable = true
+            focusBg(this, pill(0x00000000, 0), pill(0x1AFFFFFF, ContextCompat.getColor(c, R.color.accent)))
+            layoutParams = RecyclerView.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, px(8f)) }
         }
-        val head = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
-        val av = ImageView(c)
-        val name = TextView(c).apply { setTextColor(Color.WHITE); textSize = if (tv) 16f else 14f; typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(px(10f), 0, 0, 0) }
-        val text = TextView(c).apply { setTextColor(0xE6FFFFFF.toInt()); textSize = if (tv) 16f else 14.5f; setPadding(0, px(8f), 0, px(6f)); maxLines = 14; ellipsize = android.text.TextUtils.TruncateAt.END }
-        val img = ImageView(c).apply { adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; maxHeight = px(420f) }
-        val extra = TextView(c).apply { setTextColor(0xCCFFFFFF.toInt()); textSize = if (tv) 15f else 13.5f; setPadding(0, px(6f), 0, 0) }
+        val av = ImageView(c).apply { clipToOutline = true; outlineProvider = round(); scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
+        val name = TextView(c).apply { setTextColor(Color.WHITE); textSize = if (tv) 15f else 13.5f; typeface = android.graphics.Typeface.DEFAULT_BOLD; maxLines = 1 }
+        val time = TextView(c).apply { setTextColor(0xFFAAAAAA.toInt()); textSize = if (tv) 14f else 12.5f; setPadding(px(6f), 0, 0, 0); maxLines = 1 }
+        val text = TextView(c).apply { setTextColor(Color.WHITE); textSize = if (tv) 16f else 14.5f; setPadding(0, px(10f), 0, px(8f)); maxLines = 12; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.1f) }
+        val imgBox = FrameLayout(c).apply { clipToOutline = true; outlineProvider = rounded(12f) }
+        val img = ImageView(c).apply { adjustViewBounds = true; scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
+        val count = TextView(c).apply { setTextColor(Color.WHITE); textSize = 12f; setPadding(px(8f), px(3f), px(8f), px(3f)); background = pill(0xAA000000.toInt(), 0) }
+        val poll = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        val acts = TextView(c).apply { setTextColor(0xFFDDDDDD.toInt()); textSize = if (tv) 14f else 13f; setPadding(0, px(10f), 0, 0) }
         init {
-            head.addView(av, LinearLayout.LayoutParams(px(34f), px(34f)))
-            head.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-            root.addView(head); root.addView(text); root.addView(img, LinearLayout.LayoutParams(-1, -2)); root.addView(extra)
+            val head = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+            head.addView(av, LinearLayout.LayoutParams(px(36f), px(36f)).apply { marginEnd = px(10f) })
+            head.addView(name); head.addView(time)
+            root.addView(head); root.addView(text)
+            imgBox.addView(img, FrameLayout.LayoutParams(-1, -2))
+            imgBox.addView(count, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(8f), px(8f)) })
+            root.addView(imgBox, LinearLayout.LayoutParams(-1, -2))
+            root.addView(poll); root.addView(acts)
         }
         fun bind(p: YtAccount.Post) {
-            name.text = listOf(p.channel, p.time).filter { it.isNotBlank() }.joinToString(" · ")
+            name.text = p.channel.ifBlank { "Канал" }; time.text = p.time
             if (p.avatar != null) ImageLoader.load(av, p.avatar) else av.setImageDrawable(null)
             text.text = p.text; text.visibility = if (p.text.isBlank()) View.GONE else View.VISIBLE
             val pic = p.images.firstOrNull() ?: p.videoUrl?.let { thumbOf(it) }
-            if (pic != null) { img.visibility = View.VISIBLE; ImageLoader.load(img, pic) } else img.visibility = View.GONE
-            extra.text = buildList {
-                if (p.poll.isNotEmpty()) add("Опрос:\n" + p.poll.joinToString("\n") { "○ $it" })
-                if (p.videoTitle != null) add("▶ ${p.videoTitle}")
-                if (p.images.size > 1) add("Фото: ${p.images.size}")
-                if (p.likes.isNotBlank()) add("👍 ${p.likes}")
-            }.joinToString("\n")
+            if (pic != null) { imgBox.visibility = View.VISIBLE; ImageLoader.load(img, pic) } else imgBox.visibility = View.GONE
+            count.visibility = if (p.images.size > 1) View.VISIBLE else View.GONE; count.text = "1/${p.images.size}"
+            poll.removeAllViews()
+            p.poll.forEach { o -> poll.addView(TextView(root.context).apply {
+                text = o; setTextColor(Color.WHITE); textSize = 14f; setPadding(px(14f), px(10f), px(14f), px(10f))
+                background = GradientDrawable().apply { setStroke(px(1f), 0x55FFFFFF); cornerRadius = px(8f).toFloat() }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8f) }) }
+            acts.text = "👍  ${p.likes}        👎        💬" + if (p.videoTitle != null) "        ▶ ${p.videoTitle}" else ""
             root.setOnClickListener {
                 when {
                     p.videoUrl != null -> PlayerActivity.open(this@YouTubeActivity, listOf(p.videoUrl), listOf(p.videoTitle ?: "YouTube"), 0)
@@ -881,14 +962,20 @@ class YouTubeActivity : AppCompatActivity() {
         val title = TextView(c)
         val sub = TextView(c)
         val av = ImageView(c)
+        val more = android.widget.ImageButton(c).apply {
+            setImageResource(R.drawable.ic_more_vert); setBackgroundColor(Color.TRANSPARENT); setColorFilter(0xCCFFFFFF.toInt())
+            setPadding(px(8f), px(8f), px(8f), px(8f)); contentDescription = "Ещё"
+        }
 
         init {
             root.orientation = LinearLayout.VERTICAL
             root.layoutParams = RecyclerView.LayoutParams(-1, -2)
-            root.setPadding(px(6f), px(6f), px(6f), px(if (tv) 14f else 18f))
+            // телефон в одну колонку — превью от края до края, как в YouTube
+            val edge = !tv && phoneOneCol
+            root.setPadding(if (edge) 0 else px(6f), px(6f), if (edge) 0 else px(6f), px(if (tv) 14f else 18f))
             root.isFocusable = true; root.isClickable = true
             cardFocus(root)
-            val frame = FrameLayout(c).apply { clipToOutline = true; outlineProvider = rounded(12f) }
+            val frame = FrameLayout(c).apply { if (!edge) { clipToOutline = true; outlineProvider = rounded(12f) } }
             img.scaleType = ImageView.ScaleType.CENTER_CROP; img.setBackgroundColor(0x22FFFFFF)
             frame.addView(img, FrameLayout.LayoutParams(-1, -2))
             dur.setTextColor(Color.WHITE); dur.textSize = 12f; dur.setPadding(px(6f), px(2f), px(6f), px(2f))
@@ -898,7 +985,7 @@ class YouTubeActivity : AppCompatActivity() {
             frame.addView(bar, FrameLayout.LayoutParams(0, px(3f), Gravity.BOTTOM or Gravity.START))
             root.addView(frame, LinearLayout.LayoutParams(-1, -2))
             // как в YouTube: аватар канала слева, название и подробности справа
-            val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(10f), 0, 0) }
+            val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(if (edge) px(12f) else 0, px(10f), if (edge) px(4f) else 0, 0) }
             av.clipToOutline = true; av.outlineProvider = round(); av.scaleType = ImageView.ScaleType.CENTER_CROP
             av.setBackgroundColor(0x22FFFFFF)
             row.addView(av, LinearLayout.LayoutParams(px(34f), px(34f)).apply { marginEnd = px(10f) })
@@ -910,10 +997,12 @@ class YouTubeActivity : AppCompatActivity() {
             sub.ellipsize = TextUtils.TruncateAt.END; sub.setPadding(0, px(3f), 0, 0)
             col.addView(sub)
             row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+            if (!tv) row.addView(more, LinearLayout.LayoutParams(px(36f), px(36f)))   // ⋮ — как в YouTube
             root.addView(row)
         }
 
         fun bind(v: YouTube.Vid, p: Int) {
+            more.setOnClickListener { videoMenu(v) }
             ImageLoader.load(img, v.thumb ?: thumbOf(v.url))
             dur.text = time(v.duration); dur.visibility = if (v.duration > 0) View.VISIBLE else View.GONE
             title.text = v.title.ifBlank { "Видео YouTube" }
@@ -1081,6 +1170,14 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     private fun styleRail(v: LinearLayout, on: Boolean) {
+        if (!tv) {
+            // телефон — как нижнее меню YouTube: без подложки, выбранный раздел — белый и жирный
+            v.background = null
+            (v.getChildAt(0) as ImageView).setColorFilter(if (on) Color.WHITE else 0xCCFFFFFF.toInt())
+            (v.getChildAt(1) as TextView).apply { setTextColor(if (on) Color.WHITE else 0xB3FFFFFF.toInt())
+                typeface = if (on) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT }
+            return
+        }
         val accent = ContextCompat.getColor(this, R.color.accent)
         val r = px(14f).toFloat()
         val n = GradientDrawable().apply { cornerRadius = r; setColor(if (on) (accent and 0x00FFFFFF) or 0x33000000 else 0) }
