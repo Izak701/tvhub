@@ -36,7 +36,7 @@ import com.kino.app.ui.home.Tint
  */
 class TvMainActivity : AppCompatActivity() {
     /** Кнопка поиска/микрофона на пульте — голос в Kino, а не в Ассистента. */
-    override fun onSearchRequested(): Boolean { com.kino.app.ui.home.Home.voice(this) { q -> com.kino.app.ui.home.Home.searchOnSites(this, q) }; return true }
+    override fun onSearchRequested(): Boolean { com.kino.app.ui.home.HomeActions.voice(this) { q: String -> com.kino.app.ui.home.HomeActions.searchOnSites(this, q) }; return true }
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var home: HomeView

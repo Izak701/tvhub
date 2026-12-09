@@ -89,7 +89,15 @@ object Health {
             if (pult != null && !pultSvc) openA11y()
         }
         add(MenuEntry(L.t("Проверить обновления"), L.t("все приложения семейства"))) { Updater.run(a, true) }
-        add(MenuEntry(L.t("Папка с обновлениями"), L.t("Загрузки → TvHub: установить скачанное вручную"))) { Updater.openUpdatesFolder(a) }
+        add(MenuEntry(L.t("Папка с обновлениями"), L.t("Загрузки → TvHub: установить скачанное вручную"))) {
+            // открыть «Загрузки/TvHub», куда кладутся скачанные APK
+            val doc = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/TvHub")
+            val tries = listOf(
+                Intent(Intent.ACTION_VIEW).setDataAndType(doc, android.provider.DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))
+            if (tries.none { t -> runCatching { a.startActivity(t.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess })
+                Toast.makeText(a, L.t("Нет приложения «Файлы»"), Toast.LENGTH_LONG).show()
+        }
 
         add(MenuEntry(L.t("Устройство"), header = true))
         add(MenuEntry(L.t("Память"), L.f("свободно {} из {}", gb(availRamMb(a)), gb(ram))))

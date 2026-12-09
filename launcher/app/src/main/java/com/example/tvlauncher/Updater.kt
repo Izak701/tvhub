@@ -500,9 +500,6 @@ object Updater {
         }
     }
 
-    /** Кнопка «Папка с обновлениями»: открыть «Загрузки/TvHub», куда кладутся скачанные APK для ручной установки. */
-    fun openUpdatesFolder(a: Activity) = openFolder(a)
-
     private fun openFolder(a: Activity) {
         val doc = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/TvHub")
         val tries = listOf(
