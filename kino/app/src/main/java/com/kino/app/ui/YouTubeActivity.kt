@@ -438,7 +438,24 @@ class YouTubeActivity : AppCompatActivity() {
 
     // ---------- экраны ----------
 
-    private fun show(t: Tab) {
+    // вкладки помнят, что было на экране: переход между ними не грузит всё заново
+    private class Saved(val cells: List<Cell>, val more: (() -> List<Cell>)?, val pos: Int, val off: Int, val at: Long)
+    private val saved = HashMap<Tab, Saved>()
+    private val cacheable = setOf(Tab.HOME, Tab.TRENDING, Tab.SUBS, Tab.COMMUNITY)
+    private var shownTab: Tab? = null
+
+    private fun stash() {
+        val t = shownTab ?: return
+        shownTab = null
+        if (t !in cacheable || cells.isEmpty() || loading.visibility == View.VISIBLE) return
+        val lm = grid.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
+        val pos = lm?.findFirstVisibleItemPosition()?.coerceAtLeast(0) ?: 0
+        val off = (lm?.findViewByPosition(pos)?.top ?: 0) - grid.paddingTop
+        saved[t] = Saved(cells, more, pos, off, System.currentTimeMillis())
+    }
+
+    private fun show(t: Tab, fresh: Boolean = false) {
+        stash()
         tab = t; channel = null; query = null
         chanBar.visibility = View.GONE; sectionTitle.visibility = View.VISIBLE
         sectionTitle.text = t.title
@@ -447,6 +464,16 @@ class YouTubeActivity : AppCompatActivity() {
         chipsBox?.visibility = if (t == Tab.HOME) View.VISIBLE else View.GONE
         if (!tv && t == Tab.HOME) sectionTitle.visibility = View.GONE   // как в YouTube: у «Главной» нет заголовка
         if (t == Tab.HOME) paintChips("Все")
+        shownTab = t
+        val sv = saved.remove(t)
+        if (!fresh && sv != null && System.currentTimeMillis() - sv.at < 30 * 60_000L) {
+            token++; moreBusy = false
+            loading.visibility = View.GONE; empty.visibility = View.GONE
+            if (::swipe.isInitialized) swipe.isRefreshing = false
+            cells = sv.cells; adapter.notifyDataSetChanged(); more = sv.more
+            (grid.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.scrollToPositionWithOffset(sv.pos, sv.off)
+            return
+        }
         // телефон: шапку прячем у Shorts (они открываются во весь экран)
         when (t) {
             Tab.SUBS -> {
@@ -503,7 +530,19 @@ class YouTubeActivity : AppCompatActivity() {
                     // вошли в аккаунт — ваши настоящие рекомендации YouTube
                     val acc = if (YtAccount.signedIn()) runCatching { YtAccount.homePage(null) }.getOrNull() else null
                     cont = acc?.next
-                    uniq(acc?.items.orEmpty().ifEmpty { forYou() })
+                    var base = acc?.items.orEmpty()
+                    // YouTube часто отдаёт ту же первую страницу — добираем новое со следующих
+                    if (base.isNotEmpty()) {
+                        val seen = homeSeen().toHashSet()
+                        var tries = 0
+                        while (base.count { Repo.bare(it.url) !in seen } < 16 && cont != null && tries++ < 2) {
+                            val p = runCatching { YtAccount.homePage(cont) }.getOrNull() ?: break
+                            cont = p.next; base = base + p.items
+                        }
+                    }
+                    val l = freshFirst(base.ifEmpty { forYou() })
+                    markHomeSeen(l)
+                    uniq(l)
                 }
             }
             Tab.SHORTS -> {
@@ -553,15 +592,31 @@ class YouTubeActivity : AppCompatActivity() {
      * Без аккаунта: «для вас» из того, что вы смотрели (похожие на последние ролики) и нового в подписках,
      * вперемешку, без повторов и без уже досмотренного.
      */
+    // что уже показывали на «Главной»: при обновлении это уходит вниз, сверху — новое
+    private fun homePrefs() = getSharedPreferences("yt_home", MODE_PRIVATE)
+    private fun homeSeen(): MutableList<String> =
+        homePrefs().getString("seen", "").orEmpty().split('\n').filter { it.isNotBlank() }.toMutableList()
+    private fun freshFirst(l: List<YouTube.Vid>): List<YouTube.Vid> {
+        val seen = homeSeen().toHashSet()
+        val (old, new) = l.partition { Repo.bare(it.url) in seen }
+        return new + old.shuffled()
+    }
+    private fun markHomeSeen(l: List<YouTube.Vid>) {
+        val s = homeSeen()
+        l.take(24).forEach { val k = Repo.bare(it.url); s.remove(k); s.add(k) }
+        homePrefs().edit().putString("seen", s.takeLast(500).joinToString("\n")).apply()
+    }
+
     private fun forYou(): List<YouTube.Vid> {
-        val watched = Repo.recent.filter { YouTube.isYoutube(it.uri) }.take(4)
+        // каждый раз — от других просмотренных роликов и в другом порядке
+        val watched = Repo.recent.filter { YouTube.isYoutube(it.uri) }.take(12).shuffled().take(4)
         val seen = Repo.recent.map { Repo.bare(it.uri) }.toHashSet()
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
         val rel = try {
-            watched.map { r -> pool.submit<List<YouTube.Vid>> { YouTube.related(r.uri).take(12) } }
+            watched.map { r -> pool.submit<List<YouTube.Vid>> { YouTube.related(r.uri).shuffled().take(12) } }
                 .map { f -> runCatching { f.get(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
         } finally { pool.shutdownNow() }
-        val subs = YtStore.cachedFeed(this).take(20)
+        val subs = YtStore.cachedFeed(this).take(40).shuffled().take(20)
         val out = LinkedHashMap<String, YouTube.Vid>()
         val lists = rel + listOf(subs)
         var i = 0
@@ -644,6 +699,7 @@ class YouTubeActivity : AppCompatActivity() {
         val q = search.text.toString().trim()
         if (q.isEmpty()) return
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
+        stash()
         query = q; channel = null
         for ((_, v) in railTabs) styleRail(v, false)
         sectionTitle.text = "Поиск: $q"
@@ -660,6 +716,7 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     private fun openChannel(c: YouTube.Chan) {
+        stash()
         channel = c
         sectionTitle.visibility = View.GONE
         for ((_, v) in railTabs) styleRail(v, false)
@@ -701,7 +758,7 @@ class YouTubeActivity : AppCompatActivity() {
         when {
             channel != null -> openChannel(channel!!)
             query != null -> doSearch()
-            else -> show(tab)
+            else -> show(tab, fresh = true)
         }
         Toast.makeText(this, "Обновляю…", Toast.LENGTH_SHORT).show()
     }
@@ -800,7 +857,17 @@ class YouTubeActivity : AppCompatActivity() {
         items += "Поделиться ссылкой" to {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, v.url), null))
         }
-        MaterialAlertDialogBuilder(this).setTitle(v.title).setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }.show()
+        // меню как в YouTube: панель снизу со значками
+        fun icon(l: String) = when {
+            "позже" in l -> R.drawable.ic_bookmark
+            "плейлист" in l -> R.drawable.ic_list
+            l.startsWith("Канал") -> R.drawable.ic_people
+            "Отписаться" in l -> R.drawable.ic_block
+            "Подписаться" in l -> R.drawable.ic_add
+            "Поделиться" in l -> R.drawable.ic_share
+            else -> R.drawable.ic_more_vert
+        }
+        YtSheet.menu(this, items.map { YtSheet.Item(icon(it.first), it.first, it.second) })
     }
 
     /** «Вы» (телефон): библиотека и всё, что не влезло вниз. */
