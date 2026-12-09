@@ -23,8 +23,28 @@ import com.kino.app.R
 object YtSheet {
     fun dp(a: Activity, v: Float) = (v * a.resources.displayMetrics.density).toInt()
 
-    fun show(a: Activity, title: String, body: View): Dialog {
+    /** Диалог, который уезжает вниз (вправо на ТВ) при закрытии — как панели YouTube. */
+    class Sheet(a: Activity) : Dialog(a, android.R.style.Theme_Translucent_NoTitleBar) {
+        var box: View? = null; var shade: View? = null; var side = false
+        private var closing = false
+        override fun dismiss() {
+            val b = box
+            if (closing || b == null || !isShowing) { if (!closing) runCatching { super.dismiss() }; return }
+            closing = true
+            shade?.animate()?.alpha(0f)?.setDuration(180)?.start()
+            val anim = b.animate().setDuration(200).setInterpolator(android.view.animation.AccelerateInterpolator())
+            (if (side) anim.translationX(b.width.toFloat()) else anim.translationY(b.height.toFloat()))
+                .withEndAction { runCatching { super.dismiss() } }.start()
+        }
+    }
+
+    /**
+     * [wrap] — высота по содержимому (меню ⋮), иначе — большая панель (комментарии, описание).
+     * [title] = null — без заголовка, только «ручка» (как меню в YouTube).
+     */
+    fun show(a: Activity, title: String?, body: View, wrap: Boolean = false): Dialog {
         val tv = isTv(a)
+        val d = Sheet(a)
         val box = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -32,28 +52,139 @@ object YtSheet {
                 val r = dp(a, 14f).toFloat()
                 cornerRadii = if (tv) floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r) else floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
+            elevation = dp(a, 8f).toFloat()
         }
-        if (!tv) box.addView(View(a).apply { background = GradientDrawable().apply { setColor(0x55FFFFFF); cornerRadius = dp(a, 3f).toFloat() } },
-            LinearLayout.LayoutParams(dp(a, 40f), dp(a, 4f)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(a, 8f) })
-        val head = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(a, 16f), dp(a, 8f), dp(a, 4f), dp(a, 4f)) }
-        head.addView(TextView(a).apply { text = title; setTextColor(Color.WHITE); textSize = if (tv) 20f else 17f; typeface = Typeface.DEFAULT_BOLD },
-            LinearLayout.LayoutParams(0, -2, 1f))
-        val d = Dialog(a, android.R.style.Theme_Translucent_NoTitleBar)
-        head.addView(ImageButton(a).apply {
-            setImageResource(R.drawable.ic_close_x); setBackgroundColor(Color.TRANSPARENT); setColorFilter(Color.WHITE)
-            contentDescription = "Закрыть"; setOnClickListener { d.dismiss() }
-        }, LinearLayout.LayoutParams(dp(a, 48f), dp(a, 48f)))
-        box.addView(head)
-        box.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
-        box.addView(ScrollView(a).apply { addView(body); isFillViewport = true }, LinearLayout.LayoutParams(-1, 0, 1f))
-        val root = FrameLayout(a).apply { setBackgroundColor(0x66000000); setOnClickListener { d.dismiss() } }
+        val handle = FrameLayout(a)
+        if (!tv) {
+            handle.addView(View(a).apply { background = GradientDrawable().apply { setColor(0x55FFFFFF); cornerRadius = dp(a, 3f).toFloat() } },
+                FrameLayout.LayoutParams(dp(a, 40f), dp(a, 4f), Gravity.CENTER))
+            box.addView(handle, LinearLayout.LayoutParams(-1, dp(a, 20f)))
+        }
+        if (title != null) {
+            val head = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(a, 16f), dp(a, 4f), dp(a, 4f), dp(a, 4f)) }
+            head.addView(TextView(a).apply { text = title; setTextColor(Color.WHITE); textSize = if (tv) 20f else 17f; typeface = Typeface.DEFAULT_BOLD; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(ImageButton(a).apply {
+                setImageResource(R.drawable.ic_close_x); setBackgroundResource(rippleRes(a)); setColorFilter(Color.WHITE)
+                contentDescription = "Закрыть"; setOnClickListener { d.dismiss() }
+            }, LinearLayout.LayoutParams(dp(a, 48f), dp(a, 48f)))
+            box.addView(head)
+            dragToClose(a, head, box, d)
+            box.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
+        }
+        if (!tv) dragToClose(a, handle, box, d)
+        box.addView(ScrollView(a).apply { addView(body); isFillViewport = !wrap; isVerticalScrollBarEnabled = false },
+            if (wrap) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(-1, 0, 1f))
+        if (wrap && !tv) box.addView(View(a), LinearLayout.LayoutParams(-1, dp(a, 12f)))
+        val root = FrameLayout(a)
+        val shade = View(a).apply { setBackgroundColor(0x88000000.toInt()); alpha = 0f; setOnClickListener { d.dismiss() } }
+        root.addView(shade, FrameLayout.LayoutParams(-1, -1))
         box.isClickable = true
         val m = a.resources.displayMetrics
-        val lp = if (tv) FrameLayout.LayoutParams((m.widthPixels * 0.42f).toInt(), -1, Gravity.END)
-            else FrameLayout.LayoutParams(-1, (m.heightPixels * if (m.widthPixels > m.heightPixels) 0.85f else 0.68f).toInt(), Gravity.BOTTOM)
+        val lp = when {
+            tv -> FrameLayout.LayoutParams((m.widthPixels * if (wrap) 0.32f else 0.42f).toInt(), -1, Gravity.END)
+            wrap -> FrameLayout.LayoutParams(if (m.widthPixels > m.heightPixels) dp(a, 480f) else -1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            else -> FrameLayout.LayoutParams(-1, (m.heightPixels * if (m.widthPixels > m.heightPixels) 0.85f else 0.68f).toInt(), Gravity.BOTTOM)
+        }
         root.addView(box, lp)
+        d.box = box; d.shade = shade; d.side = tv
         d.setContentView(root)
+        // во весь экран, как и сам плеер: панели не вытаскивают системные полосы
+        @Suppress("DEPRECATION")
+        d.window?.decorView?.systemUiVisibility = a.window.decorView.systemUiVisibility
+        d.window?.setLayout(-1, -1)
+        // появление: панель выезжает, фон темнеет
+        box.visibility = View.INVISIBLE
+        box.post {
+            if (tv) box.translationX = box.width.toFloat() else box.translationY = box.height.toFloat()
+            box.visibility = View.VISIBLE
+            shade.animate().alpha(1f).setDuration(220).start()
+            box.animate().translationX(0f).translationY(0f).setDuration(260)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+        }
         d.show()
+        return d
+    }
+
+    /** Потянуть панель за «ручку» вниз — закрыть. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun dragToClose(a: Activity, grip: View, box: View, d: Dialog) {
+        var y0 = 0f
+        grip.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { y0 = e.rawY; true }
+                android.view.MotionEvent.ACTION_MOVE -> { box.translationY = (e.rawY - y0).coerceAtLeast(0f); true }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (box.translationY > box.height * 0.25f || box.translationY > dp(a, 120f)) d.dismiss()
+                    else box.animate().translationY(0f).setDuration(160).start()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    fun rippleRes(a: Activity): Int {
+        val tv = android.util.TypedValue()
+        a.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+        return tv.resourceId
+    }
+
+    /** Пункт меню ⋮: значок и подпись. */
+
+    private fun row(a: Activity, icon: Int?, label: String, checked: Boolean?, hint: String? = null, click: () -> Unit): View {
+        val tv = isTv(a)
+        val row = LinearLayout(a).apply {
+            gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true
+            setPadding(dp(a, 20f), 0, dp(a, 20f), 0)
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { setColor(0x33FFFFFF) })
+                addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(0x22FFFFFF) })
+            }
+            setOnClickListener { click() }
+        }
+        val ic = ImageView(a).apply { setColorFilter(Color.WHITE) }
+        when {
+            checked != null -> { ic.setImageResource(R.drawable.ic_check); ic.visibility = if (checked) View.VISIBLE else View.INVISIBLE }
+            icon != null -> ic.setImageResource(icon)
+        }
+        if (icon != null || checked != null) row.addView(ic, LinearLayout.LayoutParams(dp(a, 24f), dp(a, 24f)).apply { marginEnd = dp(a, 20f) })
+        row.addView(TextView(a).apply { text = label; setTextColor(Color.WHITE); textSize = if (tv) 17f else 15.5f; maxLines = 1
+            if (checked == true) typeface = Typeface.DEFAULT_BOLD
+            ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (hint != null) row.addView(TextView(a).apply { text = hint; setTextColor(0xFFAAAAAA.toInt()); textSize = 14f; maxLines = 1 })
+        row.layoutParams = LinearLayout.LayoutParams(-1, dp(a, if (tv) 56f else 50f))
+        return row
+    }
+
+    private fun divider(a: Activity) = View(a).apply {
+        setBackgroundColor(0x22FFFFFF)
+        layoutParams = LinearLayout.LayoutParams(-1, 1).apply { topMargin = dp(a, 4f); bottomMargin = dp(a, 4f) }
+    }
+
+    /** Пункт меню ⋮: значок и подпись (и серая подсказка справа). */
+    class Item(val icon: Int, val label: String, val hint: String? = null, val action: () -> Unit)
+
+    /** Меню ⋮ как в YouTube: снизу панель со значками, без заголовка (на ТВ — справа). */
+    fun menu(a: Activity, items: List<Item>, title: String? = null): Dialog {
+        val tv = isTv(a)
+        val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(a, 4f), 0, dp(a, 4f)) }
+        lateinit var d: Dialog
+        for (it in items) list.addView(row(a, it.icon, it.label, null, it.hint) { d.dismiss(); it.action() })
+        d = show(a, title, list, wrap = true)
+        if (tv) list.post { list.getChildAt(0)?.requestFocus() }
+        return d
+    }
+
+    /** Выбор одного из вариантов (качество, скорость, субтитры…): ✓ у выбранного, как в YouTube. */
+    fun choice(a: Activity, title: String, labels: List<String>, selected: Int, extra: Item? = null, pick: (Int) -> Unit): Dialog {
+        val tv = isTv(a)
+        val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(a, 4f), 0, dp(a, 4f)) }
+        lateinit var d: Dialog
+        labels.forEachIndexed { i, l -> list.addView(row(a, null, l, i == selected) { d.dismiss(); pick(i) }) }
+        if (extra != null) { list.addView(divider(a)); list.addView(row(a, extra.icon, extra.label, null, extra.hint) { d.dismiss(); extra.action() }) }
+        d = show(a, title, list, wrap = true)
+        if (tv) list.post { (list.getChildAt(selected.coerceAtLeast(0)) ?: list.getChildAt(0))?.requestFocus() }
         return d
     }
 
