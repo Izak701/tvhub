@@ -91,7 +91,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             pending = null
             if (s.items.isEmpty()) { finish(); return }
             MiniPlayer.active = false
-            runCatching { s.mp.detachViews() } // картинка могла быть в мини-плеере
+            runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } // картинка могла быть в мини-плеере
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
             s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this@PlayerActivity))
             if (com.kino.app.player.Ambilight.enabled(this@PlayerActivity)) handler.post(ambiTick)
@@ -121,6 +121,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, backToMini)
         setContentView(R.layout.activity_player)
         hideSystemUi()
         // «Алиса, включи пятый канал» (через Пульт) → 5-я серия
@@ -140,6 +141,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     private fun takeIntent(i: Intent) {
+        if (i.hasExtra("shorts")) shortsMode = i.getBooleanExtra("shorts", false)
         if (i.getBooleanExtra(EXTRA_FROM_SERVICE, false)) return
         if (i.getStringArrayListExtra("uris") != null || i.data != null) pending = i
     }
@@ -202,19 +204,26 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** Свернуть в мини-плеер внутри Kino (телефон). false — нельзя (ТВ, выключено, нечего играть). */
     private var toMini = false
     private fun goMini(): Boolean {
+        android.util.Log.i("KinoMini", "goMini svc=${svc != null} tv=${isTv()} locked=$locked shorts=$shortsMode cur=${svc?.current() != null} pref=${prefs().getBoolean("mini", true)}")
         val s = svc ?: return false
-        if (isTv() || locked || s.current() == null || !prefs().getBoolean("mini", true)) return false
+        if (isTv() || locked || shortsMode || s.current() == null || !prefs().getBoolean("mini", true)) return false
         toMini = true
-        MiniPlayer.minimize()
+        // картинку отдаём мини-окну правильно: выключить видео → отвязать экран (звук идёт дальше);
+        // мини-плеер привяжет своё окно и включит видео. Иначе экран отвязывался уже ПОСЛЕ мини-окна — чёрный экран и зависание
+        val playing = s.mp.isPlaying
+        runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() }
+        MiniPlayer.minimize(playing)
         finish()
         overridePendingTransition(0, android.R.anim.fade_out)
         return true
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (goMini()) return
-        @Suppress("DEPRECATION") super.onBackPressed()
+    /** Системное «Назад» (кнопка, жест, предиктивный жест Android 13+) — тоже в мини-плеер. */
+    private val backToMini = object : androidx.activity.OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (goMini()) return
+            isEnabled = false; onBackPressedDispatcher.onBackPressed()
+        }
     }
 
     override fun onStop() {
@@ -224,7 +233,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             s.listener = null
             s.savePos()
             when {
-                isFinishing && toMini -> {} // свернули в мини-плеер — играет дальше, картинку покажет мини-окно
+                isFinishing && toMini -> { s.listener = null; if (bound) { unbindService(conn); bound = false }; svc = null; return } // мини-плеер уже держит картинку — не трогаем
                 isFinishing -> s.close() // «Назад» — остановить
                 !prefs().getBoolean("bg", true) -> { s.pause(); s.mp.setVideoTrackEnabled(false) }
                 else -> s.mp.setVideoTrackEnabled(false) // в фоне — только звук
@@ -305,7 +314,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         findViewById<TextView>(R.id.title).text = it.name
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
         if (!epsAuto && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
-        if (com.kino.app.player.YouTube.isYoutube(it.uri)) applyYtLayout()
+        if (shortsMode) { applyShortsLayout(); svc?.loopOne = true }
+        else if (com.kino.app.player.YouTube.isYoutube(it.uri)) applyYtLayout()
         findViewById<TextView>(R.id.subtitle).text = s.subtitleText().let { t ->
             if (s.startedAt > 0) (if (t.isEmpty()) "" else "$t · ") + "продолжение с ${fmt(s.startedAt)}" else t
         }
@@ -1141,10 +1151,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun updateNavButtons() {
         val s = svc ?: return
         val d = epDriver
-        findViewById<View>(R.id.prevBtn).alpha = if (s.index > 0 || d?.prev() != null) 1f else 0.3f
-        findViewById<View>(R.id.nextBtn).alpha = if (s.index < s.items.lastIndex || d?.next() != null || ytFeed()) 1f else 0.3f
+        findViewById<View>(R.id.prevBtn)?.alpha = if (s.index > 0 || d?.prev() != null) 1f else 0.3f
+        findViewById<View>(R.id.nextBtn)?.alpha = if (s.index < s.items.lastIndex || d?.next() != null || ytFeed()) 1f else 0.3f
         // YouTube: заметная кнопка «Дальше ▸» внизу — откуда бы ни открыли ролик (из истории, ссылкой…)
-        findViewById<View>(R.id.nextChip).visibility = if (ytFeed()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.nextChip)?.visibility = if (ytFeed() && !shortsMode) View.VISIBLE else View.GONE
     }
 
     /** Кнопка «Серии» в верхней панели — когда на странице нашлись серии. */
@@ -1496,6 +1506,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
                 val x = e1?.x ?: return false
                 val w = videoLayout.width
+                if (shortsMode && !locked && kotlin.math.abs(vy) > 1200 && kotlin.math.abs(vy) > 1.5f * kotlin.math.abs(vx)) { shortsGo(if (vy < 0) 1 else -1); return true }
                 if (!locked && vy > 2200 && kotlin.math.abs(vy) > 2 * kotlin.math.abs(vx) && x > w / 3f && x < w * 2 / 3f) return goMini()
                 return false
             }
@@ -1606,6 +1617,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             return super.onKeyDown(keyCode, event)
         if (nextPanel != null) return super.onKeyDown(keyCode, event) // не перематывать, пока выбираем ролик
         if (sheet != null) return true // открыта панель настроек
+        // Shorts на ТВ: «вверх/вниз» — листать ленту (как в YouTube для ТВ)
+        if (shortsMode && !locked && !controlsVisible && (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_UP)) {
+            shortsGo(if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1); return true
+        }
         if (locked && keyCode != KeyEvent.KEYCODE_BACK) {
             unlockBtn.visibility = View.VISIBLE; unlockBtn.requestFocus(); return true
         }
@@ -1937,6 +1952,63 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }.start()
     }
 
+    // ---------------- Shorts: вертикальная лента, как в YouTube ----------------
+    // Телефон: вертикально, смахнуть вверх — следующий, вниз — предыдущий; справа 👍 👎 💬 ↗ ⚙.
+    // ТВ: пульт «вверх/вниз» — предыдущий/следующий, «ОК» — пауза. Каждый шортс повторяется, пока не листнёте.
+    private var shortsMode = false
+    private var shortsUi = false
+    private var shortsLoading = false
+
+    private fun applyShortsLayout() {
+        if (shortsUi) return
+        shortsUi = true
+        val d = resources.displayMetrics.density
+        if (!isTv()) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        listOf(R.id.prevBtn, R.id.nextBtn, R.id.nextChip, R.id.qualityBtn, R.id.speedBtn, R.id.aspectBtn, R.id.lockBtn,
+            R.id.rotateBtn, R.id.audioBtn, R.id.downloadBtn).forEach { findViewById<View>(it)?.visibility = View.GONE }
+        epButton?.visibility = View.GONE
+        val uri = { svc?.current()?.uri.orEmpty() }
+        val col = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL }
+        fun b(icon: Int, desc: String, click: () -> Unit) = ImageButton(this, null, 0, R.style.CtrlBtn).apply {
+            setImageResource(icon); contentDescription = desc; setOnClickListener { click() }
+            val px = (52 * d).toInt(); layoutParams = android.widget.LinearLayout.LayoutParams(px, px).apply { bottomMargin = (10 * d).toInt() }
+            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x55000000) }
+        }
+        col.addView(b(R.drawable.ic_thumb_up, "Нравится") { rate(uri(), "like", "Отмечено: нравится") })
+        col.addView(b(R.drawable.ic_thumb_down, "Не нравится") { rate(uri(), "dislike", "Отмечено: не нравится") })
+        col.addView(b(R.drawable.ic_comment, "Комментарии") { commentsMenu(uri()) })
+        col.addView(b(R.drawable.ic_share, "Поделиться") { ytShare() })
+        col.addView(b(R.drawable.ic_info, "Описание") { ytDescription() })
+        col.addView(b(R.drawable.ic_settings, "Настройки") { ytSettings() })
+        if (isTv()) { col.addView(b(R.drawable.ic_skip_prev, "Предыдущий") { shortsGo(-1) }); col.addView(b(R.drawable.ic_skip_next, "Следующий") { shortsGo(1) }) }
+        (findViewById<View>(R.id.root) as android.view.ViewGroup).addView(col, FrameLayout.LayoutParams(-2, -2,
+            android.view.Gravity.END or android.view.Gravity.BOTTOM).apply { setMargins(0, 0, (12 * d).toInt(), (90 * d).toInt()) })
+        if (!isTv()) info("Смахните вверх — следующий шортс")
+        else info("Пульт: вверх/вниз — листать Shorts")
+    }
+
+    /** Следующий (+1) / предыдущий (−1) шортс; в конце ленты — подгружаем ещё. */
+    private fun shortsGo(dir: Int) {
+        val s = svc ?: return
+        val to = s.index + dir
+        if (to < 0) { info("Это первый шортс"); return }
+        if (to <= s.items.lastIndex) { s.playIndex(to); s.loopOne = true; return }
+        if (shortsLoading) return
+        shortsLoading = true
+        info("Загружаю ещё Shorts…")
+        Thread {
+            val have = s.items.map { com.kino.app.player.YouTube.videoId(it.uri) }.toHashSet()
+            val more = runCatching { com.kino.app.player.YtAccount.shortsPage(null, listOf("shorts", "смешные shorts", "shorts игры", "shorts музыка", "shorts факты").random()).items }
+                .getOrDefault(emptyList()).filter { com.kino.app.player.YouTube.videoId(it.url) !in have }
+            runOnUiThread {
+                shortsLoading = false
+                if (more.isEmpty()) { info("Больше Shorts не нашлось"); return@runOnUiThread }
+                more.forEach { v -> s.items += com.kino.app.player.PlaybackService.Item(v.url, v.title.ifBlank { "Shorts" }) }
+                s.playIndex(to); s.loopOne = true
+            }
+        }.start()
+    }
+
     private fun ytShare() {
         val u = svc?.current()?.uri ?: return
         runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -2004,6 +2076,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // ----- Android TV -----
             listOf(back, more, subs).forEach { detach(it) }
             stash.addView(back)   // на ТВ «Назад» — кнопка пульта
+            stash.addView(nextChip); stash.addView(rotate) // на ТВ «Дальше» — кнопка ⏭ (раньше «Дальше» терялся и плеер падал)
             (findViewById<TextView>(R.id.title)).textSize = 20f
             center.visibility = View.GONE
             listOf(prev, playBtn, next).forEach { detach(it) }
@@ -2276,8 +2349,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }
 
         fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int, referer: String = "",
-                 titleId: String? = null, sourceId: String? = null, startAt: Long = -1L) {
+                 titleId: String? = null, sourceId: String? = null, startAt: Long = -1L, shorts: Boolean = false) {
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
+                .putExtra("shorts", shorts)
                 .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                 .putExtra("startAt", startAt)
                 .putStringArrayListExtra("uris", ArrayList(uris))

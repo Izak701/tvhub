@@ -43,9 +43,12 @@ object MiniPlayer {
         override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
             val s = (b as PlaybackService.LocalBinder).service
             svc = s
+            android.util.Log.i("KinoMini", "connected cur=${s.current()?.name} playing=${s.mp.isPlaying}")
             if (s.current() == null) { hide(); active = false; return }
             titleV?.text = s.current()?.name
-            video?.let { v -> runCatching { s.mp.detachViews(); s.mp.setVideoTrackEnabled(true); s.mp.attachViews(v, null, false, false) } }
+            video?.let { v -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews(); s.mp.attachViews(v, null, false, false); s.mp.setVideoTrackEnabled(true) } }
+            if (wasPlaying && !s.mp.isPlaying && s.current() != null) runCatching { s.play() } // продолжить, если встало при переходе
+            wasPlaying = false
             playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         }
         override fun onServiceDisconnected(n: ComponentName?) { svc = null }
@@ -53,7 +56,10 @@ object MiniPlayer {
 
     fun init(a: Application) {
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(x: Activity) { if (active && eligible(x)) show(x) }
+            override fun onActivityResumed(x: Activity) {
+                android.util.Log.i("KinoMini", "resumed ${x.javaClass.simpleName} active=$active eligible=${eligible(x)}")
+                if (active && eligible(x)) show(x)
+            }
             override fun onActivityPaused(x: Activity) { if (host === x) hide() }
             override fun onActivityCreated(x: Activity, b: Bundle?) {}
             override fun onActivityStarted(x: Activity) {}
@@ -67,7 +73,8 @@ object MiniPlayer {
         !isTv(a)
 
     /** Свернуть: вызывает плеер при «Назад»/свайпе вниз. */
-    fun minimize() { active = true }
+    private var wasPlaying = true
+    fun minimize(playing: Boolean = true) { active = true; wasPlaying = playing }
 
     /** Ушли из Kino, когда открыт мини-плеер, — продолжить в «картинке в картинке» (вызывается из onUserLeaveHint экранов). */
     fun onLeave(a: Activity) {
@@ -128,7 +135,7 @@ object MiniPlayer {
     }
 
     private fun hide() {
-        svc?.let { s -> runCatching { s.mp.detachViews() } }
+        svc?.let { s -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } } // звук продолжается
         if (bound) { runCatching { host?.applicationContext?.unbindService(conn) }; bound = false }
         (view?.parent as? ViewGroup)?.removeView(view)
         view = null; video = null; titleV = null; playV = null; host = null; svc = null

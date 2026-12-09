@@ -401,6 +401,10 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         // «серия по названию» (свежая ссылка): к этому моменту список серий мог уже найтись — просим именно её,
         // а не ту, что сайт включает по умолчанию
         if (ep.index < 0) byName(ep.label)?.let { found -> return start(found, user, tries, done) }
+        // список серий ещё не читали — сначала читаем, иначе сайт отдаст серию «по умолчанию» (обычно первую)
+        if (ep.index < 0 && !ready && !user && com.kino.app.data.Repo.epTag(ep.label) != null) {
+            load { start(ep.copy(index = -2), user, tries, done) }; return
+        }
         // отменяем идущее: фоновому сообщаем «нет», нажатое пользователем просто заменяется новым
         val old = jobDone.takeIf { busy && !jobUser }
         val my = ++gen

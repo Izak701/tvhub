@@ -225,6 +225,109 @@ object YtAccount {
         return out.values.filter { it.title.isNotBlank() }
     }
 
+    // ---------------- Shorts ----------------
+
+    /** Шортсы из ответа YouTube (reelItemRenderer / shortsLockupViewModel). */
+    private fun shortsOf(root: JSONObject): List<YouTube.Vid> {
+        val out = LinkedHashMap<String, YouTube.Vid>()
+        walk(root) { k, o ->
+            when (k) {
+                "reelItemRenderer" -> {
+                    val id = o.optString("videoId").takeIf { it.length == 11 } ?: return@walk
+                    out[id] = YouTube.Vid("https://www.youtube.com/shorts/$id", text(o.optJSONObject("headline")), "", "",
+                        "https://i.ytimg.com/vi/$id/oardefault.jpg", -1, -1, 0, text(o.optJSONObject("viewCountText")))
+                }
+                "shortsLockupViewModel" -> {
+                    var id = ""
+                    walk(o.optJSONObject("onTap") ?: JSONObject()) { kk, oo -> if (kk == "reelWatchEndpoint") oo.optString("videoId").takeIf { it.length == 11 }?.let { id = it } }
+                    if (id.isEmpty()) id = o.optString("entityId").substringAfterLast('-').takeIf { it.length == 11 } ?: ""
+                    if (id.isEmpty()) return@walk
+                    val ov = o.optJSONObject("overlayMetadata")
+                    out[id] = YouTube.Vid("https://www.youtube.com/shorts/$id", ov?.optJSONObject("primaryText")?.optString("content").orEmpty(), "", "",
+                        "https://i.ytimg.com/vi/$id/oardefault.jpg", -1, -1, 0, ov?.optJSONObject("secondaryText")?.optString("content").orEmpty())
+                }
+            }
+        }
+        return out.values.toList()
+    }
+
+    /**
+     * Лента Shorts: из рекомендаций аккаунта (если вошли) + поиск с фильтром «Shorts».
+     * cont — продолжение поиска (бесконечная лента).
+     */
+    fun shortsPage(cont: String?, query: String = "shorts"): Page {
+        val out = LinkedHashMap<String, YouTube.Vid>()
+        var next: String? = null
+        if (cont == null && signedIn()) runCatching {
+            val r = call("browse", JSONObject().put("browseId", "FEwhat_to_watch"))
+            shortsOf(r).forEach { out[it.url] = it }
+            val c = token(r)
+            if (c != null) runCatching { shortsOf(call("browse", JSONObject().put("continuation", c))).forEach { out[it.url] = it } }
+        }
+        runCatching {
+            val r = call("search", if (cont != null) JSONObject().put("continuation", cont)
+                else JSONObject().put("query", query).put("params", "EgIQCQ%3D%3D".replace("%3D", "=")), auth())
+            shortsOf(r).forEach { out.putIfAbsent(it.url, it) }
+            // поиск отдаёт шортсы и обычными videoRenderer — берём короткие
+            videos(r).filter { it.duration in 1..180_000 }.forEach { v ->
+                val id = YouTube.videoId(v.url) ?: return@forEach
+                out.putIfAbsent("https://www.youtube.com/shorts/$id", v.copy(url = "https://www.youtube.com/shorts/$id"))
+            }
+            next = token(r)
+        }
+        return Page(out.values.toList(), next)
+    }
+
+    /** Шортсы канала (вкладка «Shorts»). */
+    fun channelShorts(channelId: String): List<YouTube.Vid> = runCatching {
+        shortsOf(call("browse", JSONObject().put("browseId", channelId).put("params", "EgZzaG9ydHPyBgUKA5oBAA=="), auth()))
+    }.getOrDefault(emptyList())
+
+    // ---------------- Сообщество (посты каналов) ----------------
+
+    data class Post(val channel: String, val channelUrl: String, val avatar: String?, val time: String, val text: String,
+                    val images: List<String>, val videoUrl: String?, val videoTitle: String?, val poll: List<String>, val likes: String)
+
+    private val POST_TABS = listOf("Egljb21tdW5pdHnyBgQKAkoA", "EgVwb3N0c_IGBAoCSgA=", "Egljb21tdW5pdHk=")
+
+    /** Посты канала (раздел «Сообщество»/«Записи»). */
+    fun channelPosts(channelId: String): List<Post> {
+        for (p in POST_TABS) {
+            val r = runCatching { call("browse", JSONObject().put("browseId", channelId).put("params", p), auth()) }.getOrNull() ?: continue
+            val l = postsOf(r)
+            if (l.isNotEmpty()) return l
+        }
+        return emptyList()
+    }
+
+    private fun postsOf(root: JSONObject): List<Post> {
+        val out = ArrayList<Post>()
+        val seen = HashSet<String>()
+        walk(root) { k, o ->
+            if (k != "backstagePostRenderer" && k != "postRenderer") return@walk
+            val id = o.optString("postId")
+            if (id.isNotEmpty() && !seen.add(id)) return@walk
+            val author = o.optJSONObject("authorText")
+            val chId = author?.optJSONArray("runs")?.optJSONObject(0)?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+            val avatar = o.optJSONObject("authorThumbnail")?.let { thumb(it) }?.let { fix(it) }
+            val att = o.optJSONObject("backstageAttachment")
+            val imgs = ArrayList<String>()
+            var vUrl: String? = null; var vTitle: String? = null
+            val poll = ArrayList<String>()
+            if (att != null) walk(att) { kk, oo ->
+                when (kk) {
+                    "backstageImageRenderer" -> oo.optJSONObject("image")?.let { thumb(it) }?.let { imgs += fix(it) }
+                    "videoRenderer" -> oo.optString("videoId").takeIf { it.length == 11 }?.let { vUrl = "https://www.youtube.com/watch?v=$it"; vTitle = text(oo.optJSONObject("title")) }
+                    "pollRenderer" -> oo.optJSONArray("choices")?.let { ch -> for (i in 0 until ch.length()) text(ch.optJSONObject(i)?.optJSONObject("text")).takeIf { it.isNotBlank() }?.let { poll += it } }
+                }
+            }
+            out += Post(text(author), if (chId.startsWith("UC")) "https://www.youtube.com/channel/$chId" else "", avatar,
+                text(o.optJSONObject("publishedTimeText")), text(o.optJSONObject("contentText")), imgs, vUrl, vTitle, poll,
+                text(o.optJSONObject("voteCount")))
+        }
+        return out
+    }
+
     /** Обойти весь JSON: для каждого объекта — (ключ, объект). */
     private fun walk(o: Any?, key: String = "", f: (String, JSONObject) -> Unit) {
         when (o) {
