@@ -8,6 +8,7 @@ shot() { sleep "${2:-0}"; adb exec-out screencap -p > "$OUT/$1.png"; echo "shot 
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.6; done; }
 adb install -r -g "$APK" || exit 1
 adb shell pm disable-user --user 0 com.google.android.apps.messaging >/dev/null 2>&1
+adb shell pm disable-user --user 0 com.android.chrome >/dev/null 2>&1   # первый запуск Chrome перекрывал плеер на снимках
 adb logcat -c
 # настройки: ТВ-интерфейс, без вопросов первого запуска
 adb shell am start -W -n $PKG/.ui.tv.TvMainActivity >/dev/null; sleep 4; adb shell am force-stop $PKG
@@ -41,6 +42,7 @@ adb shell am start -W -a com.kino.app.YOUTUBE -n $PKG/.ui.YouTubeActivity; shot 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT; shot 11_yt_focus 2
 
 echo "== 3. Плеер: YouTube"
+adb shell am force-stop com.android.settings; key KEYCODE_HOME
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 shot 20_yt_play_10s 10; key KEYCODE_DPAD_CENTER; shot 21_yt_controls 2; shot 22_yt_play_40s 28; shot 23_yt_play_70s 30
 adb shell dumpsys media_session | grep -iE "state=|package=com.kino" > $OUT/media_session_yt.txt
@@ -49,6 +51,17 @@ key KEYCODE_BACK KEYCODE_BACK; sleep 2
 echo "== 4. Плеер: другое видео YouTube (короткое)"
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
 shot 24_yt2_25s 25
+echo "== 4c. YouTube в режиме ТВ (кнопки как в YouTube для Android TV) и телефона"
+adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
+adb push tools/e2e-uimode.sh /data/local/tmp/uimode.sh >/dev/null
+for m in tv phone; do
+  adb shell am force-stop $PKG; adb shell am force-stop com.android.settings; key KEYCODE_HOME
+  adb shell "run-as $PKG sh /data/local/tmp/uimode.sh $m"
+  adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny 60fps 4K' --ei index 0"
+  sleep 25; echo "сверху: $(adb shell dumpsys activity activities | grep -m1 mResumedActivity)"; if [ $m = tv ]; then key KEYCODE_DPAD_CENTER; else adb shell input tap 300 300; fi; shot 25_yt_layout_$m 2
+done
+adb shell am force-stop $PKG
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
 echo "== 5. Плеер: обычный mp4 (https и http)"

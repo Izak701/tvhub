@@ -171,6 +171,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     override fun onDestroy() {
+        runCatching { contentResolver.unregisterContentObserver(brightObserver) }
         if (com.kino.app.player.Together.role.isNotEmpty()) com.kino.app.player.Together.stop()
         handler.removeCallbacks(guestWatch)
         runCatching { unregisterReceiver(channelRx) }
@@ -268,6 +269,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         findViewById<TextView>(R.id.title).text = it.name
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
         if (!epsAuto && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
+        if (com.kino.app.player.YouTube.isYoutube(it.uri)) applyYtLayout()
         findViewById<TextView>(R.id.subtitle).text = s.subtitleText().let { t ->
             if (s.startedAt > 0) (if (t.isEmpty()) "" else "$t · ") + "продолжение с ${fmt(s.startedAt)}" else t
         }
@@ -1428,8 +1430,19 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         volBar.place(root, left = swap)
     }
 
+    /** Яркость изменили в шторке/настройках — снимаем свою, экран снова следует общей яркости. */
+    private val brightObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (window.attributes.screenBrightness >= 0) window.attributes = window.attributes.apply { screenBrightness = -1f }
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun setupGestures() {
+        runCatching {
+            contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, brightObserver)
+            contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), false, brightObserver)
+        }
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         var drag = Drag.NONE
@@ -1472,6 +1485,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                         drag = when {
                             abs(dx) > abs(dy) -> if (duration > 0) Drag.SEEK else Drag.NONE
                             !GestureCfg.on(this@PlayerActivity) -> Drag.NONE
+                            // яркость и громкость жестом — только когда видна панель (кнопки и шторка — всегда)
+                            !controlsVisible -> Drag.NONE
                             // зона у каждого края — из настроек; середина экрана для яркости/громкости не реагирует
                             startX < v.width * GestureCfg.zone(this@PlayerActivity) / 100f ->
                                 if (GestureCfg.swap(this@PlayerActivity)) Drag.VOLUME else Drag.BRIGHTNESS
@@ -1488,13 +1503,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                         }
                         Drag.VOLUME -> {
                             val vol = (startVol + dy / v.height * maxVol * 1.5f).toInt().coerceIn(0, maxVol)
-                            am.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
-                            volBar.level = vol.toFloat() / maxVol; volBar.flash()
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)   // общая громкость телефона
+                            volBar.level = vol.toFloat() / maxVol; volBar.flash(); scheduleHide()
                         }
                         Drag.BRIGHTNESS -> {
                             val b = (startBright + dy / v.height * 1.5f).coerceIn(0.01f, 1f)
                             window.attributes = window.attributes.apply { screenBrightness = b }
-                            briBar.level = b; briBar.flash()
+                            briBar.level = b; briBar.flash(); scheduleHide()
                         }
                         Drag.NONE -> {}
                     }
@@ -1543,6 +1558,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // громкость кнопками — всегда, даже с замочком (это обычная громкость телефона)
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)
+            return super.onKeyDown(keyCode, event)
         if (nextPanel != null) return super.onKeyDown(keyCode, event) // не перематывать, пока выбираем ролик
         if (sheet != null) return true // открыта панель настроек
         if (locked && keyCode != KeyEvent.KEYCODE_BACK) {
@@ -1740,6 +1758,142 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private var sheet: android.view.View? = null
 
     private class MItem(val icon: Int, val title: String, val value: String? = null, val toggle: Boolean? = null, val act: () -> Unit)
+
+    // ---------------- YouTube: кнопки как в приложении YouTube ----------------
+    // Телефон — как YouTube на телефоне (вверху: свернуть, название, субтитры, ⚙, ⋮; по центру ⏮ ⏯ ⏭;
+    // внизу: «0:05 / 21:36» и полноэкранный режим, шкала, ряд «Нравится · Не нравится · Комментарии · Скачать · Поделиться»).
+    // Android TV — как YouTube для ТВ (название вверху слева; внизу шкала со временем и один ряд круглых кнопок:
+    // ⏮ ⏯ ⏭ слева, субтитры · 👍 · 👎 · комментарии · ⚙ · ⋮ справа).
+    private var ytLayout = false
+
+    private fun ytBtn(icon: Int, desc: String, size: Int = 48, click: (View) -> Unit) =
+        ImageButton(this, null, 0, R.style.CtrlBtn).apply {
+            setImageResource(icon); contentDescription = desc
+            val px = (size * resources.displayMetrics.density).toInt()
+            layoutParams = android.widget.LinearLayout.LayoutParams(px, px).apply { marginStart = (4 * resources.displayMetrics.density).toInt() }
+            setOnClickListener { click(it); scheduleHide() }
+        }
+
+    private fun ytPill(icon: Int, text: String, click: () -> Unit) = TextView(this, null, 0, R.style.CtrlChip).apply {
+        this.text = text
+        val d = resources.displayMetrics.density
+        setCompoundDrawablesRelativeWithIntrinsicBounds(androidx.core.content.ContextCompat.getDrawable(context, icon)?.mutate()?.apply {
+            setBounds(0, 0, (18 * d).toInt(), (18 * d).toInt()) }, null, null, null)
+        compoundDrawablePadding = (6 * d).toInt()
+        layoutParams = android.widget.LinearLayout.LayoutParams(-2, (36 * d).toInt()).apply { marginEnd = (8 * d).toInt() }
+        setOnClickListener { click(); scheduleHide() }
+    }
+
+    private fun detach(v: View) { (v.parent as? android.view.ViewGroup)?.removeView(v) }
+
+    /** Настройки ⚙ — как в YouTube: качество, скорость, субтитры, дорожка, масштаб, блокировка, таймер, автопереход. */
+    private fun ytSettings() {
+        val s = svc ?: return
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        if (s.qualities.isNotEmpty()) items += "Качество · ${s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто"}" to { qualityMenu() }
+        items += "Скорость воспроизведения · ${s.rate}×" to { speedMenu() }
+        if (realSpu().isNotEmpty() || siteSubs().isNotEmpty()) items += "Субтитры" to { subsMenu() }
+        if (realAudio().size > 1 || epDriver?.voices.orEmpty().size > 1) items += "Звуковая дорожка" to { audioMenu() }
+        items += "Масштаб · ${scales[scaleIdx].second}" to { findViewById<View>(R.id.aspectBtn).performClick() }
+        if (ytChapters.isNotEmpty()) items += "Главы · ${ytChapters.size}" to { chaptersMenu() }
+        if (!isTv()) items += "Заблокировать экран" to { setLocked(true) }
+        items += "Таймер сна · ${sleepLabel ?: "выкл"}" to { sleepMenu() }
+        val ap = prefs().getBoolean("yt_autoplay", false)
+        items += "Автовоспроизведение · ${if (ap) "вкл" else "выкл"}" to {
+            prefs().edit().putBoolean("yt_autoplay", !ap).apply()
+            info(if (!ap) "Следующий ролик включится сам" else "Автовоспроизведение выключено")
+        }
+        MaterialAlertDialogBuilder(this).setTitle("Настройки")
+            .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }.show()
+    }
+
+    private fun ytShare() {
+        val u = svc?.current()?.uri ?: return
+        runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, u), "Поделиться")) }
+    }
+
+    private fun applyYtLayout() {
+        if (ytLayout) return
+        ytLayout = true
+        val d = resources.displayMetrics.density
+        val tv = isTv()
+        val uri = { svc?.current()?.uri.orEmpty() }
+        // лишнее прячем, не удаляя: их обработчики вызываются из ⚙
+        val stash = FrameLayout(this).apply { visibility = View.GONE }
+        (controls as android.view.ViewGroup).addView(stash)
+        listOf(R.id.audioBtn, R.id.downloadBtn, R.id.lockBtn, R.id.qualityBtn, R.id.speedBtn, R.id.aspectBtn)
+            .forEach { id -> findViewById<View>(id)?.let { detach(it); stash.addView(it) } }
+        epButton?.let { detach(it); stash.addView(it) }
+
+        val back = findViewById<ImageButton>(R.id.backBtn)
+        val more = findViewById<View>(R.id.moreBtn)
+        val subs = findViewById<View>(R.id.subsBtn)
+        val top = back.parent as android.widget.LinearLayout
+        val prev = findViewById<View>(R.id.prevBtn); val next = findViewById<View>(R.id.nextBtn)
+        val center = playBtn.parent as android.widget.LinearLayout
+        val bottom = seek.parent.parent as android.widget.LinearLayout
+        val rotate = findViewById<ImageButton>(R.id.rotateBtn)
+        val nextChip = findViewById<View>(R.id.nextChip)
+        listOf(curTime, seek, totalTime, rotate, nextChip).forEach { detach(it) }
+        bottom.removeAllViews()
+        val gear = ytBtn(R.drawable.ic_settings, "Настройки") { ytSettings() }
+        val like = { ytBtn(R.drawable.ic_thumb_up, "Нравится") { rate(uri(), "like", "Отмечено: нравится") } }
+        val dislike = { ytBtn(R.drawable.ic_thumb_down, "Не нравится") { rate(uri(), "dislike", "Отмечено: не нравится") } }
+        val comments = { ytBtn(R.drawable.ic_comment, "Комментарии") { commentsMenu(uri()) } }
+        val seekLp = android.widget.LinearLayout.LayoutParams(-1, -2)
+
+        if (!tv) {
+            // ----- телефон -----
+            back.setImageResource(R.drawable.ic_expand_more)
+            detach(more); detach(subs)
+            top.addView(subs); top.addView(gear); top.addView(more)
+            val row1 = android.widget.LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            curTime.minWidth = 0; totalTime.minWidth = 0; totalTime.gravity = android.view.Gravity.START
+            row1.addView(curTime)
+            row1.addView(TextView(this).apply { text = " / "; setTextColor(0xCCFFFFFF.toInt()); textSize = 13f })
+            row1.addView(totalTime)
+            row1.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
+            rotate.setImageResource(R.drawable.ic_fullscreen); rotate.contentDescription = "Во весь экран"
+            row1.addView(rotate)
+            bottom.addView(row1, android.widget.LinearLayout.LayoutParams(-1, -2).apply { marginStart = (4 * d).toInt() })
+            bottom.addView(seek, seekLp)
+            val actions = android.widget.LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(0, (6 * d).toInt(), 0, 0) }
+            actions.addView(ytPill(R.drawable.ic_thumb_up, "Нравится") { rate(uri(), "like", "Отмечено: нравится") })
+            actions.addView(ytPill(R.drawable.ic_thumb_down, "") { rate(uri(), "dislike", "Отмечено: не нравится") })
+            actions.addView(ytPill(R.drawable.ic_comment, "Комментарии") { commentsMenu(uri()) })
+            actions.addView(ytPill(R.drawable.ic_download, "Скачать") { download() })
+            actions.addView(ytPill(R.drawable.ic_share, "Поделиться") { ytShare() })
+            (nextChip.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.marginStart = 0
+            actions.addView(nextChip)
+            bottom.addView(android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false; addView(actions) }, android.widget.LinearLayout.LayoutParams(-1, -2))
+        } else {
+            // ----- Android TV -----
+            listOf(back, more, subs).forEach { detach(it) }
+            stash.addView(back)   // на ТВ «Назад» — кнопка пульта
+            (findViewById<TextView>(R.id.title)).textSize = 20f
+            center.visibility = View.GONE
+            listOf(prev, playBtn, next).forEach { detach(it) }
+            bottom.addView(seek, seekLp)
+            val times = android.widget.LinearLayout(this)
+            curTime.minWidth = 0
+            times.addView(curTime)
+            times.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
+            times.addView(totalTime)
+            bottom.addView(times, android.widget.LinearLayout.LayoutParams(-1, -2).apply { marginStart = (8 * d).toInt(); marginEnd = (8 * d).toInt() })
+            val row = android.widget.LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(0, (8 * d).toInt(), 0, 0) }
+            val px = (52 * d).toInt()
+            listOf(prev, playBtn, next).forEach { v ->
+                row.addView(v, android.widget.LinearLayout.LayoutParams(px, px).apply { marginEnd = (8 * d).toInt() })
+            }
+            playBtn.setPadding((14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
+            row.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
+            row.addView(subs); row.addView(like()); row.addView(dislike()); row.addView(comments())
+            row.addView(gear); row.addView(more)
+            bottom.addView(row, android.widget.LinearLayout.LayoutParams(-1, -2))
+        }
+    }
 
     private fun moreMenu(anchor: View) {
         val s = svc ?: return
