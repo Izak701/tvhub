@@ -78,13 +78,15 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         w.isFocusable = false
         // невидимая страница не должна звучать: глушим звук во ВСЕХ кадрах (плеер сайта обычно в iframe
         // другого домена — обычный скрипт туда не достаёт), ещё до того как страница начнёт играть
-        runCatching {
+        docStart = runCatching {
             if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, MUTE_ALL_JS, setOf("*"))
                 // серии внутри встроенного плеера (iframe другого сайта): ищем и там, присылают сами
                 androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, FRAME_EP_JS, setOf("*"))
-            }
-        }
+                true
+            } else false
+        }.getOrDefault(false)
+        android.util.Log.i("KinoEp", "webview ${runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()} docStart=$docStart")
         w.addJavascriptInterface(object {
             @android.webkit.JavascriptInterface fun report(json: String, frame: String) {
                 if (json.length > 200_000 || !frame.startsWith("http")) return
@@ -97,6 +99,10 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 if (!r.isForMainFrame && AdBlock.isAd(u, android.net.Uri.parse(loaded).host.orEmpty()))
                     return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
                 sniff(u.toString())
+                // старый WebView (Android TV, проекторы): скрипты «в начало каждого кадра» не поддерживаются —
+                // тогда сами вставляем их в страницы встроенных плееров, иначе серии внутри плеера не найти
+                if (!docStart && !r.isForMainFrame && r.method == "GET" && (r.requestHeaders["Accept"] ?: "").contains("text/html"))
+                    return runCatching { injectFrame(r) }.getOrNull()
                 return null
             }
             override fun onPageFinished(view: WebView, url: String?) {
@@ -112,6 +118,35 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         w.visibility = View.VISIBLE
         web = w
         return w
+    }
+
+    private var docStart = false
+
+    /** Загрузить страницу встроенного плеера сами и вставить в неё наши скрипты (для WebView без DOCUMENT_START_SCRIPT). */
+    private fun injectFrame(r: WebResourceRequest): WebResourceResponse? {
+        val url = r.url.toString()
+        val cm = android.webkit.CookieManager.getInstance()
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 10_000; c.readTimeout = 15_000; c.instanceFollowRedirects = true
+        r.requestHeaders.forEach { (k, v) -> c.setRequestProperty(k, v) }
+        c.setRequestProperty("User-Agent", Play.currentUa)
+        cm.getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
+        val code = c.responseCode
+        c.headerFields["Set-Cookie"]?.forEach { cm.setCookie(url, it) }
+        val type = c.contentType.orEmpty()
+        if (code !in 200..299 || !type.contains("html")) { c.disconnect(); return null } // не страница — пусть WebView грузит сам
+        val cs = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1) ?: "utf-8"
+        val html = c.inputStream.use { it.readBytes() }.toString(runCatching { java.nio.charset.Charset.forName(cs) }.getOrDefault(Charsets.UTF_8))
+        val tag = "<script>" + MUTE_ALL_JS + ";" + FRAME_EP_JS + "</script>"
+        val m = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(html)
+        val out = if (m != null) html.substring(0, m.range.last + 1) + tag + html.substring(m.range.last + 1) else tag + html
+        val headers = c.headerFields.filterKeys { k -> k != null && !k.equals("Content-Security-Policy", true) &&
+            !k.equals("Content-Length", true) && !k.equals("Content-Encoding", true) && !k.equals("Transfer-Encoding", true) &&
+            !k.equals("Set-Cookie", true) && !k.equals("Content-Type", true) }
+            .mapValues { it.value.joinToString(", ") }
+        android.util.Log.i("KinoEp", "inject frame ${url.take(80)}")
+        return WebResourceResponse("text/html", "utf-8", code, c.responseMessage ?: "OK", headers,
+            java.io.ByteArrayInputStream(out.toByteArray(Charsets.UTF_8)))
     }
 
     private fun open(url: String, then: () -> Unit) {
