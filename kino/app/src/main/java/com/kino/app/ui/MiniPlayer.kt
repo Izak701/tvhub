@@ -43,6 +43,7 @@ object MiniPlayer {
         override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
             val s = (b as PlaybackService.LocalBinder).service
             svc = s
+            android.util.Log.i("KinoMini", "connected cur=${s.current()?.name} playing=${s.mp.isPlaying}")
             if (s.current() == null) { hide(); active = false; return }
             titleV?.text = s.current()?.name
             video?.let { v -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews(); s.mp.attachViews(v, null, false, false); s.mp.setVideoTrackEnabled(true) } }
@@ -55,7 +56,10 @@ object MiniPlayer {
 
     fun init(a: Application) {
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(x: Activity) { if (active && eligible(x)) show(x) }
+            override fun onActivityResumed(x: Activity) {
+                android.util.Log.i("KinoMini", "resumed ${x.javaClass.simpleName} active=$active eligible=${eligible(x)}")
+                if (active && eligible(x)) show(x)
+            }
             override fun onActivityPaused(x: Activity) { if (host === x) hide() }
             override fun onActivityCreated(x: Activity, b: Bundle?) {}
             override fun onActivityStarted(x: Activity) {}

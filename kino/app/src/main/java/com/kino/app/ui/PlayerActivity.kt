@@ -204,6 +204,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** Свернуть в мини-плеер внутри Kino (телефон). false — нельзя (ТВ, выключено, нечего играть). */
     private var toMini = false
     private fun goMini(): Boolean {
+        android.util.Log.i("KinoMini", "goMini svc=${svc != null} tv=${isTv()} locked=$locked shorts=$shortsMode cur=${svc?.current() != null} pref=${prefs().getBoolean("mini", true)}")
         val s = svc ?: return false
         if (isTv() || locked || shortsMode || s.current() == null || !prefs().getBoolean("mini", true)) return false
         toMini = true
