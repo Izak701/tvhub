@@ -799,7 +799,7 @@ class YouTubeActivity : AppCompatActivity() {
         val root = (itemView as LinearLayout).apply {
             orientation = LinearLayout.VERTICAL; setPadding(px(14f), px(12f), px(14f), px(12f))
             background = pill(0x14FFFFFF, 0); isFocusable = true; isClickable = true
-            focusBg(this, pill(0x14FFFFFF, 0), pill(0x26FFFFFF, accent))
+            focusBg(this, pill(0x14FFFFFF, 0), pill(0x26FFFFFF, ContextCompat.getColor(c, R.color.accent)))
             layoutParams = RecyclerView.LayoutParams(-1, -2).apply { setMargins(px(4f), px(6f), px(4f), px(6f)) }
         }
         val head = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
