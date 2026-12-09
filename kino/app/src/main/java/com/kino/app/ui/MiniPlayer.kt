@@ -46,7 +46,10 @@ object MiniPlayer {
             android.util.Log.i("KinoMini", "connected cur=${s.current()?.name} playing=${s.mp.isPlaying}")
             if (s.current() == null) { hide(); active = false; return }
             titleV?.text = s.current()?.name
-            video?.let { v -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews(); s.mp.attachViews(v, null, false, false); s.mp.setVideoTrackEnabled(true) } }
+            video?.let { v -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews(); s.mp.attachViews(v, null, false, false); s.mp.setVideoTrackEnabled(true)
+                // размер картинки — по мини-окну (иначе VLC мог оставить размер прошлого экрана)
+                s.mp.setVideoScale(org.videolan.libvlc.MediaPlayer.ScaleType.SURFACE_BEST_FIT)
+                v.post { runCatching { s.mp.updateVideoSurfaces() } } } }
             if (wasPlaying && !s.mp.isPlaying && s.current() != null) runCatching { s.play() } // продолжить, если встало при переходе
             wasPlaying = false
             playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
@@ -76,9 +79,13 @@ object MiniPlayer {
     private var wasPlaying = true
     fun minimize(playing: Boolean = true) { active = true; wasPlaying = playing }
 
+    private var internalAt = 0L
+    fun noteInternalNav() { internalAt = android.os.SystemClock.uptimeMillis() }
+
     /** Ушли из Kino, когда открыт мини-плеер, — продолжить в «картинке в картинке» (вызывается из onUserLeaveHint экранов). */
     fun onLeave(a: Activity) {
         if (!active || !eligible(a) || android.os.Build.VERSION.SDK_INT < 26) return
+        if (android.os.SystemClock.uptimeMillis() - internalAt < 1500) return  // открыли другой экран Kino — это не уход
         if (!a.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("pip", true)) return
         if (svc?.mp?.isPlaying != true) return
         active = false; hide()

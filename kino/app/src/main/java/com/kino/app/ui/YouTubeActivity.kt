@@ -50,6 +50,12 @@ class YouTubeActivity : AppCompatActivity() {
     /** Ушли из Kino с открытым мини-плеером — видео продолжается в «картинке в картинке». */
     override fun onUserLeaveHint() { super.onUserLeaveHint(); MiniPlayer.onLeave(this) }
 
+    /** Переход внутри Kino — не «уход из приложения»: мини-плеер остаётся мини-плеером. */
+    @Suppress("DEPRECATION")
+    override fun startActivityForResult(intent: android.content.Intent, requestCode: Int, options: android.os.Bundle?) {
+        MiniPlayer.noteInternalNav(); super.startActivityForResult(intent, requestCode, options)
+    }
+
 
     private sealed class Cell {
         data class V(val v: YouTube.Vid) : Cell()

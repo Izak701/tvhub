@@ -111,7 +111,6 @@ sleep 12; key KEYCODE_BACK; shot 38_mini 6
 p1=$(adb shell dumpsys media_session | grep -m1 -o "position=[0-9]*"); sleep 10
 p2=$(adb shell dumpsys media_session | grep -m1 -o "position=[0-9]*"); shot 39_mini_10s 0
 adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; shot 39b_yt_phone 20
-adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml | tr '>' '\n' | grep -E 'Мини тест|Закрыть|VLCVideoLayout|SurfaceView|TextureView' | grep -o '\(text\|class\|content-desc\)="[^"]*"\|bounds="[^"]*"' | paste - - - - | head -12
 echo "мини-плеер: $p1 → $p2 (должно расти)"; adb logcat -d | grep -E "KinoMini|AndroidRuntime" | tail -20
 adb shell am force-stop $PKG
 adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
