@@ -169,7 +169,11 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     /** Идёт поиск серий — страницу не трогаем. */
     val scanning get() = loadWaiters.isNotEmpty()
 
-    private fun scan(done: (List<Ep>) -> Unit) {
+    private fun scan(done0: (List<Ep>) -> Unit) {
+        val done: (List<Ep>) -> Unit = { eps ->
+            android.util.Log.i("KinoEp", "scan: ${eps.size} серий, ${seasons.size} сезонов, кадр=${eps.firstOrNull()?.frame?.isNotEmpty()}, активная=${eps.firstOrNull { it.active }?.label}, кадров с отчётом=${frameReports.size}")
+            done0(eps)
+        }
         val w = web ?: return done(emptyList())
         w.evaluateJavascript(FIND_JS) { r ->
             val top = runCatching { JSONObject(org.json.JSONTokener(r).nextValue().toString()) }.getOrNull()

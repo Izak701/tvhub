@@ -1087,8 +1087,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** true — серия со страницы сайта переключается. */
     private fun navEpisode(forward: Boolean): Boolean {
-        val d = epDriver ?: return false
-        val ep = (if (forward) d.next() else d.prev()) ?: return false
+        val d = epDriver ?: run { android.util.Log.i("KinoEp", "nav: браузера серий нет"); return false }
+        val ep = (if (forward) d.next() else d.prev()) ?: run { android.util.Log.i("KinoEp", "nav: нет ${if (forward) "следующей" else "предыдущей"} (серий ${d.episodes.size})"); return false }
         runOnUiThread { playEpisode(ep) }
         return true
     }
