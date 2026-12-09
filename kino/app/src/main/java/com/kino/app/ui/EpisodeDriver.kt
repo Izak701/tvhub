@@ -152,7 +152,12 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     private fun open(url: String, then: () -> Unit) {
         val w = webView()
         w.onResume()  // после найденной ссылки браузер ставится на паузу — без этого второй раз «не нажимается»
-        if (loaded == url) { then(); return }
+        if (loaded == url) {
+            val prev = pageReady
+            // страница ещё грузится для другого (поиск серий) — выполним оба, а не только последнее
+            if (prev != null) pageReady = { prev(); then() } else then()
+            return
+        }
         loaded = url
         frameReports.clear()
         pageReady = then
@@ -185,17 +190,26 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     // ---------------- список серий ----------------
 
     /** Прочитать серии на странице текущей серии. */
-    fun load(done: (List<Ep>) -> Unit) {
+    /** Прочитать серии со страницы. force — искать заново, даже если уже искали (кнопка «Серии»). */
+    fun load(force: Boolean = false, done: (List<Ep>) -> Unit) {
         // уже нашли (фоновый поиск при открытии) — сразу, без повторной загрузки страницы
-        if (ready && readyPage == page) { done(episodes); return }
-        // идёт включение серии — не перезагружаем страницу у него из-под ног
-        if (busy && loadWaiters.isEmpty()) { h.postDelayed({ load(done) }, 1000); return }
+        if (!force && ready && readyPage == page) { done(episodes); return }
         loadWaiters += done
         if (loadWaiters.size > 1) return  // поиск уже идёт — дождёмся его
-        val flush = { eps: List<Ep> -> val w = loadWaiters.toList(); loadWaiters.clear(); w.forEach { it(eps) } }
-        h.postDelayed({ if (loadWaiters.isNotEmpty()) flush(episodes) }, 20_000) // страница так и не загрузилась
+        loadSeq++
+        val seq = loadSeq
+        h.postDelayed({ if (loadWaiters.isNotEmpty() && seq == loadSeq) flushLoad(episodes) }, 40_000) // страница так и не загрузилась
+        kickLoad(seq, force)
+    }
+    private var loadSeq = 0
+    private fun flushLoad(eps: List<Ep>) { val w = loadWaiters.toList(); loadWaiters.clear(); w.forEach { it(eps) } }
+    private fun kickLoad(seq: Int, force: Boolean) {
+        if (seq != loadSeq || loadWaiters.isEmpty()) return
+        // идёт включение серии/свежая ссылка — не перезагружаем страницу у него из-под ног, ждём
+        if (busy) { h.postDelayed({ kickLoad(seq, force) }, 1000); return }
         val pg = page
-        open(page) { scan { eps -> ready = true; readyPage = pg; flush(eps) } }
+        if (force && loaded == pg) frameReports.clear()
+        open(page) { scan { eps -> ready = true; readyPage = pg; if (seq == loadSeq) flushLoad(eps) } }
     }
     private val loadWaiters = mutableListOf<(List<Ep>) -> Unit>()
     /** Список серий уже прочитан с текущей страницы. */
@@ -246,6 +260,16 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 if (activeSeason != null && episodes.count { it.active } > 1)
                     episodes = episodes.map { if (it.active && it.season >= 0 && it.season != activeSeason) it.copy(active = false) else it }
             }.onFailure { episodes = emptyList(); seasons = emptyList() }
+    }
+
+    /** Серия из списка по названию видео («…Сезон 2, Серия 4»); null — списка нет или такой серии нет. */
+    fun byName(name: String): Ep? {
+        val t = com.kino.app.data.Repo.epTag(name) ?: return null
+        return episodes.firstOrNull { e ->
+            val sl = seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
+            val et = com.kino.app.data.Repo.epTag("$sl ${e.label}") ?: return@firstOrNull false
+            et == t || (et.substringAfter('e') == t.substringAfter('e') && (et.startsWith("s0e") || t.startsWith("s0e")))
+        }
     }
 
     /** Сверить «активную» серию с названием текущего видео («Сезон 2, Серия 4»): сайт мог пометить не ту. */
@@ -370,15 +394,18 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     private var jobUser = false
 
     private fun start(ep: Ep, user: Boolean, tries: Int = 0, done: (String?) -> Unit) {
-        if (busy && !user) {
-            if (jobUser || tries >= 20) { done(null); return }  // занято нажатой серией — фоновое не нужно
+        if ((busy || scanning) && !user) {
+            if ((busy && jobUser) || tries >= 30) { done(null); return }  // занято нажатой серией — фоновое не нужно
             h.postDelayed({ start(ep, false, tries + 1, done) }, 1500); return
         }
+        // «серия по названию» (свежая ссылка): к этому моменту список серий мог уже найтись — просим именно её,
+        // а не ту, что сайт включает по умолчанию
+        if (ep.index < 0) byName(ep.label)?.let { found -> return start(found, user, tries, done) }
         // отменяем идущее: фоновому сообщаем «нет», нажатое пользователем просто заменяется новым
         val old = jobDone.takeIf { busy && !jobUser }
         val my = ++gen
         jobDone = done; jobUser = user
-        waiting = null; pageReady = null
+        waiting = null
         old?.let { cb -> h.post { cb(null) } }
         android.util.Log.i("KinoEp", "job#$my ${if (user) "user" else "bg"} «${ep.label}» s=${ep.season} i=${ep.index} frame=${ep.frame.isNotEmpty()}")
         val end: (String?) -> Unit = { u -> android.util.Log.i("KinoEp", "job#$my result=${u ?: "null"} current=${my == gen}"); if (my == gen) { jobDone = null; done(u) } }

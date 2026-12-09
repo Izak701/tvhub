@@ -310,10 +310,16 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }
     }
 
-    private fun episodesMenu() {
-        val d = driver() ?: return
-        if (!d.ready) info("Ищу серии на странице…")
-        d.load { eps ->
+    private fun episodesMenu(force: Boolean = false) {
+        val d = driver() ?: run {
+            info(if (svc?.current()?.uri?.let { com.kino.app.player.YouTube.isYoutube(it) } == true) "У роликов YouTube серий нет"
+                 else "Серии есть только у видео, открытого со страницы сайта")
+            return
+        }
+        // список пуст (автопоиск не успел или не нашёл) — нажатие сразу ищет заново
+        val again = force || d.episodes.isEmpty()
+        if (again || !d.ready) info("Ищу серии на странице…")
+        d.load(force = again) { eps ->
             if (isFinishing) return@load
             val nx = d.next()
             if (eps.isEmpty() && nx != null) {
@@ -328,6 +334,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     .setPositiveButton("Открыть источник") { _, _ ->
                         startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", svc?.referer)); finish()
                     }
+                    .setNeutralButton("Искать ещё раз") { _, _ -> episodesMenu(force = true) }
                     .setNegativeButton("Закрыть", null).show()
                 return@load
             }
@@ -1106,7 +1113,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun updateEpButton() {
         val btn = epButton ?: return
         val d = epDriver
-        btn.visibility = if (d != null && (d.episodes.isNotEmpty() || d.next() != null)) View.VISIBLE else View.GONE
+        // кнопка видна всегда: нажатие ищет серии сразу (автопоиск мог не успеть)
+        btn.visibility = View.VISIBLE
+        btn.alpha = if (d != null && (d.episodes.isNotEmpty() || d.next() != null)) 1f else 0.6f
         updateNavButtons()
     }
 
@@ -1123,6 +1132,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val d = driver() ?: return
         d.load { eps ->
             if (isFinishing) return@load
+            // слабое устройство и серий нет — браузер не держим в памяти (кнопка «Серии» поищет заново)
+            if (eps.isEmpty() && d.next() == null && !d.busy && !com.kino.app.data.DeviceTier.strong(this) && epDriver === d) {
+                d.release(); epDriver = null; updateEpButton(); return@load
+            }
             d.alignActive(s.current()?.name)
             updateEpButton()
             // запомнить сериал для уведомлений о новых сериях
@@ -1203,19 +1216,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (freshBusy) { freshWaiting = done; return }
         freshBusy = true; freshWaiting = done
         val d = driver() ?: run { freshBusy = false; done(null); return }
-        // сайт с сериями на одной странице: просим именно эту серию, а не ту, что сайт включает по умолчанию
-        val tag = com.kino.app.data.Repo.epTag(name)
-        val ep = tag?.let { t -> d.episodes.firstOrNull { e ->
-            val sl = d.seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
-            com.kino.app.data.Repo.epTag("$sl ${e.label}")?.let { it == t || it.substringAfter('e') == t.substringAfter('e') && (it.startsWith("s0") || t.startsWith("s0")) } == true
-        } } ?: EpisodeDriver.Ep(-1, name, true, page)
+        // серию по названию driver подберёт сам, когда список серий найдётся (см. EpisodeDriver.start)
+        val ep = d.byName(name) ?: EpisodeDriver.Ep(-1, name, true, page)
         d.fetch(ep) { url ->
             freshBusy = false
             if (url != null) freshUrl = "$page|$name" to url
             // страница больше не нужна: останавливаем (иначе её видео играет вторым звуком);
             // слабое устройство — браузер совсем убираем из памяти
             // (если на странице нашлись серии — браузер оставляем, список нужен для переключения)
-            if (!com.kino.app.data.DeviceTier.strong(this) && !d.scanning && d.episodes.isEmpty() && d.next() == null) { d.release(); epDriver = null } else d.stopPage()
+            if (!com.kino.app.data.DeviceTier.strong(this) && !d.scanning && !epsAuto && d.episodes.isEmpty() && d.next() == null) { d.release(); epDriver = null } else d.stopPage()
             val cb = freshWaiting; freshWaiting = null
             cb?.invoke(url)
         }
@@ -1324,7 +1333,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         findViewById<View>(R.id.moreBtn).let { more ->
             val bar = more.parent as android.view.ViewGroup
             epButton = ImageButton(this, null, 0, R.style.CtrlBtn).apply {
-                setImageResource(R.drawable.ic_list); contentDescription = "Серии"; visibility = View.GONE
+                setImageResource(R.drawable.ic_list); contentDescription = "Серии"; visibility = View.VISIBLE; alpha = 0.6f
                 setOnClickListener { episodesMenu() }
             }
             bar.addView(epButton, bar.indexOfChild(more), android.widget.LinearLayout.LayoutParams(more.layoutParams as android.widget.LinearLayout.LayoutParams))

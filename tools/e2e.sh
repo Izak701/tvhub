@@ -80,6 +80,12 @@ for n in 2 3 4 5 6; do
   shot 35_series_next$n 25
   echo "после «дальше» №$n: $(grep -c "VLC" $OUT/mock.log) запросов плеера; последний: $(grep VLC $OUT/mock.log | tail -1)"
 done
+key KEYCODE_BACK KEYCODE_BACK; sleep 3
+echo "== 5d. Как из истории: старая ссылка не отвечает → свежая ссылка + автопоиск серий одновременно"
+adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/gone.mp4?tok=old' --esal names 'Тестовый сериал · Серия 3' --ei index 0 --es referer 'http://10.0.2.2:8000/series.html' --el startAt 0"
+shot 36_history_start 30
+adb shell input keyevent KEYCODE_MEDIA_NEXT
+shot 37_history_next 25
 adb logcat -d | grep -E "KinoEp" > $OUT/kinoep.txt
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
