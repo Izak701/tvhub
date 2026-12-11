@@ -76,7 +76,17 @@ class HomeFragment : Fragment(), Refreshable {
                 true
             }
         }
-        head.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(c.px(16f), c.px(6f), c.px(16f), c.px(4f)) })
+        // 🎤 справа в строке поиска — голосовой поиск
+        search.setPadding(c.px(16f), c.px(12f), c.px(52f), c.px(12f))
+        val searchBox = FrameLayout(c)
+        searchBox.addView(search, FrameLayout.LayoutParams(-1, -2))
+        searchBox.addView(ImageView(c).apply {
+            setImageResource(R.drawable.ic_mic); setColorFilter(Color.WHITE); contentDescription = "Голосовой поиск"
+            setPadding(c.px(10f), c.px(10f), c.px(10f), c.px(10f))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x1FFFFFFF) }
+            setOnClickListener { HomeActions.voice(requireActivity()) { q -> search.setText(q); HomeActions.searchOnSites(requireActivity(), q) } }
+        }, FrameLayout.LayoutParams(c.px(40f), c.px(40f), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = c.px(6f) })
+        head.addView(searchBox, LinearLayout.LayoutParams(-1, -2).apply { setMargins(c.px(16f), c.px(6f), c.px(16f), c.px(4f)) })
 
         heroBox = FrameLayout(c)
         head.addView(heroBox, LinearLayout.LayoutParams(-1, -2))

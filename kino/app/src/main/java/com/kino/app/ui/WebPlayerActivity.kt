@@ -508,21 +508,34 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
         lastVk = id
         web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){try{v.pause()}catch(e){}})", null)
         val page = "https://vkvideo.ru/video$id"
-        // название — из ссылки, по которой нажали (или из заголовка страницы)
-        web.evaluateJavascript("""(function(){var a=document.querySelector('a[href*="video$id"][aria-label],a[href*="video$id"][title]');
-            return (a&&(a.getAttribute('aria-label')||a.title))||document.title||''})()""") { raw ->
-            val t = runCatching { org.json.JSONArray("[$raw]").optString(0) }.getOrDefault("")
-                .replace(Regex("""\s*[|—-]\s*(VK|ВК)\s*(Видео|Video)?\s*$""", RegexOption.IGNORE_CASE), "").trim()
-                .ifBlank { "ВК Видео" }
-            PlayerActivity.open(this, listOf(page), listOf(t), 0, referer = page)
-            web.postDelayed({
-                vkQuietUntil = System.currentTimeMillis() + 3000
-                if (Regex("""(video|clip)-?\d+_\d+""").containsMatchIn(web.url.orEmpty()) && web.canGoBack()) web.goBack()
-                lastVk = ""
-            }, 1500)
+        // ссылки на видео просим у сайта прямо со страницы (её куки и защита) — так же, как делает сам ВК
+        var opened = false
+        fun open() {
+            if (opened) return
+            opened = true; vkReady.remove(id)
+            web.evaluateJavascript("""(function(){var a=document.querySelector('a[href*="video$id"][aria-label],a[href*="video$id"][title]');
+                return (a&&(a.getAttribute('aria-label')||a.title))||document.title||''})()""") { raw ->
+                val t = runCatching { org.json.JSONArray("[$raw]").optString(0) }.getOrDefault("")
+                    .replace(Regex("""\s*[|—-]\s*(VK|ВК)\s*(Видео|Video)?\s*$""", RegexOption.IGNORE_CASE), "").trim()
+                    .ifBlank { "ВК Видео" }
+                PlayerActivity.open(this, listOf(page), listOf(t), 0, referer = page)
+                web.postDelayed({
+                    vkQuietUntil = System.currentTimeMillis() + 3000
+                    if (Regex("""(video|clip)-?\d+_\d+""").containsMatchIn(web.url.orEmpty()) && web.canGoBack()) web.goBack()
+                    lastVk = ""
+                }, 1500)
+            }
         }
+        vkReady[id] = { open() }
+        web.evaluateJavascript("""(function(){try{fetch('/al_video.php?act=show',{method:'POST',credentials:'include',
+            headers:{'X-Requested-With':'XMLHttpRequest','Content-Type':'application/x-www-form-urlencoded'},
+            body:'act=show&al=1&video=$id'}).then(function(r){return r.text()})
+            .then(function(t){KinoApp.vkData('$id',t)}).catch(function(e){KinoApp.vkData('$id','')})}catch(e){KinoApp.vkData('$id','')}})()""", null)
+        web.postDelayed({ open() }, 3000)   // сайт не ответил — плеер попробует сам
         return true
     }
+
+    private val vkReady = HashMap<String, () -> Unit>()
 
     /** не переносить видео в плеер Kino (он уже не справился с этим сайтом) */
     private var stayOnSite = false
@@ -791,6 +804,13 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
     }
 
     inner class Bridge {
+        /** Ответ ВК Видео, полученный самой страницей (см. vkHandoff). */
+        @JavascriptInterface fun vkData(id: String, body: String) {
+            val n = com.kino.app.player.VkVideo.putFromPage(id, body)
+            android.util.Log.i("KinoVK", "page data $id: ${body.length} bytes, qualities=$n")
+            runOnUiThread { vkReady[id]?.invoke() }
+        }
+
         /** Скрипт во вложенном окне нашёл плейлист: адрес и окно-плеер, откуда его просили. */
         @JavascriptInterface fun stream(url: String, frame: String) {
             if (!url.startsWith("http")) return

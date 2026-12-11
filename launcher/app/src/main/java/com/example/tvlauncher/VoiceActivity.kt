@@ -37,26 +37,47 @@ class VoiceActivity : Activity() {
             text = L.t("📱 Ищу телефон…"); textSize = 22f; setTextColor(0xFFFFFFFF.toInt())
             setPadding((28 * d).toInt(), (24 * d).toInt(), (28 * d).toInt(), (12 * d).toInt())
         }
+        val ui = android.os.Handler(android.os.Looper.getMainLooper())
         var ask: VoiceAsk? = null
+        var heard = ""
         var done = false
         val dlg = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(L.t("Скажите: «открой YouTube» или название фильма")).setView(tv)
+            .setPositiveButton(L.t("Готово"), null)
             .setNegativeButton(L.t("Отмена"), null)
             .setNeutralButton(L.t("Микрофон…"), null)
             .create()
-        dlg.setOnDismissListener { if (!done) { ask?.cancel(); finish() } }
+        fun accept(t: String) {
+            if (done) return
+            done = true; ui.removeCallbacksAndMessages(null); ask?.cancel()
+            runCatching { dlg.dismiss() }
+            if (t.isNotBlank()) handle(t.trim())
+            finish()
+        }
+        val settle = Runnable { if (heard.isNotBlank()) accept(heard) }
+        dlg.setOnDismissListener { if (!done) { done = true; ui.removeCallbacksAndMessages(null); ask?.cancel(); finish() } }
         dlg.show()
+        val ok = dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+        ok?.isEnabled = false
+        ok?.setOnClickListener { accept(heard) }
         dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
-            done = true; ask?.cancel(); dlg.dismiss(); chooseMic(this) { start() }
+            done = true; ui.removeCallbacksAndMessages(null); ask?.cancel(); dlg.dismiss(); chooseMic(this) { start() }
         }
         ask = VoiceAsk(this,
             onListening = { phone -> tv.text = L.t("🎤 Говорите в телефон") + "\n«$phone»" },
-            onPartial = { t -> tv.text = "🎤 $t" },
-            onText = { t -> done = true; runCatching { dlg.dismiss() }; handle(t); finish() },
+            onPartial = { t ->
+                heard = t; tv.text = "🎤 $t"
+                ok?.isEnabled = true; ok?.requestFocus()
+                ui.removeCallbacks(settle); ui.postDelayed(settle, 2000)
+            },
+            onText = { t -> accept(t.ifBlank { heard }) },
             onFail = { why ->
-                done = true; runCatching { dlg.dismiss() }
-                Toast.makeText(this, L.t(why), Toast.LENGTH_LONG).show()
-                if (why.startsWith("Телефон не найден")) local() else finish()
+                if (heard.isNotBlank()) accept(heard)
+                else if (!done) {
+                    done = true; runCatching { dlg.dismiss() }
+                    Toast.makeText(this, L.t(why), Toast.LENGTH_LONG).show()
+                    if (why.startsWith("Телефон не найден")) local() else finish()
+                }
             }).start()
     }
 

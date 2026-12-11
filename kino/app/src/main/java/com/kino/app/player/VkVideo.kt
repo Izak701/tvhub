@@ -25,8 +25,20 @@ object VkVideo {
 
     class Error(msg: String) : Exception(msg)
 
+    /** Ответ сайта, полученный прямо со страницы ВК в браузере Kino (те же куки и защита, что у самого сайта). */
+    private val fromPage = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<PlaybackService.Quality>>>()
+
+    /** Браузер Kino прислал ответ al_video.php — разобрать и запомнить. @return сколько качеств нашлось */
+    fun putFromPage(id: String, body: String): Int {
+        val p = runCatching { parse(body) }.getOrNull() ?: return 0
+        val q = build(p)
+        if (q.isNotEmpty()) fromPage[id] = System.currentTimeMillis() to q
+        return q.size
+    }
+
     fun qualities(url: String): List<PlaybackService.Quality> {
         val id = videoId(url) ?: throw Error("не ссылка на ролик")
+        fromPage[id]?.takeIf { System.currentTimeMillis() - it.first < 20 * 60_000 }?.let { return it.second }
         var last: Throwable? = null
         for (host in listOf("vkvideo.ru", "vk.com")) {
             val p = runCatching { params(host, id) }.onFailure { last = it }.getOrNull() ?: continue
@@ -55,23 +67,36 @@ object VkVideo {
         cookies(host).takeIf { it.isNotBlank() }?.let { c.setRequestProperty("Cookie", it) }
         c.outputStream.use { it.write("act=show&al=1&video=$id".toByteArray()) }
         val cs = c.contentType?.substringAfter("charset=", "")?.trim()?.ifBlank { null } ?: "UTF-8"
+        val code = c.responseCode
+        if (code !in 200..299) throw Error("сайт ответил $code")
         val body = c.inputStream.use { String(it.readBytes(), runCatching { charset(cs) }.getOrDefault(Charsets.UTF_8)) }
-        val json = JSONObject(body.substring(body.indexOf('{').coerceAtLeast(0)))
+        return parse(body)
+    }
+
+    private fun parse(body: String): JSONObject {
+        val start = body.indexOf('{')
+        if (start < 0) throw Error("непонятный ответ сайта: " + body.take(60).replace(Regex("\\s+"), " "))
+        val json = JSONObject(body.substring(start))
         val payload = json.optJSONArray("payload")
         when (payload?.opt(0)?.toString()) {
             "3" -> throw Error("войдите в ВК в браузере Kino — ролик доступен только после входа")
             "8" -> throw Error(payload.optJSONArray(1)?.optString(0)?.replace(Regex("<[^>]+>"), "")?.take(120) ?: "ролик недоступен")
         }
-        return find(json) ?: throw Error("ролик недоступен (удалён, закрыт или трансляция)")
+        return find(json) ?: throw Error("ролик недоступен (удалён, закрыт или трансляция; код ${payload?.opt(0)})")
     }
 
     /** Ищем объект с ссылками на видео (player.params[0]) в любом месте ответа. */
-    private fun find(v: Any?): JSONObject? = when (v) {
+    private val streamKey = Regex("""^(?:(?:url|cache)\d+|hls|hls_ondemand|dash_sep|dash_ondemand)$""")
+
+    private fun find(v: Any?, depth: Int = 0): JSONObject? = if (depth > 12) null else when (v) {
         is JSONObject -> {
-            if (v.keys().asSequence().any { (it.startsWith("url") && it.drop(3).toIntOrNull() != null) || it == "hls" }) v
-            else v.keys().asSequence().firstNotNullOfOrNull { find(v.opt(it)) }
+            if (v.keys().asSequence().any { streamKey.matches(it) && v.optString(it).let { s -> s.startsWith("http") || s.startsWith("//") } }) v
+            else v.keys().asSequence().firstNotNullOfOrNull { find(v.opt(it), depth + 1) }
         }
-        is JSONArray -> (0 until v.length()).firstNotNullOfOrNull { find(v.opt(it)) }
+        is JSONArray -> (0 until v.length()).firstNotNullOfOrNull { find(v.opt(it), depth + 1) }
+        // часть ответа ВК присылает JSON строкой
+        is String -> if (v.length > 20 && (v.startsWith("{") || v.startsWith("[")) && v.contains("url"))
+            runCatching { find(if (v.startsWith("{")) JSONObject(v) else JSONArray(v), depth + 1) }.getOrNull() else null
         else -> null
     }
 
@@ -85,7 +110,8 @@ object VkVideo {
         }.toMap().toSortedMap(compareByDescending { it })
         val out = ArrayList<PlaybackService.Quality>()
         mp4.forEach { (h, u) -> out += PlaybackService.Quality("${h}p", u, height = h) }
-        p.optString("hls").takeIf { it.startsWith("http") || it.startsWith("//") }?.let { out += PlaybackService.Quality("Авто (HLS)", abs(it)) }
+        (p.optString("hls").ifBlank { p.optString("hls_ondemand") }).takeIf { it.startsWith("http") || it.startsWith("//") }
+            ?.let { out += PlaybackService.Quality("Авто (HLS)", abs(it)) }
         return out
     }
 

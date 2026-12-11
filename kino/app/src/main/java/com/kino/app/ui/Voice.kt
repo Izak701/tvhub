@@ -45,22 +45,45 @@ object Voice {
     private fun remote(a: Activity, prompt: String, done: (String) -> Unit) {
         val d = a.resources.displayMetrics.density
         val tv = TextView(a).apply { text = "📱 Ищу телефон…"; textSize = 20f; setPadding((24 * d).toInt(), (20 * d).toInt(), (24 * d).toInt(), (8 * d).toInt()) }
+        val ui = android.os.Handler(android.os.Looper.getMainLooper())
         var ask: com.kino.app.data.VoiceAsk? = null
-        val dlg = MaterialAlertDialogBuilder(a).setTitle(prompt).setView(tv)
-            .setNegativeButton("Отмена") { _, _ -> ask?.cancel() }
-            .setNeutralButton("Микрофон…") { _, _ -> ask?.cancel(); chooseMic(a) }
-            .setOnCancelListener { ask?.cancel() }
+        var heard = ""          // последнее, что услышал телефон
+        var finished = false
+        lateinit var dlg: androidx.appcompat.app.AlertDialog
+        fun accept(t: String) {
+            if (finished) return
+            finished = true; ui.removeCallbacksAndMessages(null); ask?.cancel()
+            runCatching { dlg.dismiss() }
+            if (!a.isFinishing && t.isNotBlank()) done(t.trim())
+        }
+        // фраза не меняется 2 секунды — считаем, что договорили (на случай, если телефон не завершил сам)
+        val settle = Runnable { if (heard.isNotBlank()) accept(heard) }
+        dlg = MaterialAlertDialogBuilder(a).setTitle(prompt).setView(tv)
+            .setPositiveButton("Готово", null)
+            .setNegativeButton("Отмена") { _, _ -> finished = true; ui.removeCallbacksAndMessages(null); ask?.cancel() }
+            .setNeutralButton("Микрофон…") { _, _ -> finished = true; ui.removeCallbacksAndMessages(null); ask?.cancel(); chooseMic(a) }
+            .setOnCancelListener { finished = true; ui.removeCallbacksAndMessages(null); ask?.cancel() }
             .show()
+        val ok = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+        ok?.isEnabled = false
+        ok?.setOnClickListener { accept(heard) }
         ask = com.kino.app.data.VoiceAsk(a,
             onListening = { phone -> tv.text = "🎤 Говорите в телефон\n«$phone»" },
-            onPartial = { t -> tv.text = "🎤 $t" },
-            onText = { t -> runCatching { dlg.dismiss() }; if (!a.isFinishing) done(t) },
+            onPartial = { t ->
+                heard = t; tv.text = "🎤 $t"
+                ok?.isEnabled = true; ok?.requestFocus()
+                ui.removeCallbacks(settle); ui.postDelayed(settle, 2000)
+            },
+            onText = { t -> accept(t.ifBlank { heard }) },
             onFail = { why ->
-                runCatching { dlg.dismiss() }
-                if (!a.isFinishing) {
-                    android.widget.Toast.makeText(a, why, android.widget.Toast.LENGTH_LONG).show()
-                    // телефона нет в сети — пробуем встроенный (микрофон пульта); «не расслышал» — не переключаем
-                    if (why.startsWith("Телефон не найден")) local(a, prompt, done)
+                if (heard.isNotBlank()) accept(heard)   // что-то уже услышали — ищем это
+                else if (!finished) {
+                    finished = true; runCatching { dlg.dismiss() }
+                    if (!a.isFinishing) {
+                        android.widget.Toast.makeText(a, why, android.widget.Toast.LENGTH_LONG).show()
+                        // телефона нет в сети — пробуем встроенный (микрофон пульта); «не расслышал» — не переключаем
+                        if (why.startsWith("Телефон не найден")) local(a, prompt, done)
+                    }
                 }
             }).start()
     }

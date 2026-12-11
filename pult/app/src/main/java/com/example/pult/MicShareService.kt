@@ -63,7 +63,17 @@ class MicShareService : Service() {
     private var pipeRead: android.os.ParcelFileDescriptor? = null
     private var pipeQueue: java.util.concurrent.ArrayBlockingQueue<ByteArray>? = null
     private var pipeThread: Thread? = null
-    private val voiceTimeout = Runnable { voiceErr("Не расслышал — попробуйте ещё раз") }
+    private var voiceHeard = ""
+    // время вышло: что успели услышать — отправляем, иначе «не расслышал»
+    private val voiceTimeout = Runnable { voiceDone() }
+    // фраза не менялась 1,5 с — договорили (распознавание с нашим звуком само не всегда завершается)
+    private val voiceSettle = Runnable { voiceDone() }
+
+    private fun voiceDone() {
+        if (voiceId == null) return
+        if (voiceHeard.isNotBlank()) { voiceSend(RemoteMic.VOICE_TXT, voiceHeard); stopVoice() }
+        else voiceErr("Не расслышал — попробуйте ещё раз")
+    }
 
     private fun voiceSend(tag: String, text: String) {
         val id = voiceId ?: return; val to = voiceTo ?: return
@@ -75,7 +85,7 @@ class MicShareService : Service() {
     private fun voice(id: String, from: java.net.InetSocketAddress) {
         if (id == voiceId) { sender?.reply(from, "${RemoteMic.VOICE_ACK}|$id|${RemoteMic.deviceName()}"); return }  // повтор запроса
         stopVoice()
-        voiceId = id; voiceTo = from
+        voiceId = id; voiceTo = from; voiceHeard = ""
         val s = sender ?: return
         if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) { voiceErr("На телефоне нет распознавания речи (Google)"); return }
         val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -123,14 +133,17 @@ class MicShareService : Service() {
             override fun onEvent(t: Int, b: android.os.Bundle?) {}
             override fun onPartialResults(b: android.os.Bundle?) {
                 b?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
-                    ?.let { voiceSend(RemoteMic.VOICE_PART, it) }
+                    ?.let { voiceHeard = it; voiceSend(RemoteMic.VOICE_PART, it)
+                        main.removeCallbacks(voiceSettle); main.postDelayed(voiceSettle, 1500) }
             }
             override fun onResults(b: android.os.Bundle?) {
                 val t = b?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                    ?.ifBlank { null } ?: voiceHeard.ifBlank { null }
                 if (t.isNullOrBlank()) voiceErr("Не расслышал — попробуйте ещё раз")
                 else { voiceSend(RemoteMic.VOICE_TXT, t); stopVoice() }
             }
             override fun onError(code: Int) {
+                if (voiceHeard.isNotBlank()) { voiceDone(); return }
                 voiceErr(when (code) {
                     android.speech.SpeechRecognizer.ERROR_NO_MATCH, android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не расслышал — попробуйте ещё раз"
                     android.speech.SpeechRecognizer.ERROR_NETWORK, android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет интернета на телефоне"
@@ -151,7 +164,7 @@ class MicShareService : Service() {
     }
 
     private fun stopVoice() {
-        main.removeCallbacks(voiceTimeout)
+        main.removeCallbacks(voiceTimeout); main.removeCallbacks(voiceSettle); voiceHeard = ""
         sender?.tap = null
         pipeQueue?.offer(ByteArray(0)); pipeQueue = null; pipeThread = null
         recognizer?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }; recognizer = null
