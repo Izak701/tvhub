@@ -316,7 +316,10 @@ class PlaybackService : Service() {
         if (ref.isNotBlank() && !viaProxy) media.addOption(":http-referrer=$ref")
         if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
         q?.audio?.let { a -> media.addOption(":input-slave=" + if (ytChunk(a)) StreamProxy.wrapYoutube(a) else a) }
-        if (startMs > 0) media.addOption(":start-time=${startMs / 1000.0}")
+        // продолжение: стартуем с начала и, как только поток пошёл, перематываем сами и проверяем,
+        // что действительно оказались на нужном месте (":start-time" многие потоки игнорируют или на нём виснут)
+        if (startMs > 0 && startFallback == it.uri) media.addOption(":start-time=${startMs / 1000.0}")
+        resumeTries = 0
         startedAt = startMs
         pendingStart = startMs
         noSaveUntil = if (startMs > 0) System.currentTimeMillis() + 60_000 else 0L
@@ -628,15 +631,49 @@ class PlaybackService : Service() {
         listener?.onVlcEvent(ev)
     }
 
-    /** Поток начал играть: если он проигнорировал стартовую позицию — перематываем сами. */
+    private var resumeTries = 0
+    private var startFallback: String? = null   // ролик, где перемотка не берётся — тогда стартуем сразу с места
+
+    /** Поток начал играть — перемотать на место продолжения и убедиться, что попали. */
     private fun applyPendingStart() {
         val target = pendingStart
-        if (target <= 0 || durationMs <= 0) return
+        if (target <= 0 || durationMs <= 0 || mp.time <= 0) return
         pendingStart = 0
-        val now = mp.time
-        if (kotlin.math.abs(now - target) > 4000 && target < durationMs - 5000) mp.setTime(target)
-        noSaveUntil = System.currentTimeMillis() + 2500
+        if (target >= durationMs - 5000) { noSaveUntil = 0; return }
+        resumeSeek(target)
     }
+
+    private fun resumeSeek(target: Long) {
+        val uri = current()?.uri
+        noSaveUntil = System.currentTimeMillis() + 60_000
+        if (kotlin.math.abs(mp.time - target) > 3000) { seekTarget = target; seekAt = System.currentTimeMillis(); mp.setTime(target) }
+        handler.postDelayed({
+            if (current()?.uri != uri || startedAt != target) return@postDelayed   // уже другое видео или «Сначала»
+            val now = mp.time
+            if (now >= target - 3000 && now <= target + 20_000) {          // на месте
+                noSaveUntil = System.currentTimeMillis() + 2500; resumeTries = 0
+                updateSession()
+                return@postDelayed
+            }
+            resumeTries++
+            android.util.Log.w("KinoYT", "resume seek missed: at=$now want=$target try=$resumeTries")
+            when {
+                resumeTries < 5 -> resumeSeek(target)                       // ещё раз
+                resumeTries == 5 && uri != null && startFallback != uri -> { // перемотка не берётся — открыть сразу с места
+                    startFallback = uri; startMedia(current()!!, target)
+                }
+                else -> { noSaveUntil = 0; listener?.onInfo("Не удалось перейти на ${fmtMs(target)} — перемотайте вручную") }
+            }
+        }, 1800)
+    }
+
+    /** «Продолжить с …» в вопросе: проверить, что стоим на этом месте (если нет — перемотать и проверить ещё раз). */
+    fun ensureResume(at: Long) {
+        startedAt = at; resumeTries = 0
+        if (durationMs > 0 && mp.time > 0) { pendingStart = 0; resumeSeek(at) } else pendingStart = at
+    }
+
+    private fun fmtMs(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 
     /** «Сначала» в вопросе о продолжении. */
     fun restartFromBeginning() {

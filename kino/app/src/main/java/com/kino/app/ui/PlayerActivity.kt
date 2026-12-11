@@ -342,7 +342,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val d = MaterialAlertDialogBuilder(this)
             .setTitle("Продолжить просмотр?")
             .setMessage("Вы остановились на ${fmt(at)}")
-            .setPositiveButton("Продолжить с ${fmt(at)}", null)
+            .setPositiveButton("Продолжить с ${fmt(at)}") { _, _ -> s.ensureResume(at) }
             .setNegativeButton("Сначала") { _, _ -> s.restartFromBeginning(); onStateChanged() }
             .show()
         d.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.requestFocus()
