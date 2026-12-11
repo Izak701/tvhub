@@ -438,7 +438,13 @@ class PlaybackService : Service() {
         val u = current()?.uri ?: return@Runnable
         if (!YouTube.isYoutube(u) || !prefs().getBoolean("yt_history", true)) return@Runnable
         val id = Repo.bare(u).removePrefix("youtube:").takeIf { it.length == 11 } ?: return@Runnable
-        Thread { runCatching { if (YtAccount.signedIn()) YtAccount.markWatched(id) } }.start()
+        Thread {
+            if (!YtAccount.signedIn()) return@Thread
+            runCatching { YtAccount.markWatched(id) }.onFailure { e ->
+                android.util.Log.w("KinoYT", "history failed", e)
+                handler.post { listener?.onInfo("История YouTube: не записалось — ${e.message}") }
+            }
+        }.start()
     }
 
     // ---------------- видео «стоит»: картинки нет, время не идёт ----------------

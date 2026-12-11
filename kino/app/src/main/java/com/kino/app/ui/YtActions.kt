@@ -45,7 +45,8 @@ class YtActions(private val a: Activity, private val v: YouTube.Vid) {
         (if (r == 1) like else if (r == -1) dislike else null)?.let { YtSheet.pop(it, true) }
         val id = YouTube.videoId(v.url) ?: return
         if (!YtAccount.signedIn()) return
-        Thread { runCatching { YtAccount.rate(id, when (r) { 1 -> "like"; -1 -> "dislike"; else -> "removelike" }) } }.start()
+        Thread { runCatching { YtAccount.rate(id, when (r) { 1 -> "like"; -1 -> "dislike"; else -> "removelike" }) }
+            .onFailure { e -> android.util.Log.w("KinoYT", "rate failed", e); fail("Отметка не сохранилась в YouTube: ${e.message}") } }.start()
     }
 
     /** 🔖: «Смотреть позже» и подсказка «Изменить» (долгое нажатие — сразу «Сохранить в…»). */
@@ -54,6 +55,11 @@ class YtActions(private val a: Activity, private val v: YouTube.Vid) {
         if (was && !YtStore.isLater(a, v.url)) { YtSave.show(a, v); return }   // лежит в своём плейлисте — выбрать, откуда убрать
         val now = YtStore.toggleLater(a, v)
         paint()
+        // и в «Смотреть позже» аккаунта YouTube
+        YouTube.videoId(v.url)?.takeIf { YtAccount.signedIn() }?.let { id ->
+            Thread { runCatching { YtAccount.watchLater(id, now) }
+                .onFailure { e -> android.util.Log.w("KinoYT", "later failed", e); fail("«Смотреть позже» не сохранилось в YouTube: ${e.message}") } }.start()
+        }
         save?.let { if (now) YtSheet.pop(it, true) }
         val root = a.findViewById<android.view.View>(android.R.id.content)
         Snackbar.make(root, if (now) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»", Snackbar.LENGTH_LONG)
@@ -72,6 +78,8 @@ class YtActions(private val a: Activity, private val v: YouTube.Vid) {
             }
         }.start()
     }
+
+    private fun fail(msg: String) = a.runOnUiThread { if (!a.isFinishing) android.widget.Toast.makeText(a, msg, android.widget.Toast.LENGTH_LONG).show() }
 
     companion object {
         const val RED = 0xFFFF0033.toInt()

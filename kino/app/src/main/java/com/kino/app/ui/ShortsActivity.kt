@@ -370,7 +370,7 @@ class ShortsActivity : AppCompatActivity() {
         YtStore.setRating(this, u, if (on) 1 else 0)
         paintSide()
         if (on) YtSheet.pop(likeV, true)
-        if (YtAccount.signedIn()) YouTube.videoId(u)?.let { id -> Thread { runCatching { YtAccount.rate(id, if (on) "like" else "removelike") } }.start() }
+        if (YtAccount.signedIn()) YouTube.videoId(u)?.let { id -> Thread { runCatching { YtAccount.rate(id, if (on) "like" else "removelike") }.onFailure { e -> ui.post { toast("Отметка не сохранилась в YouTube: ${e.message}") } } }.start() }
     }
 
     private fun curVidS(): YouTube.Vid? {
@@ -384,6 +384,8 @@ class ShortsActivity : AppCompatActivity() {
         val v = curVidS() ?: return
         val now = YtStore.toggleLater(this, v)
         paintSide()
+        YouTube.videoId(v.url)?.takeIf { YtAccount.signedIn() }?.let { id ->
+            Thread { runCatching { YtAccount.watchLater(id, now) }.onFailure { e -> ui.post { toast("«Смотреть позже» не сохранилось в YouTube: ${e.message}") } } }.start() }
         if (now) YtSheet.pop(saveV, true)
         toast(if (now) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
     }

@@ -27,8 +27,11 @@ object YtAccount {
     internal fun auth(): String? {
         val sid = cookie("SAPISID") ?: cookie("__Secure-3PAPISID") ?: return null
         val t = System.currentTimeMillis() / 1000
-        val h = MessageDigest.getInstance("SHA-1").digest("$t $sid $ORIGIN".toByteArray()).joinToString("") { "%02x".format(it) }
-        return "SAPISIDHASH ${t}_$h"
+        fun h(v: String) = "${t}_" + MessageDigest.getInstance("SHA-1").digest("$t $v $ORIGIN".toByteArray()).joinToString("") { "%02x".format(it) }
+        // как сейчас подписывает сам youtube.com: без 1P/3P-подписей часть действий (лайк, история) молча не засчитывается
+        return listOfNotNull("SAPISIDHASH " + h(sid),
+            cookie("__Secure-1PAPISID")?.let { "SAPISID1PHASH " + h(it) },
+            cookie("__Secure-3PAPISID")?.let { "SAPISID3PHASH " + h(it) }).joinToString(" ")
     }
 
     private fun call(endpoint: String, body: JSONObject): JSONObject =
@@ -146,7 +149,16 @@ object YtAccount {
     }
 
     fun rate(videoId: String, kind: String) {
-        call("like/$kind", JSONObject().put("target", JSONObject().put("videoId", videoId)))
+        val r = call("like/$kind", JSONObject().put("target", JSONObject().put("videoId", videoId)))
+        android.util.Log.i("KinoYT", "rate $kind $videoId → " + r.toString().take(200))
+    }
+
+    /** «Смотреть позже» в аккаунте YouTube (плейлист WL): добавить или убрать. */
+    fun watchLater(videoId: String, add: Boolean) {
+        val a = if (add) JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", videoId)
+            else JSONObject().put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID").put("removedVideoId", videoId)
+        val r = call("browse/edit_playlist", JSONObject().put("playlistId", "WL").put("actions", JSONArray().put(a)))
+        if (r.optString("status").let { it.isNotBlank() && it != "STATUS_SUCCEEDED" }) error("YouTube: ${r.optString("status")}")
     }
 
     /**
@@ -156,7 +168,8 @@ object YtAccount {
     fun markWatched(videoId: String) {
         val pr = call("player", JSONObject().put("videoId", videoId))
         val base = pr.optJSONObject("playbackTracking")?.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl")
-            ?.takeIf { it.startsWith("http") } ?: return
+            ?.takeIf { it.startsWith("http") }
+            ?: error("нет адреса истории (" + pr.optJSONObject("playabilityStatus")?.optString("status") + ")")
         val abc = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
         val rnd = java.security.SecureRandom()
         val cpn = (1..16).map { abc[rnd.nextInt(abc.length)] }.joinToString("")
@@ -166,7 +179,10 @@ object YtAccount {
         auth()?.let { c.setRequestProperty("Authorization", it) }
         c.setRequestProperty("X-Goog-AuthUser", "0")
         c.setRequestProperty("Origin", ORIGIN)
-        c.responseCode; c.disconnect()
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+        val code = c.responseCode; c.disconnect()
+        android.util.Log.i("KinoYT", "history $videoId → $code")
+        if (code >= 400) error("YouTube ответил $code")
     }
 
     /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */
