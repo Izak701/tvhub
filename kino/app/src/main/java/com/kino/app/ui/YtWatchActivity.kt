@@ -716,9 +716,11 @@ class YtWatchActivity : AppCompatActivity() {
     }
 
     private fun bindCard(v: View, it: YouTube.Vid) {
-        ImageLoader.load(v.findViewWithTag("thumb"), it.thumb)
+        // обложку и аватар ищем по позиции, не по tag: ImageLoader пишет в tag URL, и при переиспользовании карточки tag "thumb"/"av" уже не найти
+        val col = v as ViewGroup
+        ImageLoader.load((col.getChildAt(0) as ViewGroup).getChildAt(0) as ImageView, it.thumb)
         (v.findViewWithTag<TextView>("dur")).apply { text = if (it.duration > 0) fmt(it.duration * 1000) else ""; visibility = if (it.duration > 0) View.VISIBLE else View.GONE }
-        val av = v.findViewWithTag<ImageView>("av"); av.setImageDrawable(null); if (it.avatar != null) ImageLoader.load(av, it.avatar)
+        val av = (col.getChildAt(1) as ViewGroup).getChildAt(0) as ImageView; av.setImageDrawable(null); if (it.avatar != null) ImageLoader.load(av, it.avatar)
         v.findViewWithTag<TextView>("title").text = it.title
         v.findViewWithTag<TextView>("sub").text = listOf(it.channel, if (it.views > 0) Num.short(it.views) + " просмотров" else "", it.dateText).filter { s -> s.isNotBlank() }.joinToString(" · ")
         v.setOnClickListener { _ -> playVid(it) }
