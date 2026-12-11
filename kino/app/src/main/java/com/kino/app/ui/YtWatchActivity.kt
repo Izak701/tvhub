@@ -129,6 +129,7 @@ class YtWatchActivity : AppCompatActivity() {
             s.mp.attachViews(video, null, false, false)
             s.mp.setVideoTrackEnabled(true)
             s.mp.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+            video.post { runCatching { s.mp.updateVideoSurfaces() } }   // как в мини-плеере: размер по этому окну
             applyPending(s)
             if (s.items.isEmpty()) { finish(); return }
             paintPlay(); tick(); refreshIfChanged()
