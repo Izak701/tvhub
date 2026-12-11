@@ -305,6 +305,7 @@ class YtWatchActivity : AppCompatActivity() {
         fullTitle.text = info?.name ?: c?.name.orEmpty()
         fullChan.text = info?.uploaderName?.let { "@$it" }.orEmpty()
         related.firstOrNull()?.let { ImageLoader.load(moreThumb, it.thumb) }
+        if (full) curVid()?.let { v -> YtActions(this, v).bind(fLike, fDislike, fSave) }
     }
 
     /** Свайп вниз / «Назад» — мини-плеер внизу, можно листать Kino. */
@@ -363,6 +364,9 @@ class YtWatchActivity : AppCompatActivity() {
     private lateinit var fullActions: LinearLayout
     private lateinit var fullBtn: ImageButton
     private lateinit var moreThumb: ImageView
+    private lateinit var fLike: ImageButton
+    private lateinit var fDislike: ImageButton
+    private lateinit var fSave: ImageButton
 
     private fun buildControls() {
         controls = FrameLayout(this).apply { setBackgroundColor(0x4D000000); visibility = View.GONE }
@@ -419,10 +423,13 @@ class YtWatchActivity : AppCompatActivity() {
         val group = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(6f), 0, px(6f), 0)
             background = GradientDrawable().apply { setColor(0x4D000000); cornerRadius = px(24f).toFloat() } }
         fun act(ic: Int, d: String, flip: Boolean = false, click: () -> Unit) = icon(ic, 46f, click).apply { contentDescription = d; if (flip) { rotation = 180f; scaleX = -1f } }
-        group.addView(act(R.drawable.ic_yt_like, "Нравится") { rate("like", "Отмечено: нравится") }, LinearLayout.LayoutParams(px(46f), px(46f)))
-        group.addView(act(R.drawable.ic_yt_like, "Не нравится", true) { rate("dislike", "Отмечено: не нравится") }, LinearLayout.LayoutParams(px(46f), px(46f)))
+        fLike = act(R.drawable.ic_yt_like, "Нравится") {}
+        fDislike = act(R.drawable.ic_yt_like, "Не нравится", true) {}
+        fSave = act(R.drawable.ic_yt_save, "Сохранить") {}
+        group.addView(fLike, LinearLayout.LayoutParams(px(46f), px(46f)))
+        group.addView(fDislike, LinearLayout.LayoutParams(px(46f), px(46f)))
         group.addView(act(R.drawable.ic_yt_comment, "Комментарии") { comments() }, LinearLayout.LayoutParams(px(46f), px(46f)))
-        group.addView(act(R.drawable.ic_yt_save, "Сохранить") { save() }, LinearLayout.LayoutParams(px(46f), px(46f)))
+        group.addView(fSave, LinearLayout.LayoutParams(px(46f), px(46f)))
         group.addView(act(R.drawable.ic_yt_share, "Поделиться") { share() }, LinearLayout.LayoutParams(px(46f), px(46f)))
         group.addView(act(R.drawable.ic_yt_more_h, "Ещё") { menu() }, LinearLayout.LayoutParams(px(46f), px(46f)))
         fullActions.addView(group)
@@ -706,10 +713,14 @@ class YtWatchActivity : AppCompatActivity() {
         fun act(ic: Int, d: String, flip: Boolean = false, click: () -> Unit) = ImageButton(this).apply {
             setImageResource(ic); setColorFilter(Color.WHITE); background = null; contentDescription = d; scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(px(10f), px(10f), px(10f), px(10f)); if (flip) { rotation = 180f; scaleX = -1f }; setOnClickListener { click() } }
-        row.addView(act(R.drawable.ic_yt_like, "Нравится") { rate("like", "Отмечено: нравится") }, LinearLayout.LayoutParams(px(46f), px(46f)))
-        row.addView(act(R.drawable.ic_yt_like, "Не нравится", true) { rate("dislike", "Отмечено: не нравится") }, LinearLayout.LayoutParams(px(46f), px(46f)))
+        val lk = act(R.drawable.ic_yt_like, "Нравится") {}
+        val dl = act(R.drawable.ic_yt_like, "Не нравится", true) {}
+        val sv = act(R.drawable.ic_yt_save, "Сохранить") {}
+        row.addView(lk, LinearLayout.LayoutParams(px(46f), px(46f)))
+        row.addView(dl, LinearLayout.LayoutParams(px(46f), px(46f)))
         row.addView(act(R.drawable.ic_yt_share, "Поделиться") { share() }, LinearLayout.LayoutParams(px(46f), px(46f)))
-        row.addView(act(R.drawable.ic_yt_save, "Сохранить") { save() }, LinearLayout.LayoutParams(px(46f), px(46f)))
+        row.addView(sv, LinearLayout.LayoutParams(px(46f), px(46f)))
+        curVid()?.let { v -> YtActions(this, v).bind(lk, dl, sv) }   // нажатые — красные, с анимацией
         row.addView(act(R.drawable.ic_yt_more_h, "Ещё") { menu() }, LinearLayout.LayoutParams(px(46f), px(46f)))
         box.addView(row)
         // карточка комментариев
@@ -743,7 +754,7 @@ class YtWatchActivity : AppCompatActivity() {
         }
         paint()
         setOnClickListener {
-            if (!YtStore.subscribed(this@YtWatchActivity, ch)) { subscribe(ch, name, true); paint() }
+            if (!YtStore.subscribed(this@YtWatchActivity, ch)) { subscribe(ch, name, true); paint(); YtSheet.pop(this, true) }
             else com.google.android.material.dialog.MaterialAlertDialogBuilder(this@YtWatchActivity)
                 .setMessage("Отписаться от «$name»?").setNegativeButton("Отмена", null)
                 .setPositiveButton("Отписаться") { _, _ -> subscribe(ch, name, false); paint() }.show()

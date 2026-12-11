@@ -153,33 +153,9 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
         // ---------- YouTube ----------
         section(r, "YouTube")
         group(r).apply {
-            row(this, R.drawable.ic_link, cBlue, "Ссылки YouTube из «Поделиться»",
-                if (ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getBoolean("yt_player", true)) "В плеере Kino — без рекламы, все качества" else "Открывать как сайт")
-                .view.setOnClickListener {
-                    val sp = ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
-                    sp.edit().putBoolean("yt_player", !sp.getBoolean("yt_player", true)).apply(); build()
-                }
-            switchRow(this, R.drawable.ic_skip_next, cBlue, "Пропускать рекламу спонсоров",
-                "SponsorBlock, как в SmartTube: спонсоры, самореклама, «подпишитесь», заставки", prefs.getBoolean("sponsorblock", true)) {
-                prefs.edit().putBoolean("sponsorblock", it).apply()
-            }
-            row(this, R.drawable.ic_edit, cBlue, "SponsorBlock: что пропускать",
-                com.kino.app.player.Segments.CATS.keys.count { com.kino.app.player.Segments.mode(ctx, it) == com.kino.app.player.Segments.AUTO }.let { n ->
-                    "Сразу — $n из ${com.kino.app.player.Segments.CATS.size}; остальное — кнопкой «Пропустить» или отметкой на шкале" }
-            ).view.setOnClickListener { sponsorDialog() }
-            if (isTv(ctx)) row(this, R.drawable.ic_layers, cBlue, "Роликов в ряд на ТВ", "${prefs.getInt("yt_tv_cols", 3)} в ряд").view.setOnClickListener {
-                val v = listOf(3, 4, 5, 6)
-                MaterialAlertDialogBuilder(ctx).setTitle("Роликов в ряд на ТВ")
-                    .setSingleChoiceItems(v.map { "$it в ряд" }.toTypedArray(), v.indexOf(prefs.getInt("yt_tv_cols", 3))) { d, w ->
-                        prefs.edit().putInt("yt_tv_cols", v[w]).apply(); d.dismiss(); build() }.show()
-            }
-            switchRow(this, R.drawable.ic_play, cBlue, "Автопереход к следующему",
-                "Выкл — после ролика появится «Дальше», и вы выберете сами", prefs.getBoolean("yt_autoplay", true)) {
-                prefs.edit().putBoolean("yt_autoplay", it).apply()
-            }
-            switchRow(this, R.drawable.ic_history, cBlue, "История в аккаунте YouTube",
-                "Просмотренное в Kino появляется в истории YouTube (если вы вошли на youtube.com в браузере Kino)", prefs.getBoolean("yt_history", true)) {
-                prefs.edit().putBoolean("yt_history", it).apply()
+            // всё про YouTube — в ⚙ Настройках самого YouTube-раздела
+            row(this, R.drawable.ic_settings, cBlue, "Настройки YouTube", "Аккаунт, автовоспроизведение, качество, пропуск вставок, история").view.setOnClickListener {
+                startActivity(android.content.Intent(ctx, YouTubeActivity::class.java).putExtra("settings", true))
             }
         }
 
@@ -721,25 +697,6 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
     }
 
     /** Как в SmartTube: для каждой категории SponsorBlock — что делать; цвет — как на шкале плеера. */
-    private fun sponsorDialog() {
-        val ctx = requireContext()
-        val S = com.kino.app.player.Segments
-        val cats = S.CATS.keys.toList()
-        fun label(c: String): CharSequence {
-            val sp = android.text.SpannableString("●  " + S.name(c) + " — " + S.modeName(S.mode(ctx, c)).substringBefore(" ("))
-            sp.setSpan(android.text.style.ForegroundColorSpan(S.color(c)), 0, 1, 0)
-            return sp
-        }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx).setTitle("SponsorBlock: что пропускать")
-            .setItems(cats.map { label(it) }.toTypedArray()) { _, w ->
-                val c = cats[w]
-                com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx).setTitle(S.name(c))
-                    .setSingleChoiceItems(S.MODES.map { it.second }.toTypedArray(), S.MODES.indexOfFirst { it.first == S.mode(ctx, c) }) { d, m ->
-                        S.setMode(ctx, c, S.MODES[m].first); d.dismiss(); build(); sponsorDialog()
-                    }.show()
-            }.setPositiveButton("Готово", null).show()
-    }
-
     private fun subtitleDialog() {
         val sizes = arrayOf("Авто", "Мелкие", "Обычные", "Крупные", "Очень крупные")
         val sizeVals = intArrayOf(0, 20, 16, 12, 8)

@@ -137,6 +137,14 @@ object YtAccount {
     fun playlist(id: String): List<YouTube.Vid> = videos(call("browse", JSONObject().put("browseId", "VL$id")))
 
     /** 👍 / 👎 / убрать оценку. kind: like, dislike, removelike */
+    /** Отметка аккаунта на ролике: 1 / -1 / 0, null — не удалось узнать. */
+    fun likeStatus(videoId: String): Int? {
+        val r = call("next", JSONObject().put("videoId", videoId), auth())
+        var st: String? = null
+        walk(r) { k, x -> if (k == "likeStatusEntity" && st == null) st = x.optString("likeStatus").takeIf { it.isNotBlank() } }
+        return when (st) { "LIKE" -> 1; "DISLIKE" -> -1; "INDIFFERENT" -> 0; else -> null }
+    }
+
     fun rate(videoId: String, kind: String) {
         call("like/$kind", JSONObject().put("target", JSONObject().put("videoId", videoId)))
     }

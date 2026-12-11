@@ -130,6 +130,30 @@ object YtSheet {
         return tv.resourceId
     }
 
+    /** Нажатая кнопка: подпрыгивает, вспыхивает и окрашивается (красный — включено, белый — выключено). */
+    fun pop(v: View, on: Boolean) {
+        val red = 0xFFFF0033.toInt()
+        (v as? ImageView)?.setColorFilter(if (on) red else Color.WHITE)
+        (v as? TextView)?.compoundDrawables?.forEach { it?.setTint(if (on) red else Color.WHITE) }
+        if (!on) return
+        v.animate().cancel()
+        val sx = if (v.scaleX < 0) -1f else 1f   // «не нравится» нарисован зеркально — зеркало сохраняем
+        v.scaleX = sx; v.scaleY = 1f
+        v.animate().scaleX(1.35f * sx).scaleY(1.35f).translationY(-v.height * 0.12f).setDuration(120)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .withEndAction { v.animate().scaleX(sx).scaleY(1f).translationY(0f).setDuration(260)
+                .setInterpolator(android.view.animation.OvershootInterpolator(3f)).start() }.start()
+        // вспышка: красное свечение за кнопкой
+        val glow = GradientDrawable().apply { shape = GradientDrawable.OVAL; colors = intArrayOf(0x66FF0033, 0x00FF0033)
+            gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = v.width * 0.7f }
+        val old = v.background
+        v.background = glow
+        android.animation.ValueAnimator.ofInt(255, 0).apply { duration = 450
+            addUpdateListener { glow.alpha = it.animatedValue as Int }
+            addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { v.background = old } })
+            start() }
+    }
+
     /** Пункт меню ⋮: значок и подпись. */
 
     private fun row(a: Activity, icon: Int?, label: String, checked: Boolean?, hint: String? = null, click: () -> Unit): View {

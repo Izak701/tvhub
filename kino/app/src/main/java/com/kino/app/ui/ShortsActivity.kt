@@ -169,11 +169,13 @@ class ShortsActivity : AppCompatActivity() {
         // справа — как в Shorts: значок и подпись под ним
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         // как в новом YouTube: ♡ число, комментарии, «Поделиться», «Сохранить»
-        likeV = side(R.drawable.ic_yt_heart, "Нравится") { liked(); rate("like", "Отмечено: нравится") }
+        likeV = side(R.drawable.ic_yt_heart, "Нравится") { setLike(YtStore.rating(this, cur()?.uri ?: "") != 1) }
         column.addView(likeV)
         column.addView(side(R.drawable.ic_yt_comment, "Коммент.") { comments() })
         column.addView(side(R.drawable.ic_yt_share, "Поделиться") { share() })
-        column.addView(side(R.drawable.ic_yt_save, "Сохранить") { saveCur() })
+        saveV = side(R.drawable.ic_yt_save, "Сохранить") { saveCur() }
+        saveV.setOnLongClickListener { curVidS()?.let { YtSave.show(this, it) }; true }
+        column.addView(saveV)
         page.addView(column, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply {
             setMargins(0, 0, if (tv) (resources.displayMetrics.widthPixels - h * 9 / 16) / 2 - px(80f) else px(2f), px(70f)) })
 
@@ -220,7 +222,7 @@ class ShortsActivity : AppCompatActivity() {
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { if (!dragging) togglePause(); return true }
-            override fun onDoubleTap(e: MotionEvent): Boolean { likeBurst(); liked(); rate("like", "Отмечено: нравится"); return true }
+            override fun onDoubleTap(e: MotionEvent): Boolean { likeBurst(); if (YtStore.rating(this@ShortsActivity, cur()?.uri ?: "") != 1) setLike(true); return true }
         })
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         var downY = 0f
@@ -277,16 +279,40 @@ class ShortsActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(px(80f), -2).apply { bottomMargin = px(10f) }
     }
 
-    /** ♡ стал залитым. */
-    private fun liked() {
-        likeV.setCompoundDrawablesWithIntrinsicBounds(null, ContextCompat.getDrawable(this, R.drawable.ic_yt_heart_on)?.mutate()?.apply {
-            setTint(Color.WHITE); setBounds(0, 0, px(32f), px(32f)) }, null, null)
+    private lateinit var saveV: TextView
+
+    private fun sideIcon(t: TextView, res: Int, on: Boolean) =
+        t.setCompoundDrawablesWithIntrinsicBounds(null, ContextCompat.getDrawable(this, res)?.mutate()?.apply {
+            setTint(if (on) 0xFFFF0033.toInt() else Color.WHITE); setBounds(0, 0, px(32f), px(32f)) }, null, null)
+
+    /** ♡ и 🔖 — красные и залитые, если отмечены. */
+    private fun paintSide() {
+        val u = cur()?.uri ?: return
+        sideIcon(likeV, if (YtStore.rating(this, u) == 1) R.drawable.ic_yt_heart_on else R.drawable.ic_yt_heart, YtStore.rating(this, u) == 1)
+        sideIcon(saveV, if (YtStore.saved(this, u)) R.drawable.ic_bookmark else R.drawable.ic_yt_save, YtStore.saved(this, u))
     }
 
-    private fun saveCur() {
+    private fun setLike(on: Boolean) {
         val u = cur()?.uri ?: return
-        YtSave.show(this, YouTube.Vid(u, cur()?.name ?: "Shorts", channel.text.toString(), channelUrl.orEmpty(),
-            "https://i.ytimg.com/vi/${YouTube.videoId(u)}/oardefault.jpg", -1, -1, 0, ""))
+        YtStore.setRating(this, u, if (on) 1 else 0)
+        paintSide()
+        if (on) YtSheet.pop(likeV, true)
+        if (YtAccount.signedIn()) YouTube.videoId(u)?.let { id -> Thread { runCatching { YtAccount.rate(id, if (on) "like" else "removelike") } }.start() }
+    }
+
+    private fun curVidS(): YouTube.Vid? {
+        val u = cur()?.uri ?: return null
+        return YouTube.Vid(u, cur()?.name ?: "Shorts", channel.text.toString(), channelUrl.orEmpty(),
+            "https://i.ytimg.com/vi/${YouTube.videoId(u)}/oardefault.jpg", -1, -1, 0, "")
+    }
+
+    /** 🔖: «Смотреть позже», долгое нажатие — «Сохранить в…». */
+    private fun saveCur() {
+        val v = curVidS() ?: return
+        val now = YtStore.toggleLater(this, v)
+        paintSide()
+        if (now) YtSheet.pop(saveV, true)
+        toast(if (now) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
     }
 
     /** Видео заполняет экран, как в Shorts (по краям обрезается). */
@@ -306,8 +332,7 @@ class ShortsActivity : AppCompatActivity() {
     private fun updateInfo() {
         val c = cur() ?: return
         title.text = c.name; channel.text = ""; avatar.setImageDrawable(null); likeV.text = "Нравится"; channelUrl = null
-        likeV.setCompoundDrawablesWithIntrinsicBounds(null, ContextCompat.getDrawable(this, R.drawable.ic_yt_heart)?.mutate()?.apply {
-            setTint(Color.WHITE); setBounds(0, 0, px(32f), px(32f)) }, null, null)
+        paintSide()
         progress.progress = 0; pauseIcon.visibility = View.GONE
         val u = c.uri
         Thread {
@@ -461,14 +486,6 @@ class ShortsActivity : AppCompatActivity() {
                 got.forEach { v -> s.items += PlaybackService.Item(v.url, v.title.ifBlank { "Shorts" }) }
                 then?.invoke()
             }
-        }.start()
-    }
-
-    private fun rate(kind: String, ok: String) {
-        val id = YouTube.videoId(cur()?.uri ?: return) ?: return
-        Thread {
-            val r = runCatching { YtAccount.rate(id, kind) }
-            ui.post { toast(if (r.isSuccess) ok else "Войдите в YouTube, чтобы ставить оценки") }
         }.start()
     }
 

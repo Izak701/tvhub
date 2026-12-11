@@ -746,6 +746,11 @@ class PlaybackService : Service() {
     /** «Авто» (если есть) или ближайшее не выше сохранённого; без настройки — лучшее. */
     private fun preferredQuality(q: List<Quality>): Int {
         if (q.isEmpty()) return 0
+        // YouTube: «Качество по умолчанию» из Настроек YouTube — лучшее, но не выше выбранного
+        val ytCap = prefs().getInt("yt_max_h", 0)
+        if (ytCap > 0 && current()?.uri?.let { YouTube.isYoutube(it) } == true) {
+            q.withIndex().filter { it.value.height in 1..ytCap }.maxByOrNull { it.value.height }?.let { return it.index }
+        }
         when (qualityMode()) {
             "best", "ask" -> return bestIndex(q)
             "data" -> return lowestIndex(q)
