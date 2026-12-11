@@ -133,6 +133,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         hw = prefs().getBoolean("hw", true)
         // субтитры: размер, цвет, фон — из настроек (Ещё → Плеер → «Субтитры»)
         val sp = getSharedPreferences("settings", MODE_PRIVATE)
@@ -190,6 +191,7 @@ class PlaybackService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) { close() }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         handler.removeCallbacksAndMessages(null)
         savePos()
         runCatching { unregisterReceiver(noisy) }
@@ -874,6 +876,9 @@ class PlaybackService : Service() {
     private fun closePfd() { runCatching { pfd?.close() }; pfd = null }
 
     companion object {
+        /** Запущенная служба (для мини-плеера: играет ли что-то сейчас). */
+        @Volatile var instance: PlaybackService? = null
+
         const val CHANNEL = "player"
         const val NOTIF_ID = 42
         const val A_TOGGLE = "kino.toggle"
