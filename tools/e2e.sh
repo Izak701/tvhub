@@ -62,6 +62,7 @@ for m in tv phone; do
   adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny 60fps 4K' --ei index 0"
   sleep 25; echo "сверху: $(adb shell dumpsys activity activities | grep -m1 mResumedActivity)"; if [ $m = tv ]; then key KEYCODE_DPAD_CENTER; else adb shell input tap 300 300; fi; shot 25_yt_layout_$m 2
   adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; shot 25b_yt_home_$m 20
+  if [ "$m" = phone ]; then adb shell input tap 900 2300; shot 25e_yt_you_phone 4; adb shell input tap 180 2300; shot 25f_yt_home_again_phone 6; fi
   if [ "$m" = tv ]; then key DPAD_RIGHT; key DPAD_RIGHT; shot 25c_yt_tv_rail_hidden 3; key DPAD_LEFT; key DPAD_LEFT; key DPAD_LEFT; shot 25d_yt_tv_rail_back 3; fi
 done
 adb shell am force-stop $PKG
