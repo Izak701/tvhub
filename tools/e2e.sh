@@ -54,14 +54,17 @@ shot 24_yt2_25s 25
 echo "== 4c. YouTube в режиме ТВ (кнопки как в YouTube для Android TV) и телефона"
 adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
 adb push tools/e2e-uimode.sh /data/local/tmp/uimode.sh >/dev/null
+# размер экрана как у настоящих устройств: телефон 1080×2400 (420 dpi), ТВ 1920×1080 (320 dpi); эмулятор — планшет
+scr() { case $1 in phone) adb shell wm size 1080x2400; adb shell wm density 420;; tv) adb shell wm size 1920x1080; adb shell wm density 320;; *) adb shell wm size reset; adb shell wm density reset;; esac; sleep 2; }
 for m in tv phone; do
   adb shell am force-stop $PKG; adb shell am force-stop com.android.settings; key KEYCODE_HOME
-  adb shell "run-as $PKG sh /data/local/tmp/uimode.sh $m"
+  adb shell "run-as $PKG sh /data/local/tmp/uimode.sh $m"; scr $m
   adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny 60fps 4K' --ei index 0"
   sleep 25; echo "сверху: $(adb shell dumpsys activity activities | grep -m1 mResumedActivity)"; if [ $m = tv ]; then key KEYCODE_DPAD_CENTER; else adb shell input tap 300 300; fi; shot 25_yt_layout_$m 2
+  adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; shot 25b_yt_home_$m 20
 done
 adb shell am force-stop $PKG
-adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; scr reset
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
 echo "== 5. Плеер: обычный mp4 (https и http)"
@@ -104,7 +107,7 @@ key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
 echo "== 5e. Мини-плеер (телефонный режим): «Назад» — видео дальше в уголке"
 adb shell am force-stop $PKG
-adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; scr phone
 adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 4
 adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/ep2.mp4?tok=mini' --esal names 'Мини тест' --ei index 0"
 sleep 12; key KEYCODE_BACK; shot 38_mini 6
@@ -117,23 +120,23 @@ adb shell "am start -n $PKG/.ui.ShortsActivity --esal uris 'http://10.0.2.2:8001
 shot 39c_shorts 12
 adb shell input swipe 500 1400 500 300 150; shot 39d_shorts_next 8
 adb shell am force-stop $PKG
-adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; scr reset
 
 echo "== 6. Обезьянка (случайные нажатия)"
 adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 200 -s 42 -v 1500 > $OUT/monkey.txt 2>&1
 shot 40_after_monkey 2
-adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"
+adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; scr phone
 # после monkey (чтобы не менять его прогон): экран просмотра YouTube (телефон): видео сверху, лента под ним; ⛶ свайпом вверх и назад
 adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'http://10.0.2.2:8001/v/ep3.mp4?tok=w1' --esal names 'Тестовый ролик для экрана просмотра' --ei index 0"
 shot 39e_watch 12
-adb shell input tap 900 400; shot 39f_watch_ctl 1
-adb shell input swipe 900 700 900 80 120; shot 39g_watch_full 14
+adb shell input tap 540 350; shot 39f_watch_ctl 1
+adb shell input swipe 540 520 540 120 120; shot 39g_watch_full 14
 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -3
 adb logcat -d | grep -E "KinoWatch|ActivityTaskManager: START.*(Player|YtWatch)" | tail -8
 adb shell input keyevent KEYCODE_BACK; shot 39h_watch_back 14
 adb logcat -d | grep -E "AndroidRuntime" | tail -10
 adb shell am force-stop $PKG
-adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; scr reset
 
 adb logcat -d > $OUT/logcat_full.txt
 adb logcat -d -b crash > $OUT/logcat_crash.txt

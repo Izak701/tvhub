@@ -101,6 +101,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             syncPlayState()
             prefetchFresh()
             if (intent?.getBooleanExtra(EXTRA_PIP, false) == true) { intent.removeExtra(EXTRA_PIP); videoLayout.post { enterPipNow() } }
+            if (intent?.getBooleanExtra(EXTRA_HANDOFF, false) == true) { intent.removeExtra(EXTRA_HANDOFF); handoff() }
         }
         override fun onServiceDisconnected(name: ComponentName?) { svc = null }
     }
@@ -2477,6 +2478,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         const val EXTRA_PIP = "pipNow"
         /** полный экран из экрана просмотра YouTube: свайп вниз / поворот — назад туда */
         const val EXTRA_FROM_WATCH = "fromWatch"
+        /** значок «трансляция» в YouTube-разделе: сразу «Продолжить на…» (проектор/ТВ с Kino) */
+        const val EXTRA_HANDOFF = "handoffNow"
 
         fun fmt(ms: Long): String {
             val s = ms / 1000
