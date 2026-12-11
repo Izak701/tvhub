@@ -93,7 +93,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // телефон, играет YouTube (уведомление, «Продолжить на…» и т. п.) — везде один экран просмотра в стиле YouTube
             val i = intent
             if (i?.getBooleanExtra(EXTRA_FROM_SERVICE, false) == true && !i.getBooleanExtra(EXTRA_CLASSIC, false) &&
-                !i.getBooleanExtra(EXTRA_PIP, false) && !fromWatch && !shortsMode && !isInPictureInPictureMode &&
+                !i.getBooleanExtra(EXTRA_PIP, false) && !fromWatch && !shortsMode && !(android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode) &&
                 s.current()?.uri?.let { YtWatchActivity.wants(this@PlayerActivity, listOf(it), 0) } == true) {
                 val cast = i.getBooleanExtra(EXTRA_HANDOFF, false)
                 toMini = true   // уходим, не останавливая звук
