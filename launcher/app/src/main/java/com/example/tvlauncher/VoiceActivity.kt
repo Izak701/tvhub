@@ -21,6 +21,46 @@ class VoiceActivity : Activity() {
         if (savedInstanceState != null) return
         // готовая команда (голос с телефона через Пульт) — без распознавания
         intent.getStringExtra("text")?.takeIf { it.isNotBlank() }?.let { handle(it); finish(); return }
+        if (!prefs(this).contains("voice_mic")) { chooseMic(this, first = true) { start() }; return }
+        start()
+    }
+
+    private fun start() {
+        val wifi = when (mode(this)) { WIFI -> true; BUILTIN -> false; else -> isTvDevice(this) }
+        if (wifi) remote() else local()
+    }
+
+    /** По Wi‑Fi: телефон с Пультом распознаёт речь и присылает текст. Телефона нет — встроенный микрофон (пульт). */
+    private fun remote() {
+        val d = resources.displayMetrics.density
+        val tv = android.widget.TextView(this).apply {
+            text = L.t("📱 Ищу телефон…"); textSize = 22f; setTextColor(0xFFFFFFFF.toInt())
+            setPadding((28 * d).toInt(), (24 * d).toInt(), (28 * d).toInt(), (12 * d).toInt())
+        }
+        var ask: VoiceAsk? = null
+        var done = false
+        val dlg = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(L.t("Скажите: «открой YouTube» или название фильма")).setView(tv)
+            .setNegativeButton(L.t("Отмена"), null)
+            .setNeutralButton(L.t("Микрофон…"), null)
+            .create()
+        dlg.setOnDismissListener { if (!done) { ask?.cancel(); finish() } }
+        dlg.show()
+        dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            done = true; ask?.cancel(); dlg.dismiss(); chooseMic(this) { start() }
+        }
+        ask = VoiceAsk(this,
+            onListening = { phone -> tv.text = L.t("🎤 Говорите в телефон") + "\n«$phone»" },
+            onPartial = { t -> tv.text = "🎤 $t" },
+            onText = { t -> done = true; runCatching { dlg.dismiss() }; handle(t); finish() },
+            onFail = { why ->
+                done = true; runCatching { dlg.dismiss() }
+                Toast.makeText(this, L.t(why), Toast.LENGTH_LONG).show()
+                if (why.startsWith("Телефон не найден")) local() else finish()
+            }).start()
+    }
+
+    private fun local() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
@@ -32,6 +72,39 @@ class VoiceActivity : Activity() {
         } catch (e: Throwable) {
             Toast.makeText(this, L.t("Нет распознавания речи. Установите «Google» или «Яндекс» из магазина приложений"), Toast.LENGTH_LONG).show()
             finish()
+        }
+    }
+
+    companion object {
+        const val AUTO = "auto"; const val BUILTIN = "builtin"; const val WIFI = "wifi"
+        private val modes = listOf(AUTO, BUILTIN, WIFI)
+        private fun names() = listOf(L.t("Авто (рекомендуется)"), L.t("Встроенный / микрофон пульта"), L.t("По Wi‑Fi — телефон с Пультом"))
+        private fun prefs(c: android.content.Context) = c.getSharedPreferences("voice", android.content.Context.MODE_PRIVATE)
+        fun mode(c: android.content.Context): String = prefs(c).getString("voice_mic", null) ?: AUTO
+        fun modeName(c: android.content.Context): String = names()[modes.indexOf(mode(c)).coerceAtLeast(0)]
+
+        /** ТВ/приставка/проектор (для «Авто»): Wi‑Fi; телефон — встроенный. */
+        fun isTvDevice(c: android.content.Context): Boolean {
+            val um = c.getSystemService(android.content.Context.UI_MODE_SERVICE) as android.app.UiModeManager
+            return um.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+                !c.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+        }
+
+        /** Выбор микрофона: при первом голосовом поиске и в «Кнопки пульта» → «Голос». */
+        fun chooseMic(a: Activity, first: Boolean = false, then: () -> Unit = {}) {
+            val cur = modes.indexOf(mode(a)).coerceAtLeast(0)
+            var picked = false
+            val dlg = android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("Микрофон для голосового поиска"))
+                .setSingleChoiceItems(names().toTypedArray(), cur) { d, w ->
+                    picked = true; prefs(a).edit().putString("voice_mic", modes[w]).apply(); d.dismiss(); then()
+                }.create()
+            dlg.setOnDismissListener {
+                if (picked) return@setOnDismissListener
+                if (first) { prefs(a).edit().putString("voice_mic", AUTO).apply(); then() }
+                else if (a is VoiceActivity) a.finish()
+            }
+            dlg.show()
         }
     }
 

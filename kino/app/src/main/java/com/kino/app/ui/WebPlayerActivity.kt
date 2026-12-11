@@ -155,6 +155,8 @@ class WebPlayerActivity : AppCompatActivity() {
                     if (d != desktop) { desktop = d; applyUa(); updateDeskIcon() }
                 }
                 if (block && AdBlock.isAd(target, host())) { AdBlock.record(s); blocked(); return true }
+                // ролик ВК Видео — в плеер Kino
+                if (request.isForMainFrame && vkHandoff(s)) return true
                 // ссылка на файл — сразу в плеер
                 if (Formats.isVideo(target.path ?: "") || Formats.isAudio(target.path ?: "") || s.contains(".m3u8")) {
                     PlayerActivity.open(this@WebPlayerActivity, listOf(s), listOf(nameOf(s)), 0, referer = view.url.orEmpty())
@@ -200,7 +202,7 @@ class WebPlayerActivity : AppCompatActivity() {
             // YouTube — одностраничный сайт: переход к ролику меняет адрес без загрузки страницы
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
-                if (url != null) youtubeHandoff(url)
+                if (url != null) { youtubeHandoff(url); vkHandoff(url) }
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -492,6 +494,34 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
             if (web.canGoBack()) web.goBack()
             lastYt = ""
         }, 1500)
+    }
+
+    private var lastVk = ""
+    private var vkQuietUntil = 0L
+
+    /** Открыли ролик на ВК Видео — играем его в плеере Kino, страницу возвращаем на список. */
+    private fun vkHandoff(url: String): Boolean {
+        if (stayOnSite || !com.kino.app.player.VkVideo.isVk(url)) return false
+        if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("vk_player", true)) return false
+        val id = com.kino.app.player.VkVideo.videoId(url) ?: return false
+        if (id == lastVk || System.currentTimeMillis() < vkQuietUntil) return id == lastVk
+        lastVk = id
+        web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){try{v.pause()}catch(e){}})", null)
+        val page = "https://vkvideo.ru/video$id"
+        // название — из ссылки, по которой нажали (или из заголовка страницы)
+        web.evaluateJavascript("""(function(){var a=document.querySelector('a[href*="video$id"][aria-label],a[href*="video$id"][title]');
+            return (a&&(a.getAttribute('aria-label')||a.title))||document.title||''})()""") { raw ->
+            val t = runCatching { org.json.JSONArray("[$raw]").optString(0) }.getOrDefault("")
+                .replace(Regex("""\s*[|—-]\s*(VK|ВК)\s*(Видео|Video)?\s*$""", RegexOption.IGNORE_CASE), "").trim()
+                .ifBlank { "ВК Видео" }
+            PlayerActivity.open(this, listOf(page), listOf(t), 0, referer = page)
+            web.postDelayed({
+                vkQuietUntil = System.currentTimeMillis() + 3000
+                if (Regex("""(video|clip)-?\d+_\d+""").containsMatchIn(web.url.orEmpty()) && web.canGoBack()) web.goBack()
+                lastVk = ""
+            }, 1500)
+        }
+        return true
     }
 
     /** не переносить видео в плеер Kino (он уже не справился с этим сайтом) */
