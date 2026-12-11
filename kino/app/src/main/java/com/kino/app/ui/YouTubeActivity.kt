@@ -363,13 +363,14 @@ class YouTubeActivity : AppCompatActivity() {
         phoneOneCol = !tv && cols == 1
         val span = cols * 6   // ролик — 6 частей, канал-кружок — 2 (ТВ) / 2 (телефон: по 3 в ряд при 1 колонке)
         grid.layoutManager = GridLayoutManager(this, span).apply {
+            val glm = this
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                // ширина «на весь ряд» — текущая (число в ряд меняется на ходу), а не та, что была при создании
                 override fun getSpanSize(p: Int) = when (cells.getOrNull(p)) {
                     is Cell.V -> 6
                     is Cell.C -> if (tv) 3 else 2   // каналы — кружки по 3 (телефон) / по 2 на колонку (ТВ)
-                    is Cell.P -> span
-                    else -> span
-                }
+                    else -> glm.spanCount
+                }.coerceAtMost(glm.spanCount)
             }
         }
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -823,7 +824,7 @@ class YouTubeActivity : AppCompatActivity() {
         val n = if (tvCols() >= 6) 3 else tvCols() + 1
         getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("yt_tv_cols", n).apply()
         (colsItem?.getChildAt(1) as? TextView)?.text = "$n в ряд"
-        (grid.layoutManager as? GridLayoutManager)?.spanCount = n * 6
+        (grid.layoutManager as? GridLayoutManager)?.let { it.spanCount = n * 6; it.spanSizeLookup.invalidateSpanIndexCache() }
         adapter.notifyDataSetChanged()
     }
     private fun railShown() = railBox?.visibility == View.VISIBLE
