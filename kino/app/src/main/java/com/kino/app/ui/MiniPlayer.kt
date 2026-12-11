@@ -72,7 +72,7 @@ object MiniPlayer {
         })
     }
 
-    private fun eligible(a: Activity) = a !is PlayerActivity && a !is ShortsActivity && a !is OpenLinkActivity && a !is WebPlayerActivity &&
+    private fun eligible(a: Activity) = a !is PlayerActivity && a !is ShortsActivity && a !is YtWatchActivity && a !is OpenLinkActivity && a !is WebPlayerActivity &&
         !isTv(a)
 
     /** Свернуть: вызывает плеер при «Назад»/свайпе вниз. */
@@ -191,8 +191,11 @@ object MiniPlayer {
 
     private fun expand(a: Activity) {
         active = false
+        val u = svc?.current()?.uri   // до hide(): он обнуляет svc
         hide()
-        a.startActivity(Intent(a, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true))
+        // ролик YouTube на телефоне — обратно в экран просмотра
+        if (u != null && YtWatchActivity.wants(a, listOf(u), 0)) a.startActivity(Intent(a, YtWatchActivity::class.java))
+        else a.startActivity(Intent(a, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true))
     }
 
     fun close() {
