@@ -337,6 +337,7 @@ object HomeActions {
 
     fun openSite(a: Context, s: Sites.Site) {
         if (isYoutubeHome(s.url)) { a.startActivity(Intent(a, com.kino.app.ui.YouTubeActivity::class.java)); return }
+        if (isVkVideoHome(s.url)) { a.startActivity(Intent(a, com.kino.app.ui.YouTubeActivity::class.java).putExtra("vk", true)); return }
         if (s.web) a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", s.url))
         else a.startActivity(Intent(a, SiteActivity::class.java).putExtra("url", s.url).putExtra("name", s.name))
     }
@@ -807,6 +808,14 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
 }
 
 /** Главная страница YouTube (не конкретный ролик/канал) — её заменяет встроенный YouTube Kino. */
+/** Плитка «ВК Видео» (главная сайта, не ролик) — открывает раздел ВК Видео. */
+internal fun isVkVideoHome(url: String): Boolean {
+    val u = android.net.Uri.parse(url.trim())
+    val host = u.host.orEmpty().lowercase().removePrefix("www.").removePrefix("m.")
+    return (host == "vkvideo.ru" || ((host == "vk.com" || host == "vk.ru") && u.path.orEmpty().trim('/') == "video")) &&
+        !com.kino.app.player.VkVideo.isVk(url)
+}
+
 internal fun isYoutubeHome(url: String): Boolean {
     val u = android.net.Uri.parse(url.trim())
     val host = u.host.orEmpty().lowercase().removePrefix("www.").removePrefix("m.")

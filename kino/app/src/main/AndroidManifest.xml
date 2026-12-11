@@ -83,6 +83,10 @@
         <activity android:name=".ui.EditTitleActivity" android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.VkLoginActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
+            android:exported="false" />
+        <activity
             android:name=".ui.YtWatchActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
             android:exported="false"

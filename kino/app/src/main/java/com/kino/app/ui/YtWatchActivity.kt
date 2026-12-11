@@ -67,7 +67,7 @@ class YtWatchActivity : AppCompatActivity() {
         fun wants(ctx: Context, uris: List<String>, index: Int): Boolean {
             if (isTv(ctx)) return false
             val u = uris.getOrNull(index) ?: return false
-            return YouTube.isYoutube(u) && !u.contains("/shorts/") &&
+            return (YouTube.isYoutube(u) || com.kino.app.player.VkVideo.isVk(u)) && !u.contains("/shorts/") &&
                 ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("yt_watch", true)
         }
     }
@@ -694,7 +694,7 @@ class YtWatchActivity : AppCompatActivity() {
         Thread {
             var cont: String? = null
             var l = if (vid != null) runCatching { YtAccount.relatedPage(vid, null) }.getOrNull()?.also { cont = it.next }?.items.orEmpty() else emptyList()
-            if (l.isEmpty()) l = runCatching { YouTube.related(u) }.getOrDefault(emptyList())
+            if (l.isEmpty()) l = runCatching { if (com.kino.app.player.VkVideo.isVk(u)) com.kino.app.player.Vk.related(u) else YouTube.related(u) }.getOrDefault(emptyList())
             val (sh, normal) = l.partition { it.url.contains("/shorts/") }
             ui.post {
                 if (my != gen) return@post
@@ -917,6 +917,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     private fun curVid(): YouTube.Vid? {
         val c = cur() ?: return null
+        if (com.kino.app.player.VkVideo.isVk(c.uri)) return YouTube.Vid(c.uri, c.name, "", "", null, (svc?.durationMs ?: 0) / 1000, -1, 0, "")
         val id = YouTube.videoId(c.uri) ?: return null
         val i = info
         return YouTube.Vid("https://www.youtube.com/watch?v=$id", i?.name ?: c.name, i?.uploaderName.orEmpty(), i?.uploaderUrl.orEmpty(),

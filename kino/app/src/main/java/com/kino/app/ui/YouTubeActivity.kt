@@ -36,6 +36,8 @@ import com.kino.app.R
 import com.kino.app.data.Repo
 import com.kino.app.data.YtStore
 import com.kino.app.player.YouTube
+import com.kino.app.player.Vk
+import com.kino.app.player.VkVideo
 import com.kino.app.player.YtAccount
 import com.kino.app.ui.home.px
 
@@ -72,6 +74,8 @@ class YouTubeActivity : AppCompatActivity() {
     }
     private class RItem(val title: String, val sub: String, val thumb: String?, val click: () -> Unit)
 
+    private val VK_TABS = listOf(Tab.HOME, Tab.CHANNELS, Tab.PLAYLISTS, Tab.HISTORY)
+
     private enum class Tab(val title: String, val icon: Int) {
         HOME("Главная", R.drawable.ic_home), TRENDING("В тренде", R.drawable.ic_star), SHORTS("Shorts", R.drawable.ic_shorts), SUBS("Подписки", R.drawable.ic_layers), LATER("Смотреть позже", R.drawable.ic_bookmark), COMMUNITY("Сообщество", R.drawable.ic_comment),
         HISTORY("История", R.drawable.ic_history), PLAYLISTS("Плейлисты", R.drawable.ic_list), CHANNELS("Каналы", R.drawable.ic_people)
@@ -79,6 +83,11 @@ class YouTubeActivity : AppCompatActivity() {
 
     private val ui = Handler(Looper.getMainLooper())
     private val tv by lazy { isTv(this) }
+    /** Раздел «ВК Видео»: тот же интерфейс, данные — из ВК. */
+    private val vk by lazy { intent.getBooleanExtra("vk", false) }
+    private val brand get() = if (vk) "ВК Видео" else "YouTube"
+    private val brandIcon get() = if (vk) R.drawable.ic_play_circle else R.drawable.ic_youtube
+    private fun mine(uri: String) = if (vk) VkVideo.isVk(uri) else YouTube.isYoutube(uri)
     private var tab = Tab.SUBS
     private var channel: YouTube.Chan? = null
     private var query: String? = null
@@ -229,16 +238,16 @@ class YouTubeActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 setPadding(px(10f), 0, 0, px(18f))
-                addView(ImageView(this@YouTubeActivity).apply { setImageResource(R.drawable.ic_youtube) }, LinearLayout.LayoutParams(px(32f), px(32f)))
+                addView(ImageView(this@YouTubeActivity).apply { setImageResource(brandIcon) }, LinearLayout.LayoutParams(px(32f), px(32f)))
                 addView(TextView(this@YouTubeActivity).apply {
-                    text = "YouTube"; textSize = 20f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    text = brand; textSize = 20f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
                     setPadding(px(10f), 0, 0, 0)
                 })
             }, LinearLayout.LayoutParams(-1, -2))
             tabs.addView(railItem(R.drawable.ic_search, "Поиск") { search.requestFocus(); showKeyboard() })
             // на ТВ Shorts и «Сообщество» не нужны
             // «Смотреть позже» — в «Плейлистах», число в ряд и аккаунт — в ⚙ Настройках
-            for (t in Tab.values()) if (t != Tab.SHORTS && t != Tab.COMMUNITY && t != Tab.LATER) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
+            for (t in (if (vk) VK_TABS else Tab.values().filter { it != Tab.SHORTS && it != Tab.COMMUNITY && it != Tab.LATER })) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
             tabs.addView(railItem(R.drawable.ic_refresh, "Обновить") { refresh() })
             tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // настройки — внизу меню
             accountItem = railItem(R.drawable.ic_settings, "Настройки") { ytSettings() }
@@ -263,7 +272,7 @@ class YouTubeActivity : AppCompatActivity() {
             // значки как в YouTube: выбранный — залитый, остальные — контуром
             val ytIcons = mapOf(Tab.HOME to (R.drawable.ic_yt_home to R.drawable.ic_yt_home_outline),
                 Tab.SHORTS to (R.drawable.ic_shorts to R.drawable.ic_shorts), Tab.SUBS to (R.drawable.ic_yt_subs to R.drawable.ic_yt_subs_outline))
-            for (t in listOf(Tab.HOME, Tab.SHORTS)) bottom(railItem(ytIcons.getValue(t).second, t.title) {
+            for (t in if (vk) listOf(Tab.HOME) else listOf(Tab.HOME, Tab.SHORTS)) bottom(railItem(ytIcons.getValue(t).second, t.title) {
                 if (t == Tab.SHORTS) openShortsFeed() else show(t) }).also { it.tag = ytIcons[t]; railTabs += t to it }
             youItem = bottom(railItem(R.drawable.ic_yt_account, "Вы") { showYou() })
             // только значки, без подписей — как в новом YouTube
@@ -314,8 +323,8 @@ class YouTubeActivity : AppCompatActivity() {
                 setPadding(px(11f), px(11f), px(11f), px(11f)); setOnClickListener { click() }
             }
             logoRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12f), px(2f), px(4f), px(2f)) }
-            logoRow!!.addView(ImageView(this).apply { setImageResource(R.drawable.ic_youtube) }, LinearLayout.LayoutParams(px(30f), px(30f)))
-            logoRow!!.addView(TextView(this).apply { text = "YouTube"; setTextColor(Color.WHITE); textSize = 20f
+            logoRow!!.addView(ImageView(this).apply { setImageResource(brandIcon) }, LinearLayout.LayoutParams(px(30f), px(30f)))
+            logoRow!!.addView(TextView(this).apply { text = brand; setTextColor(Color.WHITE); textSize = 20f
                 typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD); setPadding(px(4f), 0, 0, 0) })
             logoRow!!.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
             logoRow!!.addView(icon(R.drawable.ic_yt_cast, "Продолжить на проекторе или ТВ") { cast() }, LinearLayout.LayoutParams(px(46f), px(46f)))
@@ -330,7 +339,7 @@ class YouTubeActivity : AppCompatActivity() {
         }
         root.addView(head, LinearLayout.LayoutParams(-1, -2))
         // темы под шапкой, как в YouTube: «Все», «Музыка», «Игры»…
-        if (!tv) {
+        if (!tv && !vk) {
             chips = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12f), px(6f), px(12f), px(8f)) }
             // как в новом YouTube: текстовые вкладки, выбранная — в тёмной «таблетке»
             for (c in listOf("Главная", "Подписки", "Музыка", "Игры", "Новости", "Спорт", "Фильмы", "Мультфильмы", "Подкасты", "Кулинария", "Наука"))
@@ -425,6 +434,10 @@ class YouTubeActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         adapter.notifyDataSetChanged() // отметки «досмотрено»
+        if (vk) {   // вернулись со входа в ВК — показать раздел заново
+            if (vkWasIn != Vk.signedIn()) { vkWasIn = Vk.signedIn(); if (channel == null && query == null) show(tab, fresh = true) }
+            return
+        }
         // вход в аккаунт проверяем не на экране (браузерный модуль на слабой приставке запускается долго)
         Thread {
             val on = runCatching { YtAccount.signedIn() }.getOrDefault(false)
@@ -440,6 +453,7 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     @Volatile private var signedIn = false
+    private var vkWasIn = false
     /** аватары каналов из подписок — один раз, а не на каждую карточку */
     private var avatars: Map<String, String>? = null
     private fun avatarOf(channelUrl: String): String? =
@@ -470,6 +484,7 @@ class YouTubeActivity : AppCompatActivity() {
 
     /** ⚙ Настройки YouTube — всё в одном месте (из общих настроек Kino сюда переехало). */
     private fun ytSettings() {
+        if (vk) { vkSettings(); return }
         val sp = getSharedPreferences("settings", MODE_PRIVATE)
         fun on(k: String, d: Boolean = true) = sp.getBoolean(k, d)
         fun flip(k: String, d: Boolean = true) { sp.edit().putBoolean(k, !on(k, d)).apply(); ytSettings() }
@@ -552,6 +567,7 @@ class YouTubeActivity : AppCompatActivity() {
             (grid.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.scrollToPositionWithOffset(sv.pos, sv.off)
             return
         }
+        if (vk) { vkShow(t); return }
         // телефон: шапку прячем у Shorts (они открываются во весь экран)
         when (t) {
             Tab.SUBS -> {
@@ -797,6 +813,12 @@ class YouTubeActivity : AppCompatActivity() {
         query = q; channel = null
         for ((_, v) in railTabs) styleRail(v, false)
         sectionTitle.text = "Поиск: $q"
+        if (vk) {
+            if (VkVideo.isVk(q)) { PlayerActivity.open(this, listOf(q), listOf(brand), 0); return }
+            if (!Vk.signedIn()) { vkLogin(); return }
+            load { Vk.search(q).map { Cell.V(it) } }
+            return
+        }
         // ссылка на ролик или канал — сразу открываем
         if (YouTube.isYoutube(q)) {
             if (Regex("/(@|channel/|c/|user/)").containsMatchIn(q)) openChannel(YouTube.Chan(q, "", null))
@@ -815,6 +837,7 @@ class YouTubeActivity : AppCompatActivity() {
         sectionTitle.visibility = View.GONE
         for ((_, v) in railTabs) styleRail(v, false)
         renderChanBar(c)
+        if (vk) { load { (if (c.url.startsWith("vkalbum:")) Vk.album(c.url) else Vk.channel(c.url)).map { Cell.V(it) } }; return }
         load {
             // плейлист: от имени аккаунта (видны и закрытые, и «Понравившиеся»), иначе — открытый
             val list = Regex("[?&]list=([\\w-]+)").find(c.url)?.groupValues?.get(1)
@@ -838,7 +861,7 @@ class YouTubeActivity : AppCompatActivity() {
             text = c.name.ifBlank { if (c.url.contains("list=")) "Плейлист" else "Канал" } + if (c.subs > 0) "\n" + count(c.subs) + " подписчиков" else ""
             setTextColor(Color.WHITE); textSize = if (tv) 18f else 16f; setPadding(px(12f), 0, px(12f), 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (c.url.contains("list=")) return  // плейлист — подписываться не на что
+        if (c.url.contains("list=") || vk) return  // плейлист — подписываться не на что; ВК — подписки ведёт сам ВК
         val subbed = YtStore.subscribed(this, c.url)
         chanBar.addView(chip(if (subbed) "✓ Вы подписаны" else "Подписаться") {
             toggleSub(channel ?: c) { renderChanBar(channel ?: c) }
@@ -980,11 +1003,11 @@ class YouTubeActivity : AppCompatActivity() {
         if (v.channelUrl.isNotBlank()) {
             items += "Канал: ${v.channel}" to { openChannel(YouTube.Chan(v.channelUrl, v.channel, null)) }
             val s = YtStore.subscribed(this, v.channelUrl)
-            items += (if (s) "Отписаться от канала" else "Подписаться на канал") to {
+            if (!vk) items += (if (s) "Отписаться от канала" else "Подписаться на канал") to {
                 toggleSub(YouTube.Chan(v.channelUrl, v.channel, v.avatar))
             }
         }
-        if (tab == Tab.HOME && channel == null && query == null) {
+        if (!vk && tab == Tab.HOME && channel == null && query == null) {
             items += "Не интересует" to { hide(Repo.bare(v.url), "Ролик скрыт", v) }
             if (v.channelUrl.isNotBlank()) items += "Не рекомендовать канал" to { hide(v.channelUrl, "Канал больше не будет в рекомендациях", v) }
         }
@@ -1018,6 +1041,7 @@ class YouTubeActivity : AppCompatActivity() {
         gearBtn?.visibility = View.VISIBLE
         chipsBox?.visibility = View.GONE   // у «Вы» нет вкладок «Главная · Подписки…»
         if (!tv) sectionTitle.visibility = View.GONE
+        if (vk) { vkYou(); return }
         // как «Вы» в YouTube: История и Плейлисты — лентами вбок, ниже — список
         val hist = Repo.recent.filter { YouTube.isYoutube(it.uri) }.take(20).map { r ->
             RItem(r.name, "", thumbOf(r.uri)) { PlayerActivity.open(this, listOf(r.uri), listOf(r.name), 0) } }
@@ -1030,6 +1054,49 @@ class YouTubeActivity : AppCompatActivity() {
             Cell.A("tab:CHANNELS", "Каналы", "Подписки списком"),
             Cell.A("tab:COMMUNITY", "Сообщество", "Записи каналов"),
             Cell.A("tab:TRENDING", "Навигатор", "Популярное сейчас")), "")
+    }
+
+    // ---------------- ВК Видео ----------------
+
+    private fun vkLogin() = startActivity(Intent(this, VkLoginActivity::class.java))
+
+    private fun vkLoginCells() = listOf<Cell>(Cell.A("vklogin", "Войти через ВК",
+        "Подписки, поиск, каналы и ваши видео — после входа в аккаунт ВК (официальная страница ВК)"))
+
+    private fun vkShow(t: Tab) {
+        if (!Vk.signedIn() && t != Tab.HISTORY) { vkWasIn = false; set(vkLoginCells(), ""); return }
+        vkWasIn = Vk.signedIn()
+        when (t) {
+            Tab.HISTORY -> set(Repo.recent.filter { VkVideo.isVk(it.uri) }.map { r ->
+                Cell.V(YouTube.Vid(r.uri, r.name, "", "", null, -1, -1, r.time, "")) }, "История пуста")
+            Tab.CHANNELS -> load(emptyText = "Вы ни на кого не подписаны") { Vk.channels().map { Cell.C(it) } }
+            Tab.PLAYLISTS -> load(emptyText = "Видео пока нет") { Vk.albums().map { Cell.C(it) } }
+            else -> load(emptyText = "В подписках пока нет видео") { Vk.feed().map { Cell.V(it) } }
+        }
+    }
+
+    /** «Вы» в ВК Видео: история лентой, ниже — разделы и аккаунт. */
+    private fun vkYou() {
+        val hist = Repo.recent.filter { VkVideo.isVk(it.uri) }.take(20).map { r ->
+            RItem(r.name, "", null) { PlayerActivity.open(this, listOf(r.uri), listOf(r.name), 0) } }
+        set((if (hist.isNotEmpty()) listOf<Cell>(Cell.R("История", "tab:HISTORY", hist)) else emptyList()) + listOf(
+            Cell.A("tab:PLAYLISTS", "Мои видео и плейлисты", "Ваши видео и альбомы ВК"),
+            Cell.A("tab:CHANNELS", "Каналы", "Сообщества, на которые вы подписаны")) +
+            (if (Vk.signedIn()) emptyList() else vkLoginCells()), "")
+    }
+
+    private fun vkSettings() {
+        val items = ArrayList<YtSheet.Item>()
+        items += YtSheet.Item(R.drawable.ic_key, "Аккаунт ВК", if (Vk.signedIn()) Vk.userName().ifBlank { "Вход выполнен" } else "Войти") {
+            if (!Vk.signedIn()) vkLogin()
+            else MaterialAlertDialogBuilder(this).setTitle("Выйти из ВК?").setNegativeButton("Отмена", null)
+                .setPositiveButton("Выйти") { _, _ -> Vk.signOut(); vkWasIn = false; show(Tab.HOME, fresh = true) }.show()
+        }
+        if (tv) items += YtSheet.Item(R.drawable.ic_layers, "Роликов в ряд", "${tvCols()}") {
+            YtSheet.choice(this, "Роликов в ряд", (3..6).map { "$it" }, tvCols() - 3) { w -> setCols(w + 3) } }
+        items += YtSheet.Item(R.drawable.ic_link, "Открыть сайт ВК Видео") {
+            startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", "https://vkvideo.ru/")) }
+        YtSheet.menu(this, items, "Настройки ВК Видео")
     }
 
     private fun commentsSheet(url: String) {
@@ -1167,6 +1234,7 @@ class YouTubeActivity : AppCompatActivity() {
     private fun action(id: String) {
         if (id.startsWith("tab:")) { runCatching { show(Tab.valueOf(id.removePrefix("tab:"))) }; return }
         if (id == "account") { accountMenu(); return }
+        if (id == "vklogin") { vkLogin(); return }
         if (id.startsWith("plist:")) {
             val p = YtStore.lists(this).firstOrNull { it.id == id.removePrefix("plist:") } ?: return
             sectionTitle.visibility = View.VISIBLE; sectionTitle.text = p.name
@@ -1499,7 +1567,7 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     /** Канал — кружок с аватаром и имя под ним (как список каналов в YouTube). */
-    private fun isPl(c: YouTube.Chan) = c.url.startsWith("plist:") || c.url.startsWith("tab:") || c.url.contains("list=")
+    private fun isPl(c: YouTube.Chan) = c.url.startsWith("vkalbum:") || c.url.startsWith("plist:") || c.url.startsWith("tab:") || c.url.contains("list=")
 
     /** Плейлист — как в YouTube: обложка 16:9, сверху «стопка», в углу «≡ N видео», ниже название. */
     private inner class PlHolder(c: Context) : RecyclerView.ViewHolder(LinearLayout(c)) {
