@@ -236,8 +236,11 @@ class YouTubeActivity : AppCompatActivity() {
                 })
             }, LinearLayout.LayoutParams(-1, -2))
             tabs.addView(railItem(R.drawable.ic_search, "Поиск") { search.requestFocus(); showKeyboard() })
-            for (t in Tab.values()) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
+            // на ТВ Shorts и «Сообщество» не нужны
+            for (t in Tab.values()) if (t != Tab.SHORTS && t != Tab.COMMUNITY) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
             tabs.addView(railItem(R.drawable.ic_refresh, "Обновить") { refresh() })
+            colsItem = railItem(R.drawable.ic_layers, "${tvCols()} в ряд") { cycleCols() }
+            tabs.addView(colsItem)
             tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // аккаунт — внизу меню
             accountItem = railItem(R.drawable.ic_key, "Войти") { accountMenu() }
             tabs.addView(accountItem)
@@ -246,8 +249,8 @@ class YouTubeActivity : AppCompatActivity() {
                 l.firstOrNull()?.setOnKeyListener { _, k, e -> k == KeyEvent.KEYCODE_DPAD_UP && e.action == KeyEvent.ACTION_DOWN }
                 l.lastOrNull()?.setOnKeyListener { _, k, e -> k == KeyEvent.KEYCODE_DPAD_DOWN && e.action == KeyEvent.ACTION_DOWN }
             }
-            outer.addView(android.widget.ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(tabs) },
-                LinearLayout.LayoutParams(railW, -1))
+            railBox = android.widget.ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(tabs) }
+            outer.addView(railBox, LinearLayout.LayoutParams(railW, -1))
         } else {
             // нижняя панель: разделы + аккаунт; обновить — потянуть ленту вниз, поиск — строка сверху
             tabs = LinearLayout(this).apply {
@@ -356,14 +359,14 @@ class YouTubeActivity : AppCompatActivity() {
             itemAnimator = null
             adapter = this@YouTubeActivity.adapter
         }
-        val cols = maxOf(1, ((resources.displayMetrics.widthPixels - railW) / resources.displayMetrics.density / (if (tv) 290f else 300f)).toInt())
+        val cols = if (tv) tvCols() else maxOf(1, ((resources.displayMetrics.widthPixels - railW) / resources.displayMetrics.density / 300f).toInt())
         phoneOneCol = !tv && cols == 1
-        val span = cols * 3
+        val span = cols * 6   // ролик — 6 частей, канал-кружок — 2 (ТВ) / 2 (телефон: по 3 в ряд при 1 колонке)
         grid.layoutManager = GridLayoutManager(this, span).apply {
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                 override fun getSpanSize(p: Int) = when (cells.getOrNull(p)) {
-                    is Cell.V -> 3
-                    is Cell.C -> if (tv) 2 else 1   // каналы — кружки по 3 (телефон) / 6 (ТВ) в ряд
+                    is Cell.V -> 6
+                    is Cell.C -> if (tv) 3 else 2   // каналы — кружки по 3 (телефон) / по 2 на колонку (ТВ)
                     is Cell.P -> span
                     else -> span
                 }
@@ -390,6 +393,8 @@ class YouTubeActivity : AppCompatActivity() {
         box.addView(empty, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(outer)
+        // ТВ: перешли на ролики — меню слева уезжает (место отдаётся роликам)
+        if (tv) outer.viewTreeObserver.addOnGlobalFocusChangeListener { _, n -> if (inGrid(n)) setRail(false) }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -807,13 +812,51 @@ class YouTubeActivity : AppCompatActivity() {
         if (more != null && cells.isNotEmpty() && lm.findLastVisibleItemPosition() >= cells.size - 8) loadMore()
     }
 
+    /** На ТВ Shorts не показываем нигде (вертикальное видео на проекторе — узкая полоска). */
+    private fun noShorts(l: List<Cell>) = if (tv) l.filterNot { it is Cell.V && it.v.url.contains("/shorts/") } else l
+
+    // ---------- ТВ: роликов в ряд и левая панель, которая уезжает ----------
+    private var railBox: View? = null
+    private var colsItem: LinearLayout? = null
+    private fun tvCols() = getSharedPreferences("settings", MODE_PRIVATE).getInt("yt_tv_cols", 3).coerceIn(3, 6)
+    private fun cycleCols() {
+        val n = if (tvCols() >= 6) 3 else tvCols() + 1
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("yt_tv_cols", n).apply()
+        (colsItem?.getChildAt(1) as? TextView)?.text = "$n в ряд"
+        (grid.layoutManager as? GridLayoutManager)?.spanCount = n * 6
+        adapter.notifyDataSetChanged()
+    }
+    private fun railShown() = railBox?.visibility == View.VISIBLE
+    private fun setRail(show: Boolean) {
+        val r = railBox ?: return
+        if (show == railShown()) return
+        if (show) { r.visibility = View.VISIBLE; r.translationX = -r.width.toFloat(); r.animate().translationX(0f).setDuration(160).start() }
+        else r.animate().translationX(-r.width.toFloat()).setDuration(160).withEndAction { r.visibility = View.GONE; r.translationX = 0f }.start()
+    }
+    private fun inGrid(v: View?): Boolean { var p = v?.parent; while (p != null) { if (p === grid) return true; p = p.parent }; return false }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        // ТВ: стрелка влево с крайнего левого ролика — панель выезжает и получает фокус
+        if (tv && e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !railShown()) {
+            val f = currentFocus
+            val holder = f?.let { runCatching { grid.findContainingViewHolder(it) }.getOrNull() }
+            val lm = grid.layoutManager as? GridLayoutManager
+            if (holder != null && lm != null && lm.spanSizeLookup.getSpanIndex(holder.bindingAdapterPosition.coerceAtLeast(0), lm.spanCount) == 0) {
+                setRail(true)
+                railBox?.post { (railTabs.firstOrNull { it.first == tab }?.second ?: tabs.getChildAt(1))?.requestFocus() }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
     private fun set(list: List<Cell>, emptyText: String) {
         more = null
         token++
         loading.visibility = View.GONE
         if (::swipe.isInitialized) swipe.isRefreshing = false
-        cells = list; adapter.notifyDataSetChanged()
-        empty.text = emptyText; empty.visibility = if (list.isEmpty() && emptyText.isNotEmpty()) View.VISIBLE else View.GONE
+        cells = noShorts(list); adapter.notifyDataSetChanged()
+        empty.text = emptyText; empty.visibility = if (cells.isEmpty() && emptyText.isNotEmpty()) View.VISIBLE else View.GONE
         // на ТВ — фокус на первый ролик, но только если вы не листаете список и не в меню слева
         // (иначе тихое обновление ленты выдёргивало бы фокус наверх)
         if (tv) grid.post {
@@ -839,9 +882,10 @@ class YouTubeActivity : AppCompatActivity() {
                 moreBusy = false
                 if (my != token || isFinishing || more !== m) return@post
                 if (r.isEmpty()) { more = null; return@post }
+                val add = noShorts(r)
                 val start = cells.size
-                cells = cells + r
-                adapter.notifyItemRangeInserted(start, r.size)
+                cells = cells + add
+                adapter.notifyItemRangeInserted(start, add.size)
             }
         }.start()
     }

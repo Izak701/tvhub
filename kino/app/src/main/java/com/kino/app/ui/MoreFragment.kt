@@ -167,6 +167,12 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 com.kino.app.player.Segments.CATS.keys.count { com.kino.app.player.Segments.mode(ctx, it) == com.kino.app.player.Segments.AUTO }.let { n ->
                     "Сразу — $n из ${com.kino.app.player.Segments.CATS.size}; остальное — кнопкой «Пропустить» или отметкой на шкале" }
             ).view.setOnClickListener { sponsorDialog() }
+            if (isTv(ctx)) row(this, R.drawable.ic_layers, cBlue, "Роликов в ряд на ТВ", "${prefs.getInt("yt_tv_cols", 3)} в ряд").view.setOnClickListener {
+                val v = listOf(3, 4, 5, 6)
+                MaterialAlertDialogBuilder(ctx).setTitle("Роликов в ряд на ТВ")
+                    .setSingleChoiceItems(v.map { "$it в ряд" }.toTypedArray(), v.indexOf(prefs.getInt("yt_tv_cols", 3))) { d, w ->
+                        prefs.edit().putInt("yt_tv_cols", v[w]).apply(); d.dismiss(); build() }.show()
+            }
             switchRow(this, R.drawable.ic_play, cBlue, "Автопереход к следующему",
                 "Выкл — после ролика появится «Дальше», и вы выберете сами", prefs.getBoolean("yt_autoplay", true)) {
                 prefs.edit().putBoolean("yt_autoplay", it).apply()

@@ -62,7 +62,9 @@ object HomeData {
         // Продолжить: тайтлы каталога + видео из истории с позицией
         val cont = mutableListOf<HomeItem>()
         Repo.continueList().take(15).forEach { cont += HomeItem.TitleCard(it, true) }
-        Repo.recent.filter { r ->
+        // ролики YouTube — в своей истории (YouTube → Вы → История), здесь только Kino
+        val kinoRecent = Repo.recent.filter { !com.kino.app.player.YouTube.isYoutube(it.uri) }
+        kinoRecent.filter { r ->
             val p = Repo.progress[r.uri]
             p != null && !p.watched && p.position > 5000 && (p.duration == 0L || p.position < p.duration - 60_000)
         }.take(15).forEach { cont += HomeItem.Video(it) }
@@ -90,10 +92,10 @@ object HomeData {
         )
         quick.add(0, HomeItem.Action("search", "Поиск", R.drawable.ic_search, "На ваших сайтах и в Яндексе"))
         quick += HomeItem.Action("add", "Добавить фильм", R.drawable.ic_movie, "В свой каталог")
-        if ("quick" in show || (tv && cont.isEmpty() && Repo.recent.isEmpty() && "sites" !in show))
+        if ("quick" in show || (tv && cont.isEmpty() && kinoRecent.isEmpty() && "sites" !in show))
             out += HomeRow("Быстрый доступ", CardKind.TILE, quick)
 
-        val hist = Repo.recent.take(30).map { HomeItem.Video(it) }
+        val hist = kinoRecent.take(30).map { HomeItem.Video(it) }
         if (hist.isNotEmpty() && "history" in show) out += HomeRow("История", CardKind.WIDE, hist)
 
         fun poster(name: String, list: List<Title>) {
