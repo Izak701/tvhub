@@ -167,22 +167,31 @@ object YtAccount {
      */
     fun markWatched(videoId: String) {
         val pr = call("player", JSONObject().put("videoId", videoId))
-        val base = pr.optJSONObject("playbackTracking")?.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl")
-            ?.takeIf { it.startsWith("http") }
+        val tr = pr.optJSONObject("playbackTracking")
             ?: error("нет адреса истории (" + pr.optJSONObject("playabilityStatus")?.optString("status") + ")")
         val abc = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
         val rnd = java.security.SecureRandom()
         val cpn = (1..16).map { abc[rnd.nextInt(abc.length)] }.joinToString("")
-        val c = URL(base.replace("https://s.youtube.com", "https://www.youtube.com") + "&ver=2&cpn=$cpn").openConnection() as HttpURLConnection
-        c.connectTimeout = 10000; c.readTimeout = 10000
-        c.setRequestProperty("Cookie", cookies())
-        auth()?.let { c.setRequestProperty("Authorization", it) }
-        c.setRequestProperty("X-Goog-AuthUser", "0")
-        c.setRequestProperty("Origin", ORIGIN)
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-        val code = c.responseCode; c.disconnect()
-        android.util.Log.i("KinoYT", "history $videoId → $code")
-        if (code >= 400) error("YouTube ответил $code")
+        // как yt-dlp: «начал смотреть» (playback) и «посмотрел» (watchtime); el=detailpage — иначе YouTube считает это Shorts
+        for ((full, key) in listOf(false to "videostatsPlaybackUrl", true to "videostatsWatchtimeUrl")) {
+            val base = tr.optJSONObject(key)?.optString("baseUrl")?.takeIf { it.startsWith("http") } ?: error("нет адреса $key")
+            val u = android.net.Uri.parse(base)
+            val len = ((u.getQueryParameter("len")?.toDoubleOrNull() ?: 1.5) - 1).toString()
+            val b = u.buildUpon().clearQuery()
+            u.queryParameterNames.filter { it !in setOf("ver", "cpn", "cmt", "el", "st", "et") }
+                .forEach { k -> u.getQueryParameters(k).forEach { v -> b.appendQueryParameter(k, v) } }
+            b.appendQueryParameter("ver", "2").appendQueryParameter("cpn", cpn)
+                .appendQueryParameter("cmt", len).appendQueryParameter("el", "detailpage")
+            if (full) b.appendQueryParameter("st", "0").appendQueryParameter("et", len)
+            val c = URL(b.build().toString()).openConnection() as HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 10000
+            c.setRequestProperty("Cookie", cookies())
+            c.setRequestProperty("Origin", ORIGIN); c.setRequestProperty("Referer", "$ORIGIN/watch?v=$videoId")
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+            val code = c.responseCode; c.disconnect()
+            android.util.Log.i("KinoYT", "history $key $videoId → $code")
+            if (code >= 400) error("YouTube ответил $code")
+        }
     }
 
     /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */

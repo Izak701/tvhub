@@ -24,8 +24,8 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 101
-        versionName = "3.98"
+        versionCode = 102
+        versionName = "3.99"
     }
 
     // x86 (эмуляторы) не нужен — общий APK остаётся ~50 МБ, а не 95
