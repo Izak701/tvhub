@@ -117,19 +117,23 @@ adb shell "am start -n $PKG/.ui.ShortsActivity --esal uris 'http://10.0.2.2:8001
 shot 39c_shorts 12
 adb shell input swipe 500 1400 500 300 150; shot 39d_shorts_next 8
 adb shell am force-stop $PKG
-# экран просмотра YouTube (телефон): видео сверху, лента под ним; ⛶ свайпом вверх и назад
-adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'http://10.0.2.2:8001/v/ep3.mp4?tok=w1' --esal names 'Тестовый ролик для экрана просмотра' --ei index 0"
-shot 39e_watch 12
-adb shell input tap 900 400; shot 39f_watch_ctl 1
-adb shell input swipe 900 700 900 80 120; shot 39g_watch_full 6
-adb shell input keyevent KEYCODE_BACK; shot 39h_watch_back 5
-adb logcat -d | grep -E "AndroidRuntime" | tail -10
-adb shell am force-stop $PKG
 adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
 
 echo "== 6. Обезьянка (случайные нажатия)"
 adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 200 -s 42 -v 1500 > $OUT/monkey.txt 2>&1
 shot 40_after_monkey 2
+adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"
+# после monkey (чтобы не менять его прогон): экран просмотра YouTube (телефон): видео сверху, лента под ним; ⛶ свайпом вверх и назад
+adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'http://10.0.2.2:8001/v/ep3.mp4?tok=w1' --esal names 'Тестовый ролик для экрана просмотра' --ei index 0"
+shot 39e_watch 12
+adb shell input tap 900 400; shot 39f_watch_ctl 1
+adb shell input swipe 900 700 900 80 120; shot 39g_watch_full 6
+adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -3
+adb logcat -d | grep -E "KinoWatch|ActivityTaskManager: START.*(Player|YtWatch)" | tail -8
+adb shell input keyevent KEYCODE_BACK; shot 39h_watch_back 5
+adb logcat -d | grep -E "AndroidRuntime" | tail -10
+adb shell am force-stop $PKG
+adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
 
 adb logcat -d > $OUT/logcat_full.txt
 adb logcat -d -b crash > $OUT/logcat_crash.txt

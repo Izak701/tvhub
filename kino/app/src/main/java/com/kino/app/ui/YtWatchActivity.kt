@@ -263,6 +263,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     /** Полный экран — обычный плеер Kino в горизонтали; вернётся сюда свайпом вниз / поворотом. */
     private fun fullscreen() {
+        android.util.Log.i("KinoWatch", "fullscreen leaving=$leaving cur=${svc?.current() != null}")
         if (leaving != null || svc?.current() == null) return
         handOver("full")
         startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
@@ -417,6 +418,7 @@ class YtWatchActivity : AppCompatActivity() {
                 return true
             }
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                android.util.Log.i("KinoWatch", "fling vx=$vx vy=$vy")
                 if (kotlin.math.abs(vy) < 900 || kotlin.math.abs(vy) < 1.5f * kotlin.math.abs(vx)) return false
                 if (vy < 0) fullscreen() else minimize()
                 return true
