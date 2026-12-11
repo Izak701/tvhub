@@ -189,6 +189,16 @@ object MiniPlayer {
         view = null; video = null; titleV = null; playV = null; host = null; svc = null
     }
 
+    /** Сейчас в мини-плеере ролик YouTube для экрана просмотра (телефон). */
+    fun ytWatch(a: Activity): Boolean = active && svc?.current()?.uri?.let { YtWatchActivity.wants(a, listOf(it), 0) } == true
+
+    /** Развернуть и сразу «Продолжить на…». */
+    fun castFrom(a: Activity) {
+        active = false
+        hide()
+        a.startActivity(Intent(a, YtWatchActivity::class.java).putExtra("cast", true))
+    }
+
     private fun expand(a: Activity) {
         active = false
         val u = svc?.current()?.uri   // до hide(): он обнуляет svc

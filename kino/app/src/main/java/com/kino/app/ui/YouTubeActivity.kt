@@ -1070,6 +1070,7 @@ class YouTubeActivity : AppCompatActivity() {
                 .setPositiveButton("Понятно", null).show()
             return
         }
+        if (MiniPlayer.ytWatch(this)) { MiniPlayer.castFrom(this); return }
         startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
             .putExtra(PlayerActivity.EXTRA_HANDOFF, true))
     }

@@ -33,9 +33,23 @@ object Cloud {
         val me = JSONObject(req("GET", "/user", null, t))
         val login = me.optString("login")
         prefs().edit().putString("token", t).putString("user", login).remove("error").apply()
-        // устройство, где вошли токеном, — главное: на нём создаётся ключ шифрования, остальные получают его при сопряжении
-        if (!Vault.has(app)) { Vault.ensure(app); Sync.setMain(true) }
-        findOrCreateGist()
+        val gid = findOrCreateGist()
+        if (!Vault.has(app)) {
+            // в аккаунте уже есть главное устройство — это становится дополнительным: ждём подтверждения кодом
+            val g = JSONObject(req("GET", "/gists/$gid", null))
+            val o = Devices.read { fileText(g, it) }
+            if (Devices.hasOtherMain(o, g.optJSONObject("files")?.has(STATE_ENC) == true)) {
+                val (_, txt) = Devices.request(o)
+                writeFile(Devices.FILE, txt)
+                prefs().edit().putString("error", "Ждёт подтверждения на главном устройстве").apply()
+                return login
+            }
+            // иначе это первое устройство аккаунта — главное: на нём создаётся ключ шифрования.
+            // Старую копию, зашифрованную ключом, которого ни у кого не осталось, убираем — начнём заново.
+            if (g.optJSONObject("files")?.has(STATE_ENC) == true)
+                req("PATCH", "/gists/$gid", JSONObject().put("files", JSONObject().put(STATE_ENC, JSONObject.NULL).put(FULL_ENC, JSONObject.NULL)).toString())
+            Vault.ensure(app); Sync.setMain(true)
+        }
         sync()
         return login
     }
@@ -98,6 +112,7 @@ object Cloud {
      */
     @Synchronized fun sync(): Boolean {
         if (!signedIn()) return false
+        if (!Vault.has(app) && Devices.waitingCode() != null && pendingCheck() != "ok") return false
         if (Sync.isMain()) Vault.ensure(app)
         if (!Vault.has(app)) { prefs().edit().putString("error", "Нет ключа — сопрягите с главным устройством").apply(); return false }
         try {
@@ -106,6 +121,17 @@ object Cloud {
             var changed = false
             var newHash: Int? = null
             val files = JSONObject()
+
+            // 0) «Мои устройства»: отметиться; если отключили с главного — забыть ключ и вход
+            val (dtxt, removed) = Devices.touch(Devices.read { fileText(g, it) })
+            if (dtxt != null) files.put(Devices.FILE, JSONObject().put("content", dtxt))
+            if (removed) {
+                req("PATCH", "/gists/$id", JSONObject().put("files", JSONObject().put(Devices.FILE, JSONObject().put("content", dtxt))).toString())
+                Sync.unpair()
+                prefs().edit().putString("error", "Устройство отключено с главного").apply()
+                Sync.onMain { Sync.onChanged?.invoke() }
+                return true
+            }
 
             // 1) общее состояние
             val remote = fileText(g, STATE_ENC)?.let { Vault.open(app, it) }?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -145,6 +171,49 @@ object Cloud {
             prefs().edit().putString("error", msg).apply()
             throw e
         }
+    }
+
+    // ---------------- «Мои устройства» ----------------
+
+    private fun writeFile(name: String, text: String) =
+        req("PATCH", "/gists/${gist()}", JSONObject().put("files", JSONObject().put(name, JSONObject().put("content", text))).toString())
+
+    private fun devices(): JSONObject {
+        val g = JSONObject(req("GET", "/gists/${findOrCreateGist()}", null))
+        return Devices.read { fileText(g, it) }
+    }
+
+    /** Новое устройство: подтвердили ли на главном. @return "ok" / "wait" / "badcode" / "rejected" */
+    @Synchronized fun pendingCheck(): String {
+        val o = devices()
+        val (st, txt) = Devices.check(o)
+        if (txt != null) writeFile(Devices.FILE, txt)
+        when (st) {
+            "ok" -> prefs().edit().remove("error").apply()
+            "rejected" -> signOut()
+        }
+        return st
+    }
+
+    /** Список устройств из облака (свежий). */
+    @Synchronized fun refreshDevices(): List<Devices.Dev> {
+        val o = devices()
+        val (txt, _) = if (Vault.has(app)) Devices.touch(o) else (null to false)
+        if (txt != null) writeFile(Devices.FILE, txt)
+        return Devices.cached()
+    }
+
+    /** Главное: подтвердить устройство кодом с его экрана. */
+    @Synchronized fun approve(id: String, code: String) { val o = devices(); Devices.approve(o, id, code); writeFile(Devices.FILE, o.toString()) }
+    /** Главное: отклонить запрос или отключить устройство (оно забудет ключ и вход на ближайшей синхронизации). */
+    @Synchronized fun setRole(id: String, role: String) { val o = devices(); Devices.setRole(o, id, role); writeFile(Devices.FILE, o.toString()) }
+
+    /** Главное выходит из аккаунта: освободить место главного (иначе новое устройство будет ждать подтверждения от него). */
+    fun leaveAsMain() {
+        runCatching { val o = devices(); Devices.handOverMain(o); writeFile(Devices.FILE, o.toString()) }
+        // ключ забываем: при новом входе это устройство подключится как дополнительное (если главное есть) — данные остаются
+        Sync.setMain(false)
+        Sync.unpair()
     }
 
     /** Отпечаток содержимого без учёта порядка ключей. */

@@ -90,6 +90,17 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             pending?.let { applyIntent(s, it) }
             pending = null
             if (s.items.isEmpty()) { finish(); return }
+            // телефон, играет YouTube (уведомление, «Продолжить на…» и т. п.) — везде один экран просмотра в стиле YouTube
+            val i = intent
+            if (i?.getBooleanExtra(EXTRA_FROM_SERVICE, false) == true && !i.getBooleanExtra(EXTRA_CLASSIC, false) &&
+                !i.getBooleanExtra(EXTRA_PIP, false) && !fromWatch && !shortsMode && !isInPictureInPictureMode &&
+                s.current()?.uri?.let { YtWatchActivity.wants(this@PlayerActivity, listOf(it), 0) } == true) {
+                val cast = i.getBooleanExtra(EXTRA_HANDOFF, false)
+                toMini = true   // уходим, не останавливая звук
+                startActivity(Intent(this@PlayerActivity, YtWatchActivity::class.java).putExtra("cast", cast))
+                finish(); @Suppress("DEPRECATION") overridePendingTransition(0, 0)
+                return
+            }
             MiniPlayer.active = false
             runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } // картинка могла быть в мини-плеере
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
@@ -346,7 +357,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
         if (!epsAuto && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
         if (shortsMode) { applyShortsLayout(); svc?.loopOne = true }
-        else if (com.kino.app.player.YouTube.isYoutube(it.uri)) applyYtLayout()
+        else if (com.kino.app.player.YouTube.isYoutube(it.uri)) { applyYtLayout(); bindTvActions() }
         findViewById<TextView>(R.id.subtitle).text = s.subtitleText().let { t ->
             if (s.startedAt > 0) (if (t.isEmpty()) "" else "$t · ") + "продолжение с ${fmt(s.startedAt)}" else t
         }
@@ -1898,8 +1909,24 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             setImageResource(icon); contentDescription = desc
             val px = (size * resources.displayMetrics.density).toInt()
             layoutParams = android.widget.LinearLayout.LayoutParams(px, px).apply { marginStart = (4 * resources.displayMetrics.density).toInt() }
-            setOnClickListener { click(it); scheduleHide() }
+            setOnClickListener { YtSheet.press(it); click(it); scheduleHide() }
         }
+
+    // ТВ: 👍 👎 🔖 — с состоянием и анимацией, как на телефоне (YtActions)
+    private var tvLike: ImageButton? = null
+    private var tvDislike: ImageButton? = null
+    private var tvSave: ImageButton? = null
+    private var tvActsUri: String? = null
+
+    private fun bindTvActions() {
+        val c = svc?.current() ?: return
+        if (tvLike == null || c.uri == tvActsUri || !com.kino.app.player.YouTube.isYoutube(c.uri)) return
+        tvActsUri = c.uri
+        val v = com.kino.app.player.YouTube.Vid(c.uri, c.name, "", "", null, 0, 0, 0, "")
+        YtActions(this, v).bind(tvLike, tvDislike, tvSave)
+        // YtActions ставит свои обработчики — оставляем и автоскрытие панели
+        listOf(tvLike, tvDislike, tvSave).forEach { b -> b?.setOnFocusChangeListener { _, f -> if (f) scheduleHide() } }
+    }
 
     private fun ytPill(icon: Int, text: String, click: () -> Unit) = TextView(this, null, 0, R.style.CtrlChip).apply {
         this.text = text
@@ -2162,8 +2189,6 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         listOf(curTime, seek, totalTime, rotate, nextChip).forEach { detach(it) }
         bottom.removeAllViews()
         val gear = ytBtn(R.drawable.ic_settings, "Настройки") { ytSettings() }
-        val like = { ytBtn(R.drawable.ic_thumb_up, "Нравится") { rate(uri(), "like", "Отмечено: нравится") } }
-        val dislike = { ytBtn(R.drawable.ic_thumb_down, "Не нравится") { rate(uri(), "dislike", "Отмечено: не нравится") } }
         val comments = { ytBtn(R.drawable.ic_comment, "Комментарии") { commentsMenu(uri()) } }
         val seekLp = android.widget.LinearLayout.LayoutParams(-1, -2)
         // шкала — красная, как в YouTube
@@ -2230,8 +2255,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
             playBtn.setPadding((14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
             row.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
-            row.addView(subs); row.addView(like()); row.addView(dislike()); row.addView(comments())
-            row.addView(ytBtn(R.drawable.ic_bookmark, "Сохранить") { ytSave() })
+            tvLike = ytBtn(R.drawable.ic_yt_like, "Нравится") {}
+            tvDislike = ytBtn(R.drawable.ic_yt_like, "Не нравится") {}.apply { rotation = 180f; scaleX = -1f }
+            tvSave = ytBtn(R.drawable.ic_yt_save, "Сохранить") {}
+            row.addView(subs); row.addView(tvLike); row.addView(tvDislike); row.addView(comments())
+            row.addView(tvSave)
+            tvActsUri = null; bindTvActions()
             row.addView(ytBtn(R.drawable.ic_info, "Описание") { ytDescription() })
             row.addView(gear); row.addView(more)
             bottom.addView(row, android.widget.LinearLayout.LayoutParams(-1, -2))
@@ -2480,6 +2509,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         const val EXTRA_FROM_WATCH = "fromWatch"
         /** значок «трансляция» в YouTube-разделе: сразу «Продолжить на…» (проектор/ТВ с Kino) */
         const val EXTRA_HANDOFF = "handoffNow"
+        /** Открыть именно этот плеер (не экран просмотра YouTube). */
+        const val EXTRA_CLASSIC = "classic"
 
         fun fmt(ms: Long): String {
             val s = ms / 1000

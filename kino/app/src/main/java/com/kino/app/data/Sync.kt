@@ -364,6 +364,7 @@ object Sync {
     // ---------------- сопряжение по PIN ----------------
 
     @Volatile private var top: java.lang.ref.WeakReference<Activity>? = null
+    fun topActivity(): Activity? = top?.get()
     @Volatile private var pairPin: String? = null
     @Volatile private var pairUntil = 0L
     /** Вызывается на ТВ, когда сопряжение прошло (закрыть окно с PIN). */
@@ -403,7 +404,7 @@ object Sync {
 
     /** Отключиться от главного устройства (дополнительное устройство). */
     fun unpair() {
-        Vault.forget(app); Cloud.signOut(); prefs().edit().remove("main_name").remove("full_at").apply()
+        Vault.forget(app); Cloud.signOut(); Devices.clear(); prefs().edit().remove("main_name").remove("full_at").apply()
     }
 
     /** Телефон: отправить на устройство ключ (и вход в облако), зашифровав PIN-кодом с его экрана. */
