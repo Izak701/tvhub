@@ -318,7 +318,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 seek.isEnabled = ev.lengthChanged > 0
                 seek.post { drawSegments(); loadYtExtras() }
             }
-            MediaPlayer.Event.TimeChanged -> if (!userSeeking && keySeek < 0) {
+            MediaPlayer.Event.TimeChanged -> if (ev.timeChanged > 0 && splash != null) hideSplash()
+            else if (!userSeeking && keySeek < 0) {
                 // пока поток догружается после перемотки, полоса показывает цель, а не старое время
                 val t = svc?.pendingSeek()?.takeIf { it >= 0 && kotlin.math.abs(it - ev.timeChanged) > 3000 } ?: ev.timeChanged
                 curTime.text = fmt(t)
@@ -357,7 +358,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
         if (!epsAuto && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
         if (shortsMode) { applyShortsLayout(); svc?.loopOne = true }
-        else if (com.kino.app.player.YouTube.isYoutube(it.uri)) { applyYtLayout(); bindTvActions() }
+        else if (com.kino.app.player.YouTube.isYoutube(it.uri)) { applyYtLayout(); bindTvActions(); if (isTv()) showSplash(it.uri, it.name) }
         findViewById<TextView>(R.id.subtitle).text = s.subtitleText().let { t ->
             if (s.startedAt > 0) (if (t.isEmpty()) "" else "$t · ") + "продолжение с ${fmt(s.startedAt)}" else t
         }
@@ -376,7 +377,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         setControls(true)
     }
 
-    override fun onError(msg: String) = showError(msg)
+    override fun onError(msg: String) { hideSplash(); showError(msg) }
 
     override fun onInfo(msg: String) = info(msg)
 
@@ -1896,6 +1897,50 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private var sheet: android.view.View? = null
 
     private class MItem(val icon: Int, val title: String, val value: String? = null, val toggle: Boolean? = null, val act: () -> Unit)
+
+    // ---------------- ТВ: заставка ролика YouTube, пока грузится (как YouTube на ТВ) ----------------
+    private var splash: FrameLayout? = null
+    private var splashUri: String? = null
+
+    private fun showSplash(uri: String, name: String) {
+        if (uri == splashUri) return
+        splashUri = uri
+        val s = svc ?: return
+        if (s.mp.isPlaying && s.mp.time > 0) return   // уже играет (вернулись в плеер)
+        val d = resources.displayMetrics.density
+        val root = findViewById<FrameLayout>(android.R.id.content)
+        splash?.let { root.removeView(it) }
+        val f = FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK); isClickable = true }
+        val img = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
+        f.addView(img, FrameLayout.LayoutParams(-1, -1))
+        com.kino.app.player.YouTube.videoId(uri)?.let { id ->
+            ImageLoader.loadBitmap("https://i.ytimg.com/vi/$id/maxresdefault.jpg") { b ->
+                if (b != null && b.width > 200) img.setImageBitmap(b)
+                else ImageLoader.load(img, "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+            }
+        }
+        f.addView(View(this).apply { background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xEE000000.toInt(), 0x55000000, 0x33000000)) },
+            FrameLayout.LayoutParams(-1, -1))
+        f.addView(android.widget.ProgressBar(this).apply {
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(0xFFFF0033.toInt()) },
+            FrameLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt(), android.view.Gravity.CENTER))
+        f.addView(TextView(this).apply {
+            text = name; setTextColor(android.graphics.Color.WHITE); textSize = 26f; maxLines = 2
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; ellipsize = android.text.TextUtils.TruncateAt.END
+            setShadowLayer(8f, 0f, 2f, 0xCC000000.toInt())
+        }, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM).apply { setMargins((48 * d).toInt(), 0, (48 * d).toInt(), (48 * d).toInt()) })
+        f.alpha = 0f
+        root.addView(f, FrameLayout.LayoutParams(-1, -1))
+        f.animate().alpha(1f).setDuration(150).start()
+        splash = f
+    }
+
+    private fun hideSplash() {
+        val f = splash ?: return
+        splash = null
+        f.animate().alpha(0f).setDuration(350).withEndAction { (f.parent as? android.view.ViewGroup)?.removeView(f) }.start()
+    }
 
     // ---------------- YouTube: кнопки как в приложении YouTube ----------------
     // Телефон — как YouTube на телефоне (вверху: свернуть, название, субтитры, ⚙, ⋮; по центру ⏮ ⏯ ⏭;

@@ -86,7 +86,7 @@
             android:name=".ui.YtWatchActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
             android:exported="false"
-            android:theme="@style/Theme.Kino.Fullscreen" />
+            android:theme="@style/Theme.Kino.Watch" />
         <activity
             android:name=".ui.ShortsActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
