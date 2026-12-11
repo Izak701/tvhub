@@ -148,8 +148,23 @@ object Vk {
 
     // ---------------- разделы ----------------
 
-    /** Главная: новые видео из подписок. */
-    fun feed(): List<YouTube.Vid> = vids(call("newsfeed.get", mapOf("filters" to "video", "count" to "100")))
+    /**
+     * Главная: новые видео из подписок. Ленту новостей (newsfeed) ВК не даёт входу VK ID,
+     * поэтому собираем сами: свежие ролики каналов, на которые вы подписаны, по дате.
+     */
+    fun feed(): List<YouTube.Vid> {
+        val chans = channels()
+        val owners = chans.take(24).mapNotNull { it.url.removePrefix("vk:").toLongOrNull() }
+        if (owners.isEmpty()) return emptyList()
+        // execute — до 25 запросов за один вызов (у ВК лимит ~3 запроса в секунду)
+        val code = "return [" + owners.joinToString(",") { "API.video.get({\"owner_id\":$it,\"count\":8,\"extended\":1})" } + "];"
+        val one = runCatching { call("execute", mapOf("code" to code)) }.getOrNull()
+        val all = if (one != null) vids(one) else owners.flatMap { o ->
+            Thread.sleep(350); runCatching { videos(o) }.getOrDefault(emptyList()).take(8) }
+        val names = chans.associate { it.url to (it.name to it.avatar) }   // execute не возвращает названия каналов
+        return all.map { v -> names[v.channelUrl]?.let { (n, a) -> v.copy(channel = v.channel.ifBlank { n }, avatar = v.avatar ?: a) } ?: v }
+            .sortedByDescending { it.date }
+    }
 
     fun search(q: String): List<YouTube.Vid> = vids(call("video.search", mapOf("q" to q, "count" to "100", "extended" to "1", "adult" to "0")))
 
