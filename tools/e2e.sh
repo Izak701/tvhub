@@ -132,6 +132,7 @@ adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'http://10.0.2.2:800
 shot 39e_watch 12
 adb shell input tap 540 350; shot 39f_watch_ctl 1
 adb shell input tap 540 350; sleep 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1   # «System UI не отвечает» на перегруженном эмуляторе
 adb shell input swipe 540 520 540 120 120; shot 39g_watch_full 14
 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -3
 adb logcat -d | grep -E "KinoWatch|ActivityTaskManager: START.*(Player|YtWatch)" | tail -8
