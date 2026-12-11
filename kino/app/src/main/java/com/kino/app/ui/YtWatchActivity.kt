@@ -108,7 +108,11 @@ class YtWatchActivity : AppCompatActivity() {
                 MediaPlayer.Event.Vout -> svc?.mp?.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
             }
         }
-        override fun onStateChanged() { paintPlay(); refreshIfChanged() }
+        override fun onStateChanged() {
+            // как YouTube: продолжаем с места, где остановились, без вопроса
+            svc?.let { s -> if (s.resumeAsk > 0) { toast("Продолжено с ${fmt(s.resumeAsk)}"); s.resumeAsk = 0 } }
+            paintPlay(); refreshIfChanged()
+        }
         override fun onError(msg: String) { spinner.visibility = View.GONE; toast(msg) }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
@@ -161,9 +165,8 @@ class YtWatchActivity : AppCompatActivity() {
         if (savedInstanceState == null) pendingIntent = intent
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF0F0F0F.toInt()) }
-        val w = resources.displayMetrics.widthPixels
-        videoBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        root.addView(videoBox, LinearLayout.LayoutParams(-1, w * 9 / 16))
+        videoBox = Ratio(this).apply { setBackgroundColor(Color.BLACK) }
+        root.addView(videoBox, LinearLayout.LayoutParams(-1, -2))
         video = VLCVideoLayout(this)
         videoBox.addView(video, FrameLayout.LayoutParams(-1, -1))
         spinner = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE); visibility = View.GONE }
@@ -622,7 +625,7 @@ class YtWatchActivity : AppCompatActivity() {
         row.addView(nameLine, LinearLayout.LayoutParams(0, -2, 1f))
         if (ch.isNotBlank()) row.addView(YtSheet.subscribeButton(this, YtStore.subscribed(this, ch)) { b ->
             subscribe(ch, i?.uploaderName.orEmpty(), b.tag as Boolean) })
-        box.addView(row)
+        if (i != null) box.addView(row)   // пока грузится — без пустой строки канала
         // ряд кнопок-«таблеток»
         val scroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val pills = LinearLayout(this).apply { setPadding(px(12f), 0, px(12f), 0) }
@@ -686,14 +689,13 @@ class YtWatchActivity : AppCompatActivity() {
     private fun videoCard(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isClickable = true
             layoutParams = RecyclerView.LayoutParams(-1, -2) }
-        val w = resources.displayMetrics.widthPixels
-        val frame = FrameLayout(this)
+        val frame = Ratio(this)
         frame.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF222222.toInt()); id = View.generateViewId(); tag = "thumb" }, FrameLayout.LayoutParams(-1, -1))
         frame.addView(TextView(this).apply { tag = "dur"; setTextColor(Color.WHITE); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
             setPadding(px(5f), px(1f), px(5f), px(1f))
             background = GradientDrawable().apply { setColor(0xCC000000.toInt()); cornerRadius = px(4f).toFloat() } },
             FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(8f), px(8f)) })
-        col.addView(frame, LinearLayout.LayoutParams(-1, w * 9 / 16))
+        col.addView(frame, LinearLayout.LayoutParams(-1, -2))
         val row = LinearLayout(this).apply { setPadding(px(12f), px(10f), px(4f), px(18f)) }
         row.addView(ImageView(this).apply { tag = "av"; clipToOutline = true; outlineProvider = YtSheet.circle(); scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x33FFFFFF) },
             LinearLayout.LayoutParams(px(36f), px(36f)).apply { marginEnd = px(12f) })
@@ -905,4 +907,12 @@ class YtWatchActivity : AppCompatActivity() {
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+}
+
+/** Рамка 16:9 по ширине (размер экрана в onCreate может быть ещё «до поворота»). */
+private class Ratio(c: Context) : FrameLayout(c) {
+    override fun onMeasure(w: Int, h: Int) {
+        val width = MeasureSpec.getSize(w)
+        super.onMeasure(w, MeasureSpec.makeMeasureSpec(width * 9 / 16, MeasureSpec.EXACTLY))
+    }
 }
