@@ -1576,7 +1576,7 @@ class YouTubeActivity : AppCompatActivity() {
         fun bind(ch: YouTube.Chan) {
             url = ch.url
             name.text = ch.name.ifBlank { ch.url.substringAfterLast('/') }
-            letter.text = name.text.trim().trimStart('@').take(1).uppercase()
+            letter.text = name.text.toString().trim().trimStart('@').take(1).uppercase()
             val hues = intArrayOf(0xFFC62828.toInt(), 0xFF6A1B9A.toInt(), 0xFF1565C0.toInt(), 0xFF00838F.toInt(), 0xFF2E7D32.toInt(), 0xFFEF6C00.toInt(), 0xFF4E342E.toInt())
             letter.setBackgroundColor(hues[(ch.url.hashCode() and 0x7fffffff) % hues.size])
             icon.setImageDrawable(null)
