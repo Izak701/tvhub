@@ -170,6 +170,9 @@ class YtWatchActivity : AppCompatActivity() {
         root.addView(videoBox, LinearLayout.LayoutParams(-1, -2))
         video = VLCVideoLayout(this)
         videoBox.addView(video, FrameLayout.LayoutParams(-1, -1))
+        // после полного экрана окно поворачивается обратно — VLC должен узнать новый размер, иначе чёрный экран
+        video.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) svc?.let { s -> runCatching { s.mp.updateVideoSurfaces() } } }
         spinner = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE); visibility = View.GONE }
         videoBox.addView(spinner, FrameLayout.LayoutParams(px(44f), px(44f), Gravity.CENTER))
         seekHint = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15f; typeface = Typeface.DEFAULT_BOLD; alpha = 0f
