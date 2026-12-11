@@ -973,7 +973,7 @@ class YouTubeActivity : AppCompatActivity() {
                 swipe.isRefreshing = false
                 r.onSuccess { l -> set(l, emptyText); this.more = more; if (more != null) grid.post { checkMore() } }
                 r.onFailure { e ->
-                    if (!quiet) set(emptyList(), "YouTube не ответил: ${e.message ?: e.javaClass.simpleName}\nПроверьте интернет. Если не проходит — обновите Kino: YouTube мог поменять сайт.")
+                    if (!quiet) set(emptyList(), "$brand не ответил: ${e.message ?: e.javaClass.simpleName}\nПроверьте интернет. Если не проходит — обновите Kino: $brand мог поменять сайт.")
                 }
             }
         }.start()
