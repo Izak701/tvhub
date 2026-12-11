@@ -142,6 +142,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun takeIntent(i: Intent) {
         if (i.hasExtra("shorts")) shortsMode = i.getBooleanExtra("shorts", false)
+        fromWatch = i.getBooleanExtra(EXTRA_FROM_WATCH, false)
+        if (fromWatch) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         if (i.getBooleanExtra(EXTRA_FROM_SERVICE, false)) return
         if (i.getStringArrayListExtra("uris") != null || i.data != null) pending = i
     }
@@ -187,6 +189,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     override fun onResume() {
         super.onResume()
         findViewById<View>(R.id.root)?.post { placeBars() } // настройки регуляторов могли измениться
+        if (fromWatch) { armedPortrait = false; watchOrient.enable() }
     }
 
     override fun onDestroy() {
@@ -203,7 +206,14 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** Свернуть в мини-плеер внутри Kino (телефон). false — нельзя (ТВ, выключено, нечего играть). */
     private var toMini = false
+    private var fromWatch = false
     private fun goMini(): Boolean {
+        if (fromWatch) {   // назад в экран просмотра: картинку он заберёт сам
+            toMini = true
+            svc?.let { s -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } }
+            finish(); overridePendingTransition(0, 0)
+            return true
+        }
         android.util.Log.i("KinoMini", "goMini svc=${svc != null} tv=${isTv()} locked=$locked shorts=$shortsMode cur=${svc?.current() != null} pref=${prefs().getBoolean("mini", true)}")
         val s = svc ?: return false
         if (isTv() || locked || shortsMode || s.current() == null || !prefs().getBoolean("mini", true)) return false
@@ -226,14 +236,33 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }
     }
 
+    // из экрана просмотра: телефон снова вертикально — выйти из полного экрана (как YouTube)
+    private var armedPortrait = false
+    private val watchOrient by lazy {
+        object : android.view.OrientationEventListener(this) {
+            override fun onOrientationChanged(o: Int) {
+                if (o == ORIENTATION_UNKNOWN || !fromWatch || isFinishing) return
+                val rot = runCatching { android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION) }.getOrDefault(0) == 1
+                if (!rot) return
+                if (o in 65..115 || o in 245..295) armedPortrait = true
+                else if ((o < 25 || o > 335) && armedPortrait) { armedPortrait = false; handler.post { goMini() } }
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        watchOrient.disable()
+    }
+
     override fun onStop() {
         super.onStop()
         handler.removeCallbacksAndMessages(null)
         svc?.let { s ->
-            s.listener = null
+            if (s.listener === this) s.listener = null   // экран просмотра мог уже подключиться
             s.savePos()
             when {
-                isFinishing && toMini -> { s.listener = null; if (bound) { unbindService(conn); bound = false }; svc = null; return } // мини-плеер уже держит картинку — не трогаем
+                isFinishing && toMini -> { if (bound) { unbindService(conn); bound = false }; svc = null; return } // мини-плеер уже держит картинку — не трогаем
                 isFinishing -> s.close() // «Назад» — остановить
                 !prefs().getBoolean("bg", true) -> { s.pause(); s.mp.setVideoTrackEnabled(false) }
                 else -> s.mp.setVideoTrackEnabled(false) // в фоне — только звук
@@ -1061,10 +1090,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         btn("Повторить", R.drawable.ic_refresh) { hideNextPanel(); s.playIndex(s.index) }
         btn("Закрыть", R.drawable.ic_close_x) { hideNextPanel() }
         btn("Выйти", R.drawable.ic_back) { finish() }
-        fun apLabel() = "Автовоспроизведение: " + if (prefs().getBoolean("yt_autoplay", false)) "вкл." else "выкл."
+        fun apLabel() = "Автовоспроизведение: " + if (prefs().getBoolean("yt_autoplay", true)) "вкл." else "выкл."
         lateinit var apBtn: android.widget.TextView
         apBtn = btn(apLabel(), R.drawable.ic_skip_next) {
-            prefs().edit().putBoolean("yt_autoplay", !prefs().getBoolean("yt_autoplay", false)).apply()
+            prefs().edit().putBoolean("yt_autoplay", !prefs().getBoolean("yt_autoplay", true)).apply()
             apBtn.text = apLabel()
         }
         box.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(btns) })
@@ -1445,6 +1474,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
         }
         findViewById<View>(R.id.rotateBtn).setOnClickListener {
+            if (fromWatch) { goMini(); return@setOnClickListener }
             requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT)
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         }
@@ -1896,7 +1926,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         items += YtSheet.Item(R.drawable.ic_rotate, "Повтор видео", if (s.loopOne) "Вкл." else "Выкл.") {
             s.loopOne = !s.loopOne; info(if (s.loopOne) "Видео будет повторяться" else "Повтор выключен") }
         items += YtSheet.Item(R.drawable.ic_history, "Таймер сна", sleepLabel ?: "Выкл.") { sleepMenu() }
-        val ap = prefs().getBoolean("yt_autoplay", false)
+        val ap = prefs().getBoolean("yt_autoplay", true)
         items += YtSheet.Item(R.drawable.ic_skip_next, "Автовоспроизведение", if (ap) "Вкл." else "Выкл.") {
             prefs().edit().putBoolean("yt_autoplay", !ap).apply()
             info(if (!ap) "Следующий ролик включится сам" else "Автовоспроизведение выключено")
@@ -2226,7 +2256,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     add(MItem(R.drawable.ic_star, "👍  Нравится") { rate(it.uri, "like", "Отмечено: нравится") })
                     add(MItem(R.drawable.ic_star, "👎  Не нравится") { rate(it.uri, "dislike", "Отмечено: не нравится") })
                 }
-                val ap = prefs().getBoolean("yt_autoplay", false)
+                val ap = prefs().getBoolean("yt_autoplay", true)
                 add(MItem(R.drawable.ic_skip_next, "Автопереход к следующему", toggle = ap) {
                     prefs().edit().putBoolean("yt_autoplay", !ap).apply()
                     info(if (!ap) "Следующий ролик включится сам" else "После ролика — выбор «Дальше»") })
@@ -2445,6 +2475,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     companion object {
         const val EXTRA_FROM_SERVICE = "fromService"
         const val EXTRA_PIP = "pipNow"
+        /** полный экран из экрана просмотра YouTube: свайп вниз / поворот — назад туда */
+        const val EXTRA_FROM_WATCH = "fromWatch"
 
         fun fmt(ms: Long): String {
             val s = ms / 1000
@@ -2455,6 +2487,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                  titleId: String? = null, sourceId: String? = null, startAt: Long = -1L, shorts: Boolean = false) {
             // Shorts — свой экран, как в YouTube, а не обычный плеер
             if (shorts) { ShortsActivity.open(ctx, uris, names, index); return }
+            // телефон: ролики YouTube — экран просмотра как в YouTube (видео сверху, лента под ним)
+            if (YtWatchActivity.wants(ctx, uris, index)) { YtWatchActivity.open(ctx, uris, names, index, startAt, referer, titleId, sourceId); return }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
                 .putExtra("shorts", shorts)
                 .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }

@@ -168,7 +168,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                     "Сразу — $n из ${com.kino.app.player.Segments.CATS.size}; остальное — кнопкой «Пропустить» или отметкой на шкале" }
             ).view.setOnClickListener { sponsorDialog() }
             switchRow(this, R.drawable.ic_play, cBlue, "Автопереход к следующему",
-                "Выкл — после ролика появится «Дальше», и вы выберете сами", prefs.getBoolean("yt_autoplay", false)) {
+                "Выкл — после ролика появится «Дальше», и вы выберете сами", prefs.getBoolean("yt_autoplay", true)) {
                 prefs.edit().putBoolean("yt_autoplay", it).apply()
             }
             switchRow(this, R.drawable.ic_history, cBlue, "История в аккаунте YouTube",

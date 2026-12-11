@@ -594,7 +594,7 @@ class PlaybackService : Service() {
                 }
                 markWatched(index)
                 // YouTube без автоперехода: не листаем очередь сами — показываем «Дальше», выбор за вами
-                val ytStop = current()?.uri?.let { u -> YouTube.isYoutube(u) } == true && !prefs().getBoolean("yt_autoplay", false)
+                val ytStop = current()?.uri?.let { u -> YouTube.isYoutube(u) } == true && !prefs().getBoolean("yt_autoplay", true)
                 if (ytStop) handler.post { listener?.onYoutubeEnded() ?: close() }
                 else if (index < items.lastIndex) handler.post { index++; playCurrent() }
                 else handler.post {
