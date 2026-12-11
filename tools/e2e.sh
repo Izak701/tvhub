@@ -117,6 +117,14 @@ adb shell "am start -n $PKG/.ui.ShortsActivity --esal uris 'http://10.0.2.2:8001
 shot 39c_shorts 12
 adb shell input swipe 500 1400 500 300 150; shot 39d_shorts_next 8
 adb shell am force-stop $PKG
+# экран просмотра YouTube (телефон): видео сверху, лента под ним; ⛶ свайпом вверх и назад
+adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'http://10.0.2.2:8001/v/ep3.mp4?tok=w1' --esal names 'Тестовый ролик для экрана просмотра' --ei index 0"
+shot 39e_watch 12
+adb shell input tap 900 400; shot 39f_watch_ctl 1
+adb shell input swipe 900 700 900 80 120; shot 39g_watch_full 6
+adb shell input keyevent KEYCODE_BACK; shot 39h_watch_back 5
+adb logcat -d | grep -E "AndroidRuntime" | tail -10
+adb shell am force-stop $PKG
 adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"
 
 echo "== 6. Обезьянка (случайные нажатия)"
