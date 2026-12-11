@@ -358,7 +358,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
         if (!epsAuto && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
         if (shortsMode) { applyShortsLayout(); svc?.loopOne = true }
-        else if (com.kino.app.player.YouTube.isYoutube(it.uri)) { applyYtLayout(); bindTvActions(); if (isTv()) showSplash(it.uri, it.name) }
+        else if (com.kino.app.player.YouTube.isYoutube(it.uri) || com.kino.app.player.VkVideo.isVk(it.uri)) { applyYtLayout(); bindTvActions(); if (isTv()) showSplash(it.uri, it.name) }
         findViewById<TextView>(R.id.subtitle).text = s.subtitleText().let { t ->
             if (s.startedAt > 0) (if (t.isEmpty()) "" else "$t · ") + "продолжение с ${fmt(s.startedAt)}" else t
         }
@@ -1965,7 +1965,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun bindTvActions() {
         val c = svc?.current() ?: return
-        if (tvLike == null || c.uri == tvActsUri || !com.kino.app.player.YouTube.isYoutube(c.uri)) return
+        if (tvLike == null || c.uri == tvActsUri || !(com.kino.app.player.YouTube.isYoutube(c.uri) || com.kino.app.player.VkVideo.isVk(c.uri))) return
         tvActsUri = c.uri
         val v = com.kino.app.player.YouTube.Vid(c.uri, c.name, "", "", null, 0, 0, 0, "")
         YtActions(this, v).bind(tvLike, tvDislike, tvSave)

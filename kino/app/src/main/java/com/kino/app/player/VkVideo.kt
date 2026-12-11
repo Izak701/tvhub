@@ -36,9 +36,54 @@ object VkVideo {
         return q.size
     }
 
+    /** Что вернул официальный API для ролика: прямые файлы (если отдал) и адрес встраиваемого плеера. */
+    private val fromApi = java.util.concurrent.ConcurrentHashMap<String, Pair<JSONObject?, String>>()
+
+    fun remember(url: String, files: JSONObject?, player: String) {
+        val id = videoId(url) ?: return
+        if (files != null || player.isNotBlank()) fromApi[id] = files to player
+    }
+
+    /** Встраиваемый плеер ВК (video_ext.php): в странице есть playerParams со ссылками на файлы. */
+    private fun embed(player: String): JSONObject? {
+        val c = URL(player).openConnection() as HttpURLConnection
+        c.connectTimeout = 10_000; c.readTimeout = 15_000
+        c.setRequestProperty("User-Agent", com.kino.app.ui.Play.UA_DESKTOP)
+        c.setRequestProperty("Referer", "https://vkvideo.ru/")
+        cookies("vkvideo.ru").takeIf { it.isNotBlank() }?.let { c.setRequestProperty("Cookie", it) }
+        val html = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        val i = html.indexOf("playerParams")
+        if (i >= 0) { val b = html.indexOf('{', i); if (b > 0) objectAt(html, b)?.let { o -> find(o)?.let { return it } } }
+        return find(JSONObject().put("x", Regex("""\{[^<]*"url\d+"[^<]*\}""").find(html)?.value ?: return null))
+    }
+
+    /** JSON-объект, начинающийся с позиции b (по скобкам, с учётом строк). */
+    private fun objectAt(s: String, b: Int): JSONObject? {
+        var depth = 0; var inStr = false; var esc = false
+        for (k in b until s.length) {
+            val ch = s[k]
+            if (inStr) { if (esc) esc = false else if (ch == '\\') esc = true else if (ch == '"') inStr = false; continue }
+            when (ch) { '"' -> inStr = true; '{' -> depth++; '}' -> if (--depth == 0) return runCatching { JSONObject(s.substring(b, k + 1)) }.getOrNull() }
+        }
+        return null
+    }
+
+    /** files из API: mp4_720 → url720. */
+    private fun fromFiles(f: JSONObject): List<PlaybackService.Quality> {
+        val p = JSONObject()
+        f.keys().forEach { k -> Regex("""^mp4_(\d+)$""").find(k)?.let { p.put("url" + it.groupValues[1], f.optString(k)) }
+            ?: if (k == "hls" || k == "hls_ondemand") p.put(k, f.optString(k)) else Unit }
+        return build(p)
+    }
+
     fun qualities(url: String): List<PlaybackService.Quality> {
         val id = videoId(url) ?: throw Error("не ссылка на ролик")
         fromPage[id]?.takeIf { System.currentTimeMillis() - it.first < 20 * 60_000 }?.let { return it.second }
+        fromApi[id]?.let { (files, player) ->
+            files?.let { f -> fromFiles(f).takeIf { it.isNotEmpty() }?.let { return it } }
+            if (player.isNotBlank()) runCatching { embed(player) }.onFailure { android.util.Log.w("KinoVK", "embed", it) }
+                .getOrNull()?.let { build(it) }?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
         var last: Throwable? = null
         for (host in listOf("vkvideo.ru", "vk.com")) {
             val p = runCatching { params(host, id) }.onFailure { last = it }.getOrNull() ?: continue

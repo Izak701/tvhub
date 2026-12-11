@@ -14,6 +14,7 @@ class KinoApp : Application() {
         com.kino.app.ui.home.Covers.init(this)
         com.kino.app.data.AdBlock.init(this)
         com.kino.app.data.Cloud.init(this)
+        com.kino.app.player.Vk.init(this)
         com.kino.app.data.Devices.init(this)
         com.kino.app.ui.DevicesUi.install()
         com.kino.app.data.Sync.init(this)
