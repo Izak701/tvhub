@@ -163,6 +163,17 @@ object YtStore {
 
     // ---------- свои плейлисты (без аккаунта — хранятся в Kino) ----------
 
+    // ---- отметки 👍/👎: Kino помнит сам (и сверяет с аккаунтом, если вы вошли) ----
+    private fun rates(c: Context) = c.getSharedPreferences("yt_rate", Context.MODE_PRIVATE)
+    /** 1 — нравится, -1 — не нравится, 0 — нет отметки. */
+    fun rating(c: Context, url: String): Int = YouTube.videoId(url)?.let { rates(c).getInt(it, 0) } ?: 0
+    fun setRating(c: Context, url: String, r: Int) {
+        val id = YouTube.videoId(url) ?: return
+        rates(c).edit().apply { if (r == 0) remove(id) else putInt(id, r) }.apply()
+    }
+    /** 🔖 — ролик в «Смотреть позже» или в любом своём плейлисте. */
+    fun saved(c: Context, url: String) = isLater(c, url) || lists(c).any { inList(it, url) }
+
     data class Plist(val id: String, val name: String, val vids: List<YouTube.Vid>)
 
     fun lists(c: Context): List<Plist> = runCatching {

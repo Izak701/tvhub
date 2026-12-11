@@ -237,12 +237,11 @@ class YouTubeActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(-1, -2))
             tabs.addView(railItem(R.drawable.ic_search, "Поиск") { search.requestFocus(); showKeyboard() })
             // на ТВ Shorts и «Сообщество» не нужны
-            for (t in Tab.values()) if (t != Tab.SHORTS && t != Tab.COMMUNITY) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
+            // «Смотреть позже» — в «Плейлистах», число в ряд и аккаунт — в ⚙ Настройках
+            for (t in Tab.values()) if (t != Tab.SHORTS && t != Tab.COMMUNITY && t != Tab.LATER) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
             tabs.addView(railItem(R.drawable.ic_refresh, "Обновить") { refresh() })
-            colsItem = railItem(R.drawable.ic_layers, "${tvCols()} в ряд") { cycleCols() }
-            tabs.addView(colsItem)
-            tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // аккаунт — внизу меню
-            accountItem = railItem(R.drawable.ic_key, "Войти") { accountMenu() }
+            tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // настройки — внизу меню
+            accountItem = railItem(R.drawable.ic_settings, "Настройки") { ytSettings() }
             tabs.addView(accountItem)
             // зажали «вниз»/«вверх» — фокус останавливается на краю меню, а не улетает в ленту
             (0 until tabs.childCount).map { tabs.getChildAt(it) }.filter { it.isFocusable }.let { l ->
@@ -321,6 +320,8 @@ class YouTubeActivity : AppCompatActivity() {
             logoRow!!.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
             logoRow!!.addView(icon(R.drawable.ic_yt_cast, "Продолжить на проекторе или ТВ") { cast() }, LinearLayout.LayoutParams(px(46f), px(46f)))
             logoRow!!.addView(icon(R.drawable.ic_search, "Поиск") { openSearchBar(true) }, LinearLayout.LayoutParams(px(46f), px(46f)))
+            gearBtn = icon(R.drawable.ic_settings, "Настройки YouTube") { ytSettings() }.apply { visibility = View.GONE }
+            logoRow!!.addView(gearBtn, LinearLayout.LayoutParams(px(46f), px(46f)))
             root.addView(logoRow, LinearLayout.LayoutParams(-1, -2))
             head.addView(icon(R.drawable.ic_back, "Назад") { openSearchBar(false) }, 0, LinearLayout.LayoutParams(px(46f), px(46f)))
             head.visibility = View.GONE
@@ -368,7 +369,7 @@ class YouTubeActivity : AppCompatActivity() {
                 // ширина «на весь ряд» — текущая (число в ряд меняется на ходу), а не та, что была при создании
                 override fun getSpanSize(p: Int) = when (cells.getOrNull(p)) {
                     is Cell.V -> 6
-                    is Cell.C -> if (tv) 3 else 2   // каналы — кружки по 3 (телефон) / по 2 на колонку (ТВ)
+                    is Cell.C -> if (isPl((cells[p] as Cell.C).c)) 6 else if (tv) 3 else 2   // плейлист — как ролик; канал — плитка: по 3 (телефон) / по 2 на колонку (ТВ)
                     else -> glm.spanCount
                 }.coerceAtMost(glm.spanCount)
             }
@@ -415,7 +416,8 @@ class YouTubeActivity : AppCompatActivity() {
         })
         intent.getStringExtra("channel")?.let { openChannel(YouTube.Chan(it, "", null)) }
             ?: show(Tab.HOME)
-        if (intent.getBooleanExtra("search", false) && !tv) ui.post { openSearchBar(true) }   // 🔍 из Shorts
+        if (intent.getBooleanExtra("search", false) && !tv) ui.post { openSearchBar(true) }
+        if (intent.getBooleanExtra("settings", false)) ui.post { ytSettings() }   // 🔍 из Shorts
         // на ТВ начинаем с меню слева, как в Kino: ▶ — к роликам
         if (tv) railTabs.firstOrNull()?.second?.post { railTabs.first().second.requestFocus() }
     }
@@ -445,7 +447,7 @@ class YouTubeActivity : AppCompatActivity() {
 
     private fun renderAccount() {
         val on = signedIn
-        if (accountItem !== youItem) (accountItem.getChildAt(1) as TextView).text = if (on) "Аккаунт" else "Войти"
+        // (на ТВ внизу меню — «Настройки»: аккаунт там)
         styleRail(accountItem, false)
     }
 
@@ -462,6 +464,49 @@ class YouTubeActivity : AppCompatActivity() {
                 .setPositiveButton("Войти") { _, _ -> openLogin("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F") }
                 .setNegativeButton("Не сейчас", null).show()
         }
+    }
+
+    private var gearBtn: View? = null
+
+    /** ⚙ Настройки YouTube — всё в одном месте (из общих настроек Kino сюда переехало). */
+    private fun ytSettings() {
+        val sp = getSharedPreferences("settings", MODE_PRIVATE)
+        fun on(k: String, d: Boolean = true) = sp.getBoolean(k, d)
+        fun flip(k: String, d: Boolean = true) { sp.edit().putBoolean(k, !on(k, d)).apply(); ytSettings() }
+        val items = ArrayList<YtSheet.Item>()
+        items += YtSheet.Item(R.drawable.ic_key, "Аккаунт YouTube", if (signedIn) "Вход выполнен" else "Войти") { accountMenu() }
+        if (tv) items += YtSheet.Item(R.drawable.ic_layers, "Роликов в ряд", "${tvCols()}") {
+            val v = listOf(3, 4, 5, 6)
+            YtSheet.choice(this, "Роликов в ряд", v.map { "$it в ряд" }, v.indexOf(tvCols())) { w -> setCols(v[w]) }
+        }
+        items += YtSheet.Item(R.drawable.ic_skip_next, "Автовоспроизведение", if (on("yt_autoplay")) "Вкл." else "Выкл.") { flip("yt_autoplay") }
+        val qs = listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p")
+        val qCur = qs.indexOfFirst { it.first == sp.getInt("yt_max_h", 0) }.coerceAtLeast(0)
+        items += YtSheet.Item(R.drawable.ic_layers, "Качество по умолчанию", qs[qCur].second) {
+            YtSheet.choice(this, "Качество по умолчанию", qs.map { it.second }, qCur) { w -> sp.edit().putInt("yt_max_h", qs[w].first).apply() }
+        }
+        items += YtSheet.Item(R.drawable.ic_skip_next, "Пропуск рекламных вставок", if (on("sponsorblock")) "Вкл." else "Выкл.") { flip("sponsorblock") }
+        items += YtSheet.Item(R.drawable.ic_edit, "Что пропускать") { sponsorCats() }
+        items += YtSheet.Item(R.drawable.ic_link, "Ссылки YouTube из «Поделиться»", if (on("yt_player")) "В Kino" else "Как сайт") { flip("yt_player") }
+        items += YtSheet.Item(R.drawable.ic_history, "История в аккаунте YouTube", if (on("yt_history")) "Вкл." else "Выкл.") { flip("yt_history") }
+        items += YtSheet.Item(R.drawable.ic_delete, "Очистить историю YouTube") {
+            MaterialAlertDialogBuilder(this).setMessage("Удалить историю просмотров YouTube в Kino? История фильмов не изменится.")
+                .setNegativeButton("Отмена", null).setPositiveButton("Очистить") { _, _ ->
+                    Repo.recent.removeAll { YouTube.isYoutube(it.uri) }; Repo.saveRecent()
+                    Toast.makeText(this, "История YouTube очищена", Toast.LENGTH_SHORT).show()
+                    if (tab == Tab.HISTORY) show(Tab.HISTORY, fresh = true)
+                }.show()
+        }
+        YtSheet.menu(this, items, "Настройки YouTube")
+    }
+
+    private fun sponsorCats() {
+        val S = com.kino.app.player.Segments
+        val cats = S.CATS.keys.toList()
+        YtSheet.menu(this, cats.map { c -> YtSheet.Item(R.drawable.ic_skip_next, S.name(c), S.modeName(S.mode(this, c)).substringBefore(" (")) {
+            YtSheet.choice(this, S.name(c), S.MODES.map { it.second }, S.MODES.indexOfFirst { it.first == S.mode(this, c) }) { m ->
+                S.setMode(this, c, S.MODES[m].first); sponsorCats() }
+        } }, "Что пропускать")
     }
 
     private fun openLogin(url: String) =
@@ -487,6 +532,7 @@ class YouTubeActivity : AppCompatActivity() {
 
     private fun show(t: Tab, fresh: Boolean = false) {
         stash()
+        gearBtn?.visibility = View.GONE
         tab = t; channel = null; query = null
         chanBar.visibility = View.GONE; sectionTitle.visibility = View.VISIBLE
         sectionTitle.text = t.title
@@ -611,7 +657,10 @@ class YouTubeActivity : AppCompatActivity() {
             }, "Здесь будет то, что вы смотрели на YouTube в Kino.")
             Tab.PLAYLISTS -> load(emptyText = "Плейлистов пока нет — в меню ролика ⋮ «Сохранить в плейлист» → «Новый плейлист»") {
                 // свои плейлисты Kino + плейлисты аккаунта, как в «Вы → Плейлисты» в YouTube
-                val mine = YtStore.lists(this).map { Cell.A("plist:" + it.id, it.name, "${it.vids.size} видео · в Kino") }
+                // «Смотреть позже» — первым; все плейлисты — карточками 16:9, как в YouTube
+                val later = YtStore.later(this)
+                val mine = listOf<Cell>(Cell.C(YouTube.Chan("tab:LATER", "Смотреть позже", later.firstOrNull()?.let { it.thumb ?: thumbOf(it.url) }, later.size.toLong()))) +
+                    YtStore.lists(this).map { p -> Cell.C(YouTube.Chan("plist:" + p.id, p.name, p.vids.firstOrNull()?.let { it.thumb ?: thumbOf(it.url) }, p.vids.size.toLong())) }
                 val acc = if (!YtAccount.signedIn()) emptyList() else runCatching { YtAccount.playlists() }.getOrDefault(emptyList()).map { Cell.C(it) }
                 (if (mine.isNotEmpty()) listOf<Cell>(Cell.H("Мои плейлисты")) + mine else emptyList()) +
                     (if (acc.isNotEmpty()) listOf<Cell>(Cell.H("Плейлисты аккаунта")) + acc else emptyList())
@@ -818,12 +867,9 @@ class YouTubeActivity : AppCompatActivity() {
 
     // ---------- ТВ: роликов в ряд и левая панель, которая уезжает ----------
     private var railBox: View? = null
-    private var colsItem: LinearLayout? = null
     private fun tvCols() = getSharedPreferences("settings", MODE_PRIVATE).getInt("yt_tv_cols", 3).coerceIn(3, 6)
-    private fun cycleCols() {
-        val n = if (tvCols() >= 6) 3 else tvCols() + 1
+    private fun setCols(n: Int) {
         getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("yt_tv_cols", n).apply()
-        (colsItem?.getChildAt(1) as? TextView)?.text = "$n в ряд"
         (grid.layoutManager as? GridLayoutManager)?.let { it.spanCount = n * 6; it.spanSizeLookup.invalidateSpanIndexCache() }
         adapter.notifyDataSetChanged()
     }
@@ -963,11 +1009,14 @@ class YouTubeActivity : AppCompatActivity() {
 
     /** «Вы» (телефон): библиотека и всё, что не влезло вниз. */
     private fun showYou() {
+        stash()   // запомнить вкладку и сбросить shownTab — иначе «Вы» сохранится как «Главная» и та перестанет открываться
         channel = null; query = null
         chanBar.visibility = View.GONE; sectionTitle.visibility = View.VISIBLE
         sectionTitle.text = "Вы"
         for ((_, v) in railTabs) styleRail(v, false)
         youItem?.let { styleRail(it, true) }
+        gearBtn?.visibility = View.VISIBLE
+        chipsBox?.visibility = View.GONE   // у «Вы» нет вкладок «Главная · Подписки…»
         if (!tv) sectionTitle.visibility = View.GONE
         // как «Вы» в YouTube: История и Плейлисты — лентами вбок, ниже — список
         val hist = Repo.recent.filter { YouTube.isYoutube(it.uri) }.take(20).map { r ->
@@ -980,16 +1029,7 @@ class YouTubeActivity : AppCompatActivity() {
             Cell.A("tab:PLAYLISTS", "Плейлисты аккаунта", "Ваши плейлисты на YouTube"),
             Cell.A("tab:CHANNELS", "Каналы", "Подписки списком"),
             Cell.A("tab:COMMUNITY", "Сообщество", "Записи каналов"),
-            Cell.A("tab:TRENDING", "Навигатор", "Популярное сейчас"),
-            Cell.A("account", if (signedIn) "Аккаунт YouTube" else "Войти в YouTube", "Рекомендации, подписки, лайки")), "")
-    }
-
-    private fun rateVid(v: YouTube.Vid) {
-        val id = YouTube.videoId(v.url) ?: return
-        Thread {
-            val r = runCatching { YtAccount.rate(id, "like") }
-            ui.post { Toast.makeText(this, if (r.isSuccess) "Отмечено: нравится" else "Войдите в аккаунт YouTube (Вы → Аккаунт)", Toast.LENGTH_SHORT).show() }
-        }.start()
+            Cell.A("tab:TRENDING", "Навигатор", "Популярное сейчас")), "")
     }
 
     private fun commentsSheet(url: String) {
@@ -1162,11 +1202,12 @@ class YouTubeActivity : AppCompatActivity() {
 
     private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         override fun getItemCount() = cells.size
-        override fun getItemViewType(p: Int) = when (cells[p]) { is Cell.V -> 0; is Cell.C -> 1; is Cell.A -> 2; is Cell.H -> 3; is Cell.P -> 4; is Cell.S -> 5; is Cell.R -> 6; is Cell.L -> 7 }
+        override fun getItemViewType(p: Int) = when (cells[p]) { is Cell.V -> 0; is Cell.C -> if (isPl((cells[p] as Cell.C).c)) 8 else 1; is Cell.A -> 2; is Cell.H -> 3; is Cell.P -> 4; is Cell.S -> 5; is Cell.R -> 6; is Cell.L -> 7 }
 
         override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder = when (type) {
             0 -> VideoHolder(parent.context)
             1 -> ChanHolder(parent.context)
+            8 -> PlHolder(parent.context)
             4 -> PostHolder(parent.context)
             5, 6, 7 -> object : RecyclerView.ViewHolder(FrameLayout(parent.context).apply { layoutParams = RecyclerView.LayoutParams(-1, -2) }) {}
             3 -> object : RecyclerView.ViewHolder(TextView(parent.context).apply {
@@ -1179,7 +1220,7 @@ class YouTubeActivity : AppCompatActivity() {
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, p: Int) {
             when (val c = cells[p]) {
                 is Cell.V -> (h as VideoHolder).bind(c.v, p)
-                is Cell.C -> (h as ChanHolder).bind(c.c)
+                is Cell.C -> if (h is PlHolder) h.bind(c.c) else (h as ChanHolder).bind(c.c)
                 is Cell.A -> (h as TileHolder).bindAction(c)
                 is Cell.H -> (h.itemView as TextView).text = c.text
                 is Cell.P -> (h as PostHolder).bind(c.p)
@@ -1362,9 +1403,8 @@ class YouTubeActivity : AppCompatActivity() {
         fun bind(v: YouTube.Vid, p: Int) {
             more.setOnClickListener { videoMenu(v) }
             if (acts.size == 4) {
-                acts[0].setOnClickListener { rateVid(v) }
+                YtActions(this@YouTubeActivity, v).bind(acts[0], null, acts[2], sync = false)
                 acts[1].setOnClickListener { commentsSheet(v.url) }
-                acts[2].setOnClickListener { YtSave.show(this@YouTubeActivity, v) }
                 acts[3].setOnClickListener { videoMenu(v) }
             }
             ImageLoader.load(img, v.thumb ?: thumbOf(v.url))
@@ -1458,9 +1498,59 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     /** Канал — кружок с аватаром и имя под ним (как список каналов в YouTube). */
+    private fun isPl(c: YouTube.Chan) = c.url.startsWith("plist:") || c.url.startsWith("tab:") || c.url.contains("list=")
+
+    /** Плейлист — как в YouTube: обложка 16:9, сверху «стопка», в углу «≡ N видео», ниже название. */
+    private inner class PlHolder(c: Context) : RecyclerView.ViewHolder(LinearLayout(c)) {
+        val root = itemView as LinearLayout
+        val img = Ratio(c)
+        val badge = TextView(c)
+        val title = TextView(c)
+        val sub = TextView(c)
+
+        init {
+            root.orientation = LinearLayout.VERTICAL
+            root.layoutParams = RecyclerView.LayoutParams(-1, -2)
+            root.setPadding(px(if (phoneOneCol) 12f else 6f), px(6f), px(if (phoneOneCol) 12f else 6f), px(14f))
+            root.isFocusable = true; root.isClickable = true
+            cardFocus(root)
+            root.addView(View(c).apply { background = GradientDrawable().apply { setColor(0x40FFFFFF); cornerRadius = px(6f).toFloat() } },
+                LinearLayout.LayoutParams(-1, px(5f)).apply { setMargins(px(14f), 0, px(14f), px(3f)) })   // «стопка»
+            val fr = FrameLayout(c).apply { clipToOutline = true; outlineProvider = rounded(12f) }
+            img.scaleType = ImageView.ScaleType.CENTER_CROP; img.setBackgroundColor(0xFF272727.toInt())
+            fr.addView(img, FrameLayout.LayoutParams(-1, -2))
+            badge.setTextColor(Color.WHITE); badge.textSize = 12f; badge.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            badge.setPadding(px(6f), px(2f), px(6f), px(2f))
+            badge.background = GradientDrawable().apply { setColor(0xCC000000.toInt()); cornerRadius = px(4f).toFloat() }
+            badge.setCompoundDrawablesWithIntrinsicBounds(ContextCompat.getDrawable(c, R.drawable.ic_list)?.mutate()?.apply {
+                setTint(Color.WHITE); setBounds(0, 0, px(14f), px(14f)) }, null, null, null)
+            badge.compoundDrawablePadding = px(4f)
+            fr.addView(badge, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(6f), px(6f)) })
+            root.addView(fr, LinearLayout.LayoutParams(-1, -2))
+            title.setTextColor(0xFFF1F1F1.toInt()); title.textSize = if (tv) 15f else 15.5f; title.maxLines = 2; title.ellipsize = TextUtils.TruncateAt.END
+            title.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            title.setPadding(0, px(8f), 0, 0)
+            root.addView(title)
+            sub.setTextColor(0xFFAAAAAA.toInt()); sub.textSize = 12.5f
+            root.addView(sub)
+        }
+
+        fun bind(ch: YouTube.Chan) {
+            title.text = ch.name
+            val own = ch.url.startsWith("plist:") || ch.url.startsWith("tab:")
+            sub.text = if (own) "Kino · плейлист" else "Плейлист"
+            badge.text = if (ch.subs >= 0) "${ch.subs} видео" else "Плейлист"
+            img.setImageDrawable(null)
+            ch.avatar?.let { ImageLoader.load(img, it) }
+            root.setOnClickListener { if (own) action(ch.url) else openChannel(ch) }
+            root.setOnLongClickListener(null)
+        }
+    }
+
     private inner class ChanHolder(c: Context) : RecyclerView.ViewHolder(LinearLayout(c)) {
         val root = itemView as LinearLayout
         val icon = ImageView(c)
+        val letter = TextView(c)
         val name = TextView(c)
         var url = ""
 
@@ -1470,9 +1560,15 @@ class YouTubeActivity : AppCompatActivity() {
             root.setPadding(px(6f), px(10f), px(6f), px(10f))
             root.isFocusable = true; root.isClickable = true
             cardFocus(root)
-            icon.clipToOutline = true; icon.outlineProvider = round(); icon.scaleType = ImageView.ScaleType.CENTER_CROP
-            icon.setBackgroundColor(0x22FFFFFF)
-            root.addView(icon, LinearLayout.LayoutParams(px(if (tv) 84f else 72f), px(if (tv) 84f else 72f)))
+            // квадратная плитка со скруглёнными углами; без аватара — первая буква на цветном фоне
+            val box = object : FrameLayout(c) { override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, w) }
+            box.clipToOutline = true; box.outlineProvider = rounded(14f)
+            box.addView(letter, FrameLayout.LayoutParams(-1, -1))
+            letter.gravity = Gravity.CENTER; letter.setTextColor(Color.WHITE); letter.textSize = if (tv) 30f else 26f
+            letter.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            icon.scaleType = ImageView.ScaleType.CENTER_CROP
+            box.addView(icon, FrameLayout.LayoutParams(-1, -1))
+            root.addView(box, LinearLayout.LayoutParams(-1, -2))
             name.setTextColor(0xFFF1F1F1.toInt()); name.textSize = 12.5f; name.maxLines = 2; name.gravity = Gravity.CENTER
             name.ellipsize = TextUtils.TruncateAt.END; name.setPadding(0, px(8f), 0, 0)
             root.addView(name, LinearLayout.LayoutParams(-1, -2))
@@ -1481,6 +1577,10 @@ class YouTubeActivity : AppCompatActivity() {
         fun bind(ch: YouTube.Chan) {
             url = ch.url
             name.text = ch.name.ifBlank { ch.url.substringAfterLast('/') }
+            letter.text = name.text.toString().trim().trimStart('@').take(1).uppercase()
+            val hues = intArrayOf(0xFFC62828.toInt(), 0xFF6A1B9A.toInt(), 0xFF1565C0.toInt(), 0xFF00838F.toInt(), 0xFF2E7D32.toInt(), 0xFFEF6C00.toInt(), 0xFF4E342E.toInt())
+            letter.setBackgroundColor(hues[(ch.url.hashCode() and 0x7fffffff) % hues.size])
+            icon.setImageDrawable(null)
             val a = ch.avatar
             if (a != null) ImageLoader.load(icon, a)
             else {
