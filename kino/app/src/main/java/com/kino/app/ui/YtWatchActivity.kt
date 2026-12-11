@@ -113,6 +113,11 @@ class YtWatchActivity : AppCompatActivity() {
             paintPlay(); refreshIfChanged()
         }
         override fun onError(msg: String) { spinner.visibility = View.GONE; toast(msg) }
+        override fun onNeedWeb(url: String, stay: Boolean) {
+            leaving = "web"; svc?.close()
+            startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", url).putExtra("stay", stay))
+            finish()
+        }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
         override fun onInfo(msg: String) { toast(msg) }

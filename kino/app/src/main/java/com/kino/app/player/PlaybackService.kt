@@ -274,7 +274,8 @@ class PlaybackService : Service() {
                         val err = r.exceptionOrNull()
                         if (err != null && VkVideo.isVk(it.uri)) {
                             android.util.Log.e("KinoVK", "resolve failed", err)
-                            listener?.onError("ВК Видео: ${err.message ?: "не удалось открыть"}"); return@post
+                            // ссылки не достались — открыть ролик на сайте ВК в браузере Kino: видео пойдёт там и вернётся в плеер
+                            listener?.onNeedWeb(it.uri); return@post
                         }
                         if (err != null && YouTube.isYoutube(it.uri)) {
                             android.util.Log.e("KinoYT", "resolve failed", err)
