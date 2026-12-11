@@ -293,6 +293,7 @@ class YtWatchActivity : AppCompatActivity() {
         videoBox.layoutParams = LinearLayout.LayoutParams(-1, -2)
         list.visibility = View.VISIBLE
         WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        root.post { androidx.core.view.ViewCompat.requestApplyInsets(window.decorView) }   // иначе видео остаётся под строкой состояния
         paintFull(); showControls()
     }
 

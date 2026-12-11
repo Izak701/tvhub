@@ -131,7 +131,7 @@ adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.s
 adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'http://10.0.2.2:8001/v/ep3.mp4?tok=w1' --esal names 'Тестовый ролик для экрана просмотра' --ei index 0"
 shot 39e_watch 12
 adb shell input tap 540 350; shot 39f_watch_ctl 1
-adb shell input tap 540 350; sleep 1
+adb shell input tap 100 900; sleep 1
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1   # «System UI не отвечает» на перегруженном эмуляторе
 adb shell input swipe 540 520 540 120 120; shot 39g_watch_full 14
 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -3
