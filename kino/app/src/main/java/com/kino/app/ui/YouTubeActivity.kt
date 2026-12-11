@@ -1016,6 +1016,7 @@ class YouTubeActivity : AppCompatActivity() {
         for ((_, v) in railTabs) styleRail(v, false)
         youItem?.let { styleRail(it, true) }
         gearBtn?.visibility = View.VISIBLE
+        chipsBox?.visibility = View.GONE   // у «Вы» нет вкладок «Главная · Подписки…»
         if (!tv) sectionTitle.visibility = View.GONE
         // как «Вы» в YouTube: История и Плейлисты — лентами вбок, ниже — список
         val hist = Repo.recent.filter { YouTube.isYoutube(it.uri) }.take(20).map { r ->
