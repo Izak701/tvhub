@@ -134,6 +134,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                         .setNegativeButton("Нет", null)
                         .setPositiveButton("Вернуть") { _, _ -> com.kino.app.data.HomeRows.setOrder(ctx, emptyList()); build() }.show()
                 }
+            row(this, R.drawable.ic_mic, cBlue, "Микрофон для голосового поиска", Voice.modeName(ctx)).view.setOnClickListener {
+                Voice.chooseMic(requireActivity()) { if (isAdded) build() } }
             val modeNames = listOf("auto" to "Автоматически (${if (com.kino.app.ui.autoTv(ctx)) "телевизор" else "телефон"})",
                 "tv" to "Телевизор / проектор", "phone" to "Телефон / планшет")
             val curMode = com.kino.app.ui.UiMode.get(ctx)

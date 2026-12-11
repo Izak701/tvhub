@@ -42,7 +42,9 @@ class MicShareService : Service() {
                 Tiles.refresh(this@MicShareService)
                 runCatching { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(ID, notif(count, err)) }
             }, onLocal = { buf, cnt, rate -> local?.invoke(buf, cnt, rate) },
-                allow = { pkg -> MicAccess.isAllowed(this, pkg) }).apply {
+                allow = { pkg -> MicAccess.isAllowed(this, pkg) },
+                onVoice = { id, _, _, from -> main.post { voice(id, from) } },
+                onVoiceEnd = { id -> main.post { if (id == voiceId) stopVoice() } }).apply {
                 micType = 0
                 start()
             }
@@ -53,7 +55,112 @@ class MicShareService : Service() {
         return START_STICKY
     }
 
+    // ---------------- голосовой поиск для ТВ: распознаём здесь, на телефоне, и отправляем текст ----------------
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var voiceId: String? = null
+    private var voiceTo: java.net.InetSocketAddress? = null
+    private var recognizer: android.speech.SpeechRecognizer? = null
+    private var pipeRead: android.os.ParcelFileDescriptor? = null
+    private var pipeQueue: java.util.concurrent.ArrayBlockingQueue<ByteArray>? = null
+    private var pipeThread: Thread? = null
+    private val voiceTimeout = Runnable { voiceErr("Не расслышал — попробуйте ещё раз") }
+
+    private fun voiceSend(tag: String, text: String) {
+        val id = voiceId ?: return; val to = voiceTo ?: return
+        sender?.reply(to, "$tag|$id|${text.replace('\n', ' ')}")
+    }
+
+    private fun voiceErr(msg: String) { voiceSend(RemoteMic.VOICE_ERR, msg); stopVoice() }
+
+    private fun voice(id: String, from: java.net.InetSocketAddress) {
+        if (id == voiceId) { sender?.reply(from, "${RemoteMic.VOICE_ACK}|$id|${RemoteMic.deviceName()}"); return }  // повтор запроса
+        stopVoice()
+        voiceId = id; voiceTo = from
+        val s = sender ?: return
+        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) { voiceErr("На телефоне нет распознавания речи (Google)"); return }
+        val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+        // Android 13+: отдаём распознаванию звук из уже открытого микрофона (второй раз микрофон в фоне не откроется)
+        if (Build.VERSION.SDK_INT >= 33) {
+            val rate = s.sampleRate
+            val step = if (rate % 16000 == 0) rate / 16000 else 1
+            val outRate = rate / step
+            val pipe = android.os.ParcelFileDescriptor.createPipe()
+            pipeRead = pipe[0]
+            val q = java.util.concurrent.ArrayBlockingQueue<ByteArray>(200)
+            pipeQueue = q
+            pipeThread = Thread({
+                android.os.ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { out ->
+                    try { while (true) { val b = q.take(); if (b.isEmpty()) break; out.write(b) } } catch (_: Throwable) {}
+                }
+            }, "voice-pipe").apply { start() }
+            s.tap = { pcm, n, _ ->
+                val m = n / step
+                val b = ByteArray(m * 2)
+                for (k in 0 until m) {   // среднее по step сэмплам — простой фильтр перед понижением частоты
+                    var acc = 0; for (j in 0 until step) acc += pcm[k * step + j]
+                    val v = acc / step; b[2 * k] = v.toByte(); b[2 * k + 1] = (v shr 8).toByte()
+                }
+                q.offer(b)
+            }
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
+                .putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, outRate)
+        }
+        val sr = runCatching { android.speech.SpeechRecognizer.createSpeechRecognizer(this) }.getOrNull()
+            ?: run { voiceErr("Распознавание речи на телефоне недоступно"); return }
+        recognizer = sr
+        sr.setRecognitionListener(object : android.speech.RecognitionListener {
+            override fun onReadyForSpeech(p: android.os.Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(v: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(t: Int, b: android.os.Bundle?) {}
+            override fun onPartialResults(b: android.os.Bundle?) {
+                b?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?.let { voiceSend(RemoteMic.VOICE_PART, it) }
+            }
+            override fun onResults(b: android.os.Bundle?) {
+                val t = b?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                if (t.isNullOrBlank()) voiceErr("Не расслышал — попробуйте ещё раз")
+                else { voiceSend(RemoteMic.VOICE_TXT, t); stopVoice() }
+            }
+            override fun onError(code: Int) {
+                voiceErr(when (code) {
+                    android.speech.SpeechRecognizer.ERROR_NO_MATCH, android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не расслышал — попробуйте ещё раз"
+                    android.speech.SpeechRecognizer.ERROR_NETWORK, android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет интернета на телефоне"
+                    android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Разрешите Пульту микрофон"
+                    else -> "Телефон не смог распознать (код $code)"
+                })
+            }
+        })
+        runCatching { sr.startListening(i) }.onFailure { voiceErr("Распознавание не запустилось: ${it.message}"); return }
+        sender?.reply(from, "${RemoteMic.VOICE_ACK}|$id|${RemoteMic.deviceName()}")
+        main.postDelayed(voiceTimeout, 15_000)
+        // короткий отклик на телефоне: «слушаю»
+        runCatching {
+            @Suppress("DEPRECATION")
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+            if (Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createOneShot(40, 120)) else @Suppress("DEPRECATION") v.vibrate(40)
+        }
+    }
+
+    private fun stopVoice() {
+        main.removeCallbacks(voiceTimeout)
+        sender?.tap = null
+        pipeQueue?.offer(ByteArray(0)); pipeQueue = null; pipeThread = null
+        recognizer?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }; recognizer = null
+        runCatching { pipeRead?.close() }; pipeRead = null
+        voiceId = null; voiceTo = null
+    }
+
     override fun onDestroy() {
+        stopVoice()
         running = false; listeners = 0; instance = null
         sender?.stop(); sender = null
         Tiles.refresh(this)

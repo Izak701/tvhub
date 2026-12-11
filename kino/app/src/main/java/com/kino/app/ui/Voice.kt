@@ -17,7 +17,55 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
  * через окно распознавания устройства с возвратом текста в Kino.
  */
 object Voice {
+    // какой микрофон: auto — телефон: встроенный, ТВ/приставка: по Wi‑Fi (телефон с Пультом); builtin; wifi
+    const val AUTO = "auto"; const val BUILTIN = "builtin"; const val WIFI = "wifi"
+    private val names = listOf(AUTO to "Авто (рекомендуется)", BUILTIN to "Встроенный / микрофон пульта", WIFI to "По Wi‑Fi — телефон с Пультом")
+    private fun prefs(c: android.content.Context) = c.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+    fun mode(c: android.content.Context): String = prefs(c).getString("voice_mic", null) ?: AUTO
+    fun modeName(c: android.content.Context) = names.first { it.first == mode(c) }.second
+
+    /** Выбор микрофона (первый голосовой поиск и «Настройки» → «Микрофон для голосового поиска»). */
+    fun chooseMic(a: Activity, then: (() -> Unit)? = null) {
+        val cur = names.indexOfFirst { it.first == mode(a) }.coerceAtLeast(0)
+        var pick = cur
+        MaterialAlertDialogBuilder(a).setTitle("Микрофон для голосового поиска")
+            .setSingleChoiceItems(names.map { it.second }.toTypedArray(), cur) { _, w -> pick = w }
+            .setPositiveButton("Готово") { _, _ -> prefs(a).edit().putString("voice_mic", names[pick].first).apply(); then?.invoke() }
+            .setOnCancelListener { if (!prefs(a).contains("voice_mic")) { prefs(a).edit().putString("voice_mic", AUTO).apply(); then?.invoke() } }
+            .show()
+    }
+
     fun listen(a: Activity, prompt: String = "Говорите…", done: (String) -> Unit) {
+        if (!prefs(a).contains("voice_mic")) { chooseMic(a) { listen(a, prompt, done) }; return }
+        val wifi = when (mode(a)) { WIFI -> true; BUILTIN -> false; else -> isTv(a) }
+        if (wifi) remote(a, prompt, done) else local(a, prompt, done)
+    }
+
+    /** По Wi‑Fi: телефон с Пультом распознаёт речь и присылает текст. Не нашёлся — встроенный микрофон. */
+    private fun remote(a: Activity, prompt: String, done: (String) -> Unit) {
+        val d = a.resources.displayMetrics.density
+        val tv = TextView(a).apply { text = "📱 Ищу телефон…"; textSize = 20f; setPadding((24 * d).toInt(), (20 * d).toInt(), (24 * d).toInt(), (8 * d).toInt()) }
+        var ask: com.kino.app.data.VoiceAsk? = null
+        val dlg = MaterialAlertDialogBuilder(a).setTitle(prompt).setView(tv)
+            .setNegativeButton("Отмена") { _, _ -> ask?.cancel() }
+            .setNeutralButton("Микрофон…") { _, _ -> ask?.cancel(); chooseMic(a) }
+            .setOnCancelListener { ask?.cancel() }
+            .show()
+        ask = com.kino.app.data.VoiceAsk(a,
+            onListening = { phone -> tv.text = "🎤 Говорите в телефон\n«$phone»" },
+            onPartial = { t -> tv.text = "🎤 $t" },
+            onText = { t -> runCatching { dlg.dismiss() }; if (!a.isFinishing) done(t) },
+            onFail = { why ->
+                runCatching { dlg.dismiss() }
+                if (!a.isFinishing) {
+                    android.widget.Toast.makeText(a, why, android.widget.Toast.LENGTH_LONG).show()
+                    // телефона нет в сети — пробуем встроенный (микрофон пульта); «не расслышал» — не переключаем
+                    if (why.startsWith("Телефон не найден")) local(a, prompt, done)
+                }
+            }).start()
+    }
+
+    private fun local(a: Activity, prompt: String, done: (String) -> Unit) {
         if (androidx.core.content.ContextCompat.checkSelfPermission(a, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             androidx.core.app.ActivityCompat.requestPermissions(a, arrayOf(Manifest.permission.RECORD_AUDIO), 77)
             android.widget.Toast.makeText(a, "Разрешите микрофон и нажмите ещё раз", android.widget.Toast.LENGTH_LONG).show()

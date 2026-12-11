@@ -40,6 +40,8 @@ object SiteSearch {
 
     /** Если адрес результатов на этом сайте уже известен — сразу он, иначе главная. */
     fun startUrl(ctx: Context, home: String, q: String): Pair<String, Boolean> {
+        // ВК Видео: поиск — одностраничный, поле не всегда находится; адрес результатов известен
+        if (host(home).let { it == "vkvideo.ru" || it == "vk.com" || it == "vk.ru" }) return com.kino.app.player.VkVideo.searchUrl(q) to true
         val t = prefs(ctx).getString("t:" + host(home), null) ?: return home to false
         return t.replace("{q}", URLEncoder.encode(q, "UTF-8")) to true
     }

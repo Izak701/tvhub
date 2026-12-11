@@ -42,6 +42,14 @@ object RemoteMic {
     const val HEADER = 12                // магия(4) + частота(4) + номер пакета(4), дальше PCM16 LE моно
     const val SUB_TIMEOUT_MS = 5000L
 
+    // Голосовой поиск «по Wi‑Fi»: ТВ просит телефон распознать речь и получает готовый текст.
+    const val VOICE_REQ = "SPVREQ1"      // ТВ → телефон: SPVREQ1|id|пакет|название
+    const val VOICE_ACK = "SPVACK1"      // телефон → ТВ: SPVACK1|id|имя телефона (слушаю)
+    const val VOICE_PART = "SPVPRT1"     // телефон → ТВ: SPVPRT1|id|текст по ходу
+    const val VOICE_TXT = "SPVTXT1"      // телефон → ТВ: SPVTXT1|id|итоговый текст
+    const val VOICE_ERR = "SPVERR1"      // телефон → ТВ: SPVERR1|id|причина
+    const val VOICE_END = "SPVEND1"      // ТВ → телефон: SPVEND1|id (отмена)
+
     /** Широковещательные адреса всех сетей устройства (+ общий 255.255.255.255). */
     fun broadcastAddresses(): List<InetAddress> {
         val out = ArrayList<InetAddress>()
@@ -71,8 +79,21 @@ class MicSender(
     private val onStatus: (listeners: Int, error: String?) -> Unit = { _, _ -> },
     private val onLocal: ((FloatArray, Int, Int) -> Unit)? = null,
     /** Можно ли этому приложению (по пакету) получать звук. По умолчанию — всем. */
-    private val allow: (String) -> Boolean = { true }
+    private val allow: (String) -> Boolean = { true },
+    /** ТВ просит распознать речь (id, пакет, название, откуда); null — голосовой поиск не поддерживается. */
+    private val onVoice: ((String, String, String, InetSocketAddress) -> Unit)? = null,
+    /** ТВ отменил распознавание (id). */
+    private val onVoiceEnd: ((String) -> Unit)? = null
 ) {
+    /** Сырые сэмплы микрофона (PCM16, количество, частота) — например, для распознавания речи на этом же телефоне. */
+    @Volatile var tap: ((ShortArray, Int, Int) -> Unit)? = null
+
+    /** Ответить приложению на ТВ (голосовой поиск). */
+    fun reply(to: InetSocketAddress, msg: String) {
+        val s = socket ?: return
+        Thread { runCatching { val b = msg.toByteArray(); s.send(DatagramPacket(b, b.size, to)) } }.start()
+    }
+
     /** Все, кто просил звук (в том числе запрещённые) — для списка в настройках. */
     val seen = ConcurrentHashMap<String, RemoteMic.Client>()
     @Volatile private var running = false
@@ -105,7 +126,7 @@ class MicSender(
     /** подписки + объявления раз в секунду */
     private fun control() {
         val s = socket ?: return
-        val buf = ByteArray(256)
+        val buf = ByteArray(1024)
         var lastBeacon = 0L
         while (running) {
             val now = System.currentTimeMillis()
@@ -137,6 +158,21 @@ class MicSender(
                         }
                     }
                     text.startsWith(RemoteMic.BYE) -> { subs.remove(from); onStatus(subs.size, null) }
+                    text.startsWith(RemoteMic.VOICE_REQ) -> {
+                        val parts = text.split('|')
+                        val id = parts.getOrNull(1).orEmpty()
+                        val pkg = parts.getOrNull(2)?.trim().orEmpty().ifBlank { "unknown" }
+                        val label = parts.getOrNull(3)?.trim().orEmpty().ifBlank { pkg }
+                        seen[pkg] = RemoteMic.Client(pkg, label, p.address.hostAddress ?: "")
+                        val cb = onVoice
+                        when {
+                            id.isBlank() -> Unit
+                            cb == null -> Unit   // здесь голосовой поиск не раздаётся — пусть ТВ найдёт Пульт
+                            !allow(pkg) -> reply(from, "${RemoteMic.VOICE_ERR}|$id|Телефон не разрешил «$label» пользоваться микрофоном")
+                            else -> cb(id, pkg, label, from)
+                        }
+                    }
+                    text.startsWith(RemoteMic.VOICE_END) -> text.split('|').getOrNull(1)?.let { onVoiceEnd?.invoke(it) }
                 }
             } catch (_: SocketTimeoutException) {
             } catch (e: Exception) {
@@ -181,6 +217,7 @@ class MicSender(
                 val n = rec.read(pcm, 0, chunk)
                 if (n <= 0) { if (n < 0) { onStatus(subs.size, "Ошибка микрофона ($n)"); break }; continue }
                 onLocal?.let { cb -> for (i in 0 until n) f[i] = pcm[i] / 32768f; cb(f, n, sampleRate) }
+                tap?.let { cb -> runCatching { cb(pcm, n, sampleRate) } }
                 if (subs.isEmpty()) continue
                 bb.clear()
                 bb.order(ByteOrder.BIG_ENDIAN)
@@ -323,3 +360,114 @@ class MicReceiver(
         }
     }
 }
+
+/**
+ * Голосовой поиск «по Wi‑Fi» на стороне ТВ: находит телефон, где включён «Микрофон по Wi‑Fi», просит его
+ * распознать речь и возвращает текст. Телефон распознаёт сам — проектору не нужно своё распознавание.
+ * Колбэки приходят в главном потоке.
+ */
+class VoiceAsk(
+    private val ctx: Context,
+    private val appId: String = ctx.packageName,
+    private val appLabel: String = ctx.applicationInfo.loadLabel(ctx.packageManager).toString(),
+    private val onListening: (phone: String) -> Unit = {},
+    private val onPartial: (String) -> Unit = {},
+    private val onText: (String) -> Unit,
+    private val onFail: (String) -> Unit
+) {
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private val id = java.lang.Long.toString(System.nanoTime() and 0xFFFFFFF, 36)
+    @Volatile private var running = false
+    @Volatile private var target: InetSocketAddress? = null
+    private var sock: DatagramSocket? = null
+    private var disc: DatagramSocket? = null
+    private var lock: WifiManager.MulticastLock? = null
+    private fun prefs() = ctx.getSharedPreferences("remote_mic", Context.MODE_PRIVATE)
+
+    fun start(): VoiceAsk {
+        running = true
+        Thread({ run() }, "voice-ask").start()
+        return this
+    }
+
+    fun cancel() {
+        if (!running) return
+        running = false
+        target?.let { to -> send(to, "${RemoteMic.VOICE_END}|$id") }
+        runCatching { sock?.close() }; runCatching { disc?.close() }
+    }
+
+    private fun send(to: InetSocketAddress, msg: String) {
+        val s = sock ?: return
+        Thread { runCatching { val b = msg.toByteArray(); s.send(DatagramPacket(b, b.size, to)) } }.start()
+    }
+
+    private fun finish(f: () -> Unit) {
+        if (!running) return
+        running = false
+        runCatching { sock?.close() }; runCatching { disc?.close() }; runCatching { lock?.release() }
+        ui.post(f)
+    }
+
+    private fun run() {
+        lock = runCatching {
+            (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                .createMulticastLock("voice-ask").apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
+        sock = runCatching { DatagramSocket().apply { soTimeout = 300 } }.getOrNull() ?: return finish { onFail("Нет сети") }
+        disc = runCatching {
+            DatagramSocket(null).apply { reuseAddress = true; broadcast = true; soTimeout = 300; bind(InetSocketAddress(RemoteMic.DISCOVERY_PORT)) }
+        }.getOrNull()
+        // последний телефон — пробуем сразу, пока ждём объявление
+        prefs().getString("voice_host", null)?.let { h ->
+            runCatching { target = InetSocketAddress(InetAddress.getByName(h.substringBefore(':')), h.substringAfter(':').toInt()) }
+        }
+        val started = System.currentTimeMillis()
+        var acked = false
+        var ackAt = 0L
+        var lastReq = 0L
+        var phone = ""
+        val buf = ByteArray(2048)
+        while (running) {
+            val now = System.currentTimeMillis()
+            if (!acked && now - started > 4000) return finish {
+                onFail("Телефон не найден: включите «Микрофон по Wi‑Fi» в приложении Пульт на телефоне (та же Wi‑Fi сеть)") }
+            if (acked && now - ackAt > 25_000) return finish { onFail("Телефон не ответил") }
+            // объявления телефонов
+            disc?.let { d ->
+                try {
+                    val p = DatagramPacket(buf, buf.size); d.receive(p)
+                    val parts = String(p.data, 0, p.length).split('|')
+                    if (!acked && parts.size >= 3 && parts[0] == RemoteMic.BEACON) {
+                        parts[2].toIntOrNull()?.let { port ->
+                            val a = InetSocketAddress(p.address, port)
+                            if (a != target) { target = a; phone = parts[1]; lastReq = 0 }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+            val to = target
+            if (!acked && to != null && now - lastReq > 700) { lastReq = now; send(to, "${RemoteMic.VOICE_REQ}|$id|$appId|${appLabel.replace('|', ' ')}") }
+            // ответы
+            try {
+                val p = DatagramPacket(buf, buf.size); sock?.receive(p) ?: break
+                val parts = String(p.data, 0, p.length, Charsets.UTF_8).split('|', limit = 3)
+                if (parts.getOrNull(1) != id) continue
+                val body = parts.getOrNull(2).orEmpty()
+                when (parts[0]) {
+                    RemoteMic.VOICE_ACK -> if (!acked) {
+                        acked = true; ackAt = now; target = InetSocketAddress(p.address, p.port)
+                        prefs().edit().putString("voice_host", "${p.address.hostAddress}:${p.port}").apply()
+                        val name = body.ifBlank { phone.ifBlank { "телефон" } }
+                        ui.post { if (running) onListening(name) }
+                    }
+                    RemoteMic.VOICE_PART -> { ackAt = now; ui.post { if (running) onPartial(body) } }
+                    RemoteMic.VOICE_TXT -> return finish { onText(body) }
+                    RemoteMic.VOICE_ERR -> return finish { onFail(body.ifBlank { "Телефон не смог распознать" }) }
+                }
+            } catch (_: SocketTimeoutException) {
+            } catch (_: Exception) { if (!running) break }
+        }
+    }
+}
+

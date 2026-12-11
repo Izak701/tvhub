@@ -239,6 +239,7 @@ object Keys {
         }
         entries += MenuEntry(L.t("Голос"), header = true).also { acts += {} }
         entries += MenuEntry(L.t("Как говорить"), L.t("«открой YouTube», «найди Интерстеллар», «настройки»")); acts += { voiceHelp(a) }
+        entries += MenuEntry(L.t("Микрофон для голосового поиска"), VoiceActivity.modeName(a)); acts += { VoiceActivity.chooseMic(a) }
         entries += MenuEntry(L.t("Проверка микрофона"), L.t("почему голос не слышит — уровень звука, микрофоны, кнопка")); acts += { a.startActivity(Intent(a, MicCheckActivity::class.java)) }
         if (list.isNotEmpty()) { entries += MenuEntry(L.t("Сбросить все кнопки"), danger = true); acts += { p(a).edit().clear().apply() } }
         UiDialogs.menuEx(a, L.t("Кнопки пульта"), entries) { i -> acts[i]() }

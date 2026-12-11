@@ -270,6 +270,10 @@ class PlaybackService : Service() {
                         }
                         // YouTube не разобрался — не подсовываем плееру страницу сайта, а говорим, что случилось
                         val err = r.exceptionOrNull()
+                        if (err != null && VkVideo.isVk(it.uri)) {
+                            android.util.Log.e("KinoVK", "resolve failed", err)
+                            listener?.onError("ВК Видео: ${err.message ?: "не удалось открыть"}"); return@post
+                        }
                         if (err != null && YouTube.isYoutube(it.uri)) {
                             android.util.Log.e("KinoYT", "resolve failed", err)
                             lastResolveError = YouTube.explain(err)
