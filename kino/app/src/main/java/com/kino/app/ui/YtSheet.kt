@@ -154,6 +154,15 @@ object YtSheet {
             start() }
     }
 
+    /** Обычная кнопка (не отметка): короткое «нажатие» — сжалась и отпружинила. */
+    fun press(v: View) {
+        val sx = if (v.scaleX < 0) -1f else 1f
+        v.animate().cancel()
+        v.animate().scaleX(0.82f * sx).scaleY(0.82f).setDuration(80)
+            .withEndAction { v.animate().scaleX(sx).scaleY(1f).setDuration(220)
+                .setInterpolator(android.view.animation.OvershootInterpolator(2.5f)).start() }.start()
+    }
+
     /** Пункт меню ⋮: значок и подпись. */
 
     private fun row(a: Activity, icon: Int?, label: String, checked: Boolean?, hint: String? = null, click: () -> Unit): View {

@@ -132,6 +132,7 @@ class YtWatchActivity : AppCompatActivity() {
             applyPending(s)
             if (s.items.isEmpty()) { finish(); return }
             paintPlay(); tick(); refreshIfChanged()
+            if (intent?.getBooleanExtra("cast", false) == true) { intent.removeExtra("cast"); cast() }
         }
         override fun onServiceDisconnected(n: ComponentName?) { svc = null }
     }
@@ -321,7 +322,8 @@ class YtWatchActivity : AppCompatActivity() {
 
     private fun classicPlayer() {
         handOver("classic")
-        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true))
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
+            .putExtra(PlayerActivity.EXTRA_CLASSIC, true))
         finish()
     }
 
@@ -967,10 +969,9 @@ class YtWatchActivity : AppCompatActivity() {
 
     /** Трансляция — продолжить на проекторе/ТВ с Kino («Продолжить на…» в плеере). */
     private fun cast() {
-        handOver("cast")
-        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
-            .putExtra(PlayerActivity.EXTRA_HANDOFF, true))
-        finish()
+        val s = svc ?: return
+        if (s.current() == null) return
+        Handoff.pick(this, s) { paintPlay() }   // здесь же, без перехода в старый плеер
     }
 
     // ---------------- «Ещё видео» (полный экран): Все видео · Автор · Для вас ----------------

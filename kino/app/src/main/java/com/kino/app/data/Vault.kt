@@ -55,6 +55,9 @@ object Vault {
         String(c.doFinal(all, 12, all.size - 12), Charsets.UTF_8)
     }.getOrNull()
 
+    fun sealWith(k: ByteArray, plain: String) = seal(k, plain)
+    fun openWith(k: ByteArray, b64: String) = open(k, b64)
+
     fun seal(ctx: Context, plain: String): String = seal(key(ctx) ?: error("Нет ключа шифрования — выполните сопряжение"), plain)
     fun open(ctx: Context, b64: String): String? = key(ctx)?.let { open(it, b64) }
 

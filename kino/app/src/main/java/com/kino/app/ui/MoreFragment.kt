@@ -305,13 +305,19 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 extra -> row(this, R.drawable.ic_shield, cGreen,
                     "Подключено к «${S.mainName().ifBlank { "главному устройству" }}»",
                     "Шифрование AES‑256 · ключ ${V.fingerprint(ctx)} · $status", clickable = false)
+                C.signedIn() && com.kino.app.data.Devices.waitingCode() != null -> row(this, R.drawable.ic_shield, cBlue,
+                    "Ждёт подтверждения на главном устройстве", "Код ${com.kino.app.data.Devices.waitingCode()} — нажмите, чтобы показать").view.setOnClickListener {
+                    DevicesUi.showWaiting(requireActivity()) { if (isAdded) build() } }
                 else -> {
-                    row(this, R.drawable.ic_upload, cBlue, "Сделать это устройство главным",
-                        "Вход через GitHub: копия онлайн, обмен через интернет").view.setOnClickListener { cloudLogin() }
+                    row(this, R.drawable.ic_upload, cBlue, "Войти в аккаунт синхронизации",
+                        "Через GitHub. Первое устройство аккаунта — главное, следующие подключаются кодом с подтверждением на главном").view.setOnClickListener { cloudLogin() }
                     row(this, R.drawable.ic_tv, cBlue, "Подключить к главному устройству",
                         "Для ТВ и проектора: покажет PIN для телефона").view.setOnClickListener { PairUi.showPin(requireActivity()) { if (isAdded) build() } }
                 }
             }
+            if (main || extra || C.signedIn()) row(this, R.drawable.ic_people, cBlue, "Мои устройства",
+                "Аккаунт${if (C.user().isNotBlank()) " ${C.user()}" else ""} · " + com.kino.app.data.Devices.cached().size.let { if (it > 0) "$it устр." else "список" } +
+                    if (main) " · подтвердить и отключить" else "").view.setOnClickListener { DevicesUi.show(requireActivity()) { activity?.runOnUiThread { if (isAdded) build() } } }
             if (main || extra) {
                 val sr = row(this, R.drawable.ic_refresh, cBlue, "Синхронизировать сейчас", "Через интернет и по Wi‑Fi")
                 sr.view.setOnClickListener {
@@ -340,7 +346,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             row(this, R.drawable.ic_download, cBlue, "Восстановить из файла", null)
                 .view.setOnClickListener { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
             if (main && C.signedIn()) row(this, R.drawable.ic_delete, cRed, "Выйти из GitHub", "Обмен через интернет остановится").view.setOnClickListener {
-                confirm("Выйти из GitHub?") { C.signOut(); build() }
+                confirm("Выйти из GitHub?") { Thread { C.leaveAsMain(); activity?.runOnUiThread { if (isAdded) build() } }.start() }
             }
             if (extra) row(this, R.drawable.ic_delete, cRed, "Отключиться от главного устройства", "Данные на этом устройстве останутся")
                 .view.setOnClickListener { confirm("Отключиться от главного устройства?") { S.unpair(); build() } }
@@ -819,6 +825,9 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                             if (!isAdded) return@runOnUiThread
                             Toast.makeText(ctx, res.fold({ "Вход выполнен: $it" }, { "Не получилось: ${it.message}" }), Toast.LENGTH_LONG).show()
                             build()
+                            // в аккаунте уже есть главное — показать код для подтверждения
+                            if (res.isSuccess && com.kino.app.data.Devices.waitingCode() != null && !com.kino.app.data.Vault.has(ctx))
+                                DevicesUi.showWaiting(requireActivity()) { if (isAdded) build() }
                         }
                     }.start()
                 }
