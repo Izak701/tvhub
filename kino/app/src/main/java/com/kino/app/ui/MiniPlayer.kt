@@ -46,6 +46,11 @@ object MiniPlayer {
             android.util.Log.i("KinoMini", "connected cur=${s.current()?.name} playing=${s.mp.isPlaying}")
             if (s.current() == null) { hide(); active = false; return }
             titleV?.text = s.current()?.name
+            coverV?.let { cv ->
+                val id = s.current()?.uri?.let { com.kino.app.player.YouTube.videoId(it) }
+                if (id != null) ImageLoader.load(cv, "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+                cv.animate().alpha(0f).setStartDelay(450).setDuration(200).start()
+            }
             video?.let { v -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews(); s.mp.attachViews(v, null, false, false); s.mp.setVideoTrackEnabled(true)
                 // размер картинки — по мини-окну (иначе VLC мог оставить размер прошлого экрана)
                 s.mp.setVideoScale(org.videolan.libvlc.MediaPlayer.ScaleType.SURFACE_BEST_FIT)
@@ -109,6 +114,10 @@ object MiniPlayer {
         val box = FrameLayout(a).apply { setBackgroundColor(Color.BLACK) }
         val v = VLCVideoLayout(a)
         box.addView(v, FrameLayout.LayoutParams(-1, -1))
+        // обложка, пока картинка переезжает в мини-окно (без чёрного кадра)
+        val cv = android.widget.ImageView(a).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.BLACK) }
+        box.addView(cv, FrameLayout.LayoutParams(-1, -1))
+        coverV = cv
         bar.addView(box, LinearLayout.LayoutParams(h * 16 / 9, h))
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), 0, px(4f), 0) }
         val t = TextView(a).apply { setTextColor(Color.WHITE); textSize = 13.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
@@ -168,6 +177,7 @@ object MiniPlayer {
     }
 
     private var progV: android.widget.ProgressBar? = null
+    private var coverV: android.widget.ImageView? = null
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -185,7 +195,7 @@ object MiniPlayer {
         if (bound) { runCatching { host?.applicationContext?.unbindService(conn) }; bound = false }
         handler.removeCallbacks(tick)
         (view?.parent as? ViewGroup)?.removeView(view)
-        progV = null
+        progV = null; coverV = null
         view = null; video = null; titleV = null; playV = null; host = null; svc = null
     }
 

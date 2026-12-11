@@ -310,14 +310,14 @@ class YtWatchActivity : AppCompatActivity() {
     }
 
     /** Свайп вниз / «Назад» — мини-плеер внизу, можно листать Kino. */
-    private fun minimize() {
+    private fun minimize(animated: Boolean = true) {
         val s = svc
         if (s == null || s.current() == null || !prefs().getBoolean("mini", true)) { finish(); return }
         val playing = s.mp.isPlaying
         handOver("mini")
         MiniPlayer.minimize(playing)
         finish()
-        @Suppress("DEPRECATION") overridePendingTransition(0, android.R.anim.fade_out)
+        @Suppress("DEPRECATION") if (animated) overridePendingTransition(0, R.anim.yt_watch_out) else overridePendingTransition(0, 0)
     }
 
     private fun classicPlayer() {
@@ -509,7 +509,83 @@ class YtWatchActivity : AppCompatActivity() {
                 return true
             }
         })
-        videoBox.setOnTouchListener { _, e -> gd.onTouchEvent(e); true }
+        // как в YouTube: тянуть видео вниз — экран уменьшается за пальцем в мини-плеер (видео не прерывается)
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f; var downY = 0f; var drag = false
+        var vt: android.view.VelocityTracker? = null
+        videoBox.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; drag = false; vt?.recycle(); vt = android.view.VelocityTracker.obtain() }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = e.rawY - downY
+                    if (!drag && !full && leaving == null && dy > slop * 2 && dy > kotlin.math.abs(e.rawX - downX) * 1.5f &&
+                        prefs().getBoolean("mini", true) && svc?.current() != null) {
+                        drag = true; downY = e.rawY; dragStart()
+                        MotionEvent.obtain(e).let { c -> c.action = MotionEvent.ACTION_CANCEL; gd.onTouchEvent(c); c.recycle() }   // не считать это нажатием
+                    }
+                    if (drag) dragTo(e.rawY - downY)
+                }
+            }
+            vt?.addMovement(e)
+            if (drag && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL)) {
+                vt?.computeCurrentVelocity(1000)
+                dragEnd(e.actionMasked == MotionEvent.ACTION_UP, vt?.yVelocity ?: 0f)
+                drag = false
+            }
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) { vt?.recycle(); vt = null }
+            if (!drag) gd.onTouchEvent(e)
+            true
+        }
+    }
+
+    // ---------- сворачивание за пальцем ----------
+    private var dragAnim: android.animation.ValueAnimator? = null
+    private var dragP = 0f
+
+    /** Куда уезжает видео: на место картинки мини-плеера (над нижним меню, слева). */
+    private fun miniScale() = (px(62f) * 16f / 9f) / root.width.coerceAtLeast(1)
+    private fun miniY() = (root.height - px(64f) - px(64f)).toFloat()
+
+    private fun dragStart() {
+        dragAnim?.cancel()
+        ui.removeCallbacks(hideCtl); controls.visibility = View.GONE
+        // за экраном видно то, что было под ним (Android 11+); раньше — просто тёмный фон
+        if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { setTranslucent(true) }
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        videoBox.pivotX = 0f; videoBox.pivotY = 0f
+    }
+
+    private fun applyDrag(p: Float) {
+        dragP = p.coerceIn(0f, 1f)
+        val sc = 1f + (miniScale() - 1f) * dragP
+        videoBox.scaleX = sc; videoBox.scaleY = sc
+        root.translationY = miniY() * dragP
+        list.alpha = (1f - dragP * 1.8f).coerceAtLeast(0f)
+        root.background?.alpha = ((1f - dragP) * 255).toInt()
+    }
+
+    private fun dragTo(dy: Float) = applyDrag(dy / miniY().coerceAtLeast(1f))
+
+    private fun dragEnd(up: Boolean, vy: Float) {
+        val go = up && (dragP > 0.35f || vy > 1200f)
+        dragAnim = android.animation.ValueAnimator.ofFloat(dragP, if (go) 1f else 0f).apply {
+            duration = (220 * kotlin.math.abs((if (go) 1f else 0f) - dragP)).toLong().coerceAtLeast(90)
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { applyDrag(it.animatedValue as Float) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                var cancelled = false
+                override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(a: android.animation.Animator) {
+                    if (cancelled) return
+                    if (go) minimize(animated = false)
+                    else {
+                        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
+                        if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { setTranslucent(false) }
+                    }
+                }
+            })
+            start()
+        }
     }
 
     // ---------------- конец ролика ----------------

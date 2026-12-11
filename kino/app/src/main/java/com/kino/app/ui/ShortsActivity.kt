@@ -35,6 +35,8 @@ import com.kino.app.data.YtStore
 import com.kino.app.player.PlaybackService
 import com.kino.app.player.YouTube
 import com.kino.app.player.YtAccount
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 
@@ -57,11 +59,7 @@ class ShortsActivity : AppCompatActivity() {
         }
     }
 
-    private var svc: PlaybackService? = null
-    private var bound = false
     private val tv by lazy { isTv(this) }
-    private lateinit var video: VLCVideoLayout
-    private lateinit var videoBox: FrameLayout
     private lateinit var title: TextView
     private lateinit var channel: TextView
     private lateinit var avatar: ImageView
@@ -73,53 +71,123 @@ class ShortsActivity : AppCompatActivity() {
     private var channelUrl: String? = null
     private var loadingMore = false
     private var errors = 0
-    private var uris = arrayListOf<String>()
-    private var names = arrayListOf<String>()
-    private var startIndex = 0
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
     private fun px(v: Float) = (v * resources.displayMetrics.density).toInt()
 
-    private val conn = object : ServiceConnection {
-        override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
-            val s = (b as PlaybackService.LocalBinder).service
-            svc = s
-            s.listener = listener
-            runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() }
-            s.mp.attachViews(video, null, false, false)
-            s.mp.setVideoTrackEnabled(true)
-            if (uris.isNotEmpty()) {
-                val items = uris.indices.map { PlaybackService.Item(uris[it], names.getOrNull(it)?.ifBlank { "Shorts" } ?: "Shorts") }
-                s.setPlaylist(items, startIndex, "", null, null, 0L)
-                uris = arrayListOf()  // при повороте/возврате не начинать заново
-                thumbInto(cover, items.getOrNull(startIndex)?.uri); waitFrame = true
-            } else {   // вернулись в приложение — продолжаем
-                cover.visibility = View.GONE; waitFrame = false
-                if (s.current() != null && !s.mp.isPlaying) s.play()
-            }
-            s.loopOne = true
-            applyScale()
-            updateInfo()
+    // ---------- свой плеер Shorts: два «слота», следующий ролик заранее загружен на паузе ----------
+    data class Item(val uri: String, val name: String)
+    private val items = ArrayList<Item>()
+    private var idx = 0
+    private var lib: LibVLC? = null
+    private lateinit var cur: Slot      // на экране
+    private lateinit var spare: Slot    // соседний (обычно следующий) — грузится заранее
+    private var userPaused = false
+
+    private inner class Slot {
+        val box = FrameLayout(this@ShortsActivity).apply { setBackgroundColor(Color.BLACK) }
+        val video = VLCVideoLayout(this@ShortsActivity)
+        // обложка поверх видео, пока не пошёл первый кадр (без чёрного экрана)
+        val cover = ImageView(this@ShortsActivity).apply { scaleType = if (tv) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.BLACK) }
+        var mp: MediaPlayer? = null
+        var uri: String? = null
+        var ready = false       // первый кадр показан
+        var active = false      // этот слот сейчас на экране (играет со звуком)
+        var failed = false
+        private var token = 0
+
+        init { box.addView(video, FrameLayout.LayoutParams(-1, -1)); box.addView(cover, FrameLayout.LayoutParams(-1, -1)) }
+
+        /** Загрузить ролик: на экране — сразу играть, запасной — до первого кадра и на паузу без звука. */
+        fun load(u: String) {
+            if (u == uri && !failed) return
+            release()
+            uri = u; ready = false; failed = false
+            val t = ++token
+            cover.animate().cancel(); cover.alpha = 1f; cover.visibility = View.VISIBLE
+            thumbInto(cover, u)
+            Thread {
+                val q = runCatching { YouTube.qualities(u) }
+                ui.post {
+                    if (t != token || isFinishing) return@post
+                    val list = q.getOrNull()
+                    if (list.isNullOrEmpty()) { failed = true; if (active) onSlotError(q.exceptionOrNull()?.message ?: "Не удалось открыть"); return@post }
+                    start(pick(list))
+                }
+            }.start()
         }
-        override fun onServiceDisconnected(n: ComponentName?) { svc = null }
+
+        private fun pick(l: List<PlaybackService.Quality>): PlaybackService.Quality {
+            val cap = getSharedPreferences("settings", MODE_PRIVATE).getInt("yt_max_h", 0).takeIf { it > 0 } ?: 1080
+            return l.filter { it.height in 1..cap }.maxByOrNull { it.height } ?: l.first()
+        }
+
+        private fun wrap(u: String) = if (u.contains("googlevideo.com/videoplayback") &&
+            getSharedPreferences("settings", MODE_PRIVATE).getBoolean("yt_chunks", true)) com.kino.app.player.StreamProxy.wrapYoutube(u) else u
+
+        private fun start(q: PlaybackService.Quality) {
+            val l = lib ?: return
+            val m = MediaPlayer(l)
+            mp = m
+            m.attachViews(video, null, false, false)
+            m.videoScale = if (tv) MediaPlayer.ScaleType.SURFACE_BEST_FIT else MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+            val media = Media(l, android.net.Uri.parse(wrap(q.url ?: uri.orEmpty())))
+            media.addOption(":http-user-agent=${Play.currentUa}")
+            media.addOption(":input-repeat=65535")   // Shorts крутятся по кругу
+            q.audio?.let { a -> media.addOption(":input-slave=" + wrap(a)) }
+            m.media = media; media.release()
+            val t = token
+            m.setEventListener { ev ->
+                if (t != token) return@setEventListener
+                when (ev.type) {
+                    MediaPlayer.Event.TimeChanged -> if (ev.timeChanged > 0) {
+                        if (!ready) { ready = true; cover.animate().alpha(0f).setDuration(160).withEndAction { cover.visibility = View.GONE }.start()
+                            if (!active) { m.pause() } }
+                        if (active) { val len = m.length; if (len > 0) progress.progress = (ev.timeChanged * 1000 / len).toInt() }
+                    }
+                    MediaPlayer.Event.Playing -> if (active) { errors = 0; pauseIcon.visibility = View.GONE }
+                    MediaPlayer.Event.EncounteredError -> { failed = true; if (active) onSlotError("Не удалось воспроизвести") }
+                }
+            }
+            if (!active) m.volume = 0
+            m.play()
+        }
+
+        /** Слот выходит на экран. */
+        fun activate() {
+            active = true
+            val m = mp
+            if (m != null && !failed) { m.volume = 100; if (!userPaused) m.play() }
+            else if (failed) uri?.let { val u = it; uri = null; load(u) }
+            // иначе ещё грузится — start() сам включит со звуком
+        }
+
+        /** Слот уходит с экрана — сразу без звука и на паузе (никакого звука предыдущего ролика). */
+        fun deactivate() {
+            active = false
+            mp?.let { runCatching { it.volume = 0; it.pause() } }
+        }
+
+        fun release() {
+            token++
+            mp?.let { m -> runCatching { m.setEventListener(null); m.stop(); m.detachViews(); m.release() } }
+            mp = null; uri = null; ready = false
+        }
     }
 
-    private val listener = object : PlaybackService.Listener {
-        override fun onVlcEvent(ev: MediaPlayer.Event) {
-            when (ev.type) {
-                MediaPlayer.Event.TimeChanged -> svc?.let { s -> if (s.mp.time > 0) frameShown(); val len = s.mp.length; if (len > 0) progress.progress = (s.mp.time * 1000 / len).toInt() }
-                MediaPlayer.Event.Playing -> { errors = 0; pauseIcon.visibility = View.GONE; applyScale() }
-                MediaPlayer.Event.Vout -> applyScale()
-            }
+    private fun onSlotError(msg: String) {
+        // не открылся — следующий, но не больше 3 подряд (иначе пролистали бы всю ленту)
+        if (++errors <= 3) { if (canGo(1)) skip() else more { if (canGo(1)) skip() } } else toast(msg)
+    }
+
+    /** Остановить то, что играло до Shorts (обычный плеер, мини-плеер). */
+    private val stopOther = object : ServiceConnection {
+        override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
+            val s = (b as PlaybackService.LocalBinder).service
+            if (s.mp.isPlaying) s.pause()
+            runCatching { unbindService(this) }
         }
-        override fun onStateChanged() { svc?.loopOne = true; updateInfo() }
-        override fun onError(msg: String) {
-            // не открылся — следующий, но не больше 3 подряд (иначе пролистали бы всю ленту)
-            if (++errors <= 3) { if (canGo(1)) skip() else more { if (canGo(1)) skip() } } else toast(msg)
-        }
-        override fun onClosed() { finish() }
-        override fun onYoutubeEnded() {}
-        override fun onInfo(msg: String) {}
+        override fun onServiceDisconnected(n: ComponentName?) {}
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -132,27 +200,22 @@ class ShortsActivity : AppCompatActivity() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        intent.getStringArrayListExtra("uris")?.let { uris = it }
-        intent.getStringArrayListExtra("names")?.let { names = it }
-        startIndex = intent.getIntExtra("index", 0)
-        if (savedInstanceState != null) uris = arrayListOf()
+        val uris = intent.getStringArrayListExtra("uris").orEmpty()
+        val names = intent.getStringArrayListExtra("names").orEmpty()
+        uris.forEachIndexed { i, u -> items += Item(u, names.getOrNull(i)?.ifBlank { "Shorts" } ?: "Shorts") }
+        idx = intent.getIntExtra("index", 0).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        lib = runCatching { LibVLC(this, arrayListOf("--http-reconnect", "--network-caching=1200", "--audio-time-stretch", "--avcodec-skiploopfilter=1")) }.getOrNull()
+        MiniPlayer.active = false
+        runCatching { bindService(Intent(this, PlaybackService::class.java), stopOther, 0) }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        val h0 = resources.displayMetrics.heightPixels
-        // соседний шортс (обложка) — выезжает снизу/сверху вслед за пальцем, как в YouTube
-        peek = ImageView(this).apply { scaleType = if (tv) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(Color.BLACK); visibility = View.GONE }
-        root.addView(peek, if (tv) FrameLayout.LayoutParams(h0 * 9 / 16, -1, Gravity.CENTER_HORIZONTAL) else FrameLayout.LayoutParams(-1, -1))
+        val h = resources.displayMetrics.heightPixels
+        cur = Slot(); spare = Slot()
+        for (sl in listOf(spare, cur)) root.addView(sl.box, if (tv) FrameLayout.LayoutParams(h * 9 / 16, -1, Gravity.CENTER_HORIZONTAL) else FrameLayout.LayoutParams(-1, -1))
+        spare.box.visibility = View.INVISIBLE
+        // всё поверх видео (подписи, кнопки) едет вместе с текущим роликом
         page = FrameLayout(this)
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
-        videoBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        video = VLCVideoLayout(this)
-        videoBox.addView(video, FrameLayout.LayoutParams(-1, -1))
-        // обложка поверх видео, пока новый ролик не начал играть (без чёрного экрана)
-        cover = ImageView(this).apply { scaleType = if (tv) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.BLACK) }
-        videoBox.addView(cover, FrameLayout.LayoutParams(-1, -1))
-        val h = resources.displayMetrics.heightPixels
-        page.addView(videoBox, if (tv) FrameLayout.LayoutParams(h * 9 / 16, -1, Gravity.CENTER_HORIZONTAL) else FrameLayout.LayoutParams(-1, -1))
         // затемнение снизу, чтобы читались подписи
         page.addView(View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xCC000000.toInt(), 0x00000000))
@@ -169,7 +232,7 @@ class ShortsActivity : AppCompatActivity() {
         // справа — как в Shorts: значок и подпись под ним
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         // как в новом YouTube: ♡ число, комментарии, «Поделиться», «Сохранить»
-        likeV = side(R.drawable.ic_yt_heart, "Нравится") { setLike(YtStore.rating(this, cur()?.uri ?: "") != 1) }
+        likeV = side(R.drawable.ic_yt_heart, "Нравится") { setLike(YtStore.rating(this, curItem()?.uri ?: "") != 1) }
         column.addView(likeV)
         column.addView(side(R.drawable.ic_yt_comment, "Коммент.") { comments() })
         column.addView(side(R.drawable.ic_yt_share, "Поделиться") { share() })
@@ -205,11 +268,13 @@ class ShortsActivity : AppCompatActivity() {
 
         // сверху: назад слева (как стрелка в Shorts)
         root.addView(ImageButton(this).apply {
+            topViews += this
             setImageResource(R.drawable.ic_back); setColorFilter(Color.WHITE); setBackgroundColor(Color.TRANSPARENT); contentDescription = "Назад"
             setPadding(px(12f), px(12f), px(12f), px(12f)); setOnClickListener { finish() }; isFocusable = !tv
         }, FrameLayout.LayoutParams(px(48f), px(48f), Gravity.TOP or Gravity.START).apply { setMargins(px(4f), px(24f), 0, 0) })
         // сверху справа — 🔍 и ⋯, как в Shorts
         if (!tv) root.addView(LinearLayout(this).apply {
+            topViews += this
             fun top(ic: Int, d: String, click: () -> Unit) = ImageButton(this@ShortsActivity).apply {
                 setImageResource(ic); setColorFilter(Color.WHITE); setBackgroundColor(Color.TRANSPARENT); contentDescription = d
                 setPadding(px(11f), px(11f), px(11f), px(11f)); scaleType = ImageView.ScaleType.FIT_CENTER; setOnClickListener { click() } }
@@ -222,7 +287,7 @@ class ShortsActivity : AppCompatActivity() {
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { if (!dragging) togglePause(); return true }
-            override fun onDoubleTap(e: MotionEvent): Boolean { likeBurst(); if (YtStore.rating(this@ShortsActivity, cur()?.uri ?: "") != 1) setLike(true); return true }
+            override fun onDoubleTap(e: MotionEvent): Boolean { likeBurst(); if (YtStore.rating(this@ShortsActivity, curItem()?.uri ?: "") != 1) setLike(true); return true }
         })
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         var downY = 0f
@@ -262,6 +327,14 @@ class ShortsActivity : AppCompatActivity() {
             gd.onTouchEvent(e); true
         }
         setContentView(root)
+        if (items.isNotEmpty()) { cur.active = true; cur.load(items[idx].uri); preloadNext(); updateInfo()
+            com.kino.app.data.Repo.touchRecent(items[idx].uri, items[idx].name) }
+    }
+
+    /** Следующий ролик — заранее в запасной слот (на паузе, без звука). */
+    private fun preloadNext() {
+        items.getOrNull(idx + 1)?.let { spare.load(it.uri) }
+        if (idx >= items.size - 3) more()
     }
 
     private fun TextView.shadow() = setShadowLayer(6f, 0f, 1f, 0xAA000000.toInt())
@@ -287,13 +360,13 @@ class ShortsActivity : AppCompatActivity() {
 
     /** ♡ и 🔖 — красные и залитые, если отмечены. */
     private fun paintSide() {
-        val u = cur()?.uri ?: return
+        val u = curItem()?.uri ?: return
         sideIcon(likeV, if (YtStore.rating(this, u) == 1) R.drawable.ic_yt_heart_on else R.drawable.ic_yt_heart, YtStore.rating(this, u) == 1)
         sideIcon(saveV, if (YtStore.saved(this, u)) R.drawable.ic_bookmark else R.drawable.ic_yt_save, YtStore.saved(this, u))
     }
 
     private fun setLike(on: Boolean) {
-        val u = cur()?.uri ?: return
+        val u = curItem()?.uri ?: return
         YtStore.setRating(this, u, if (on) 1 else 0)
         paintSide()
         if (on) YtSheet.pop(likeV, true)
@@ -301,8 +374,8 @@ class ShortsActivity : AppCompatActivity() {
     }
 
     private fun curVidS(): YouTube.Vid? {
-        val u = cur()?.uri ?: return null
-        return YouTube.Vid(u, cur()?.name ?: "Shorts", channel.text.toString(), channelUrl.orEmpty(),
+        val u = curItem()?.uri ?: return null
+        return YouTube.Vid(u, curItem()?.name ?: "Shorts", channel.text.toString(), channelUrl.orEmpty(),
             "https://i.ytimg.com/vi/${YouTube.videoId(u)}/oardefault.jpg", -1, -1, 0, "")
     }
 
@@ -315,22 +388,17 @@ class ShortsActivity : AppCompatActivity() {
         toast(if (now) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
     }
 
-    /** Видео заполняет экран, как в Shorts (по краям обрезается). */
-    private fun applyScale() {
-        runCatching { svc?.mp?.setVideoScale(if (tv) MediaPlayer.ScaleType.SURFACE_BEST_FIT else MediaPlayer.ScaleType.SURFACE_FIT_SCREEN) }
-    }
-
     private fun togglePause() {
-        val s = svc ?: return
-        s.toggle()
-        pauseIcon.visibility = if (s.mp.isPlaying) View.GONE else View.VISIBLE
+        val m = cur.mp ?: return
+        if (m.isPlaying) { m.pause(); userPaused = true } else { m.play(); userPaused = false }
+        pauseIcon.visibility = if (userPaused) View.VISIBLE else View.GONE
     }
 
-    private fun cur() = svc?.current()
+    private fun curItem(): Item? = items.getOrNull(idx)
 
     /** Подписи под текущий шортс. */
     private fun updateInfo() {
-        val c = cur() ?: return
+        val c = curItem() ?: return
         title.text = c.name; channel.text = ""; avatar.setImageDrawable(null); likeV.text = "Нравится"; channelUrl = null
         paintSide()
         progress.progress = 0; pauseIcon.visibility = View.GONE
@@ -338,7 +406,7 @@ class ShortsActivity : AppCompatActivity() {
         Thread {
             val i = runCatching { YouTube.info(u) }.getOrNull() ?: return@Thread
             ui.post {
-                if (cur()?.uri != u || isFinishing) return@post
+                if (curItem()?.uri != u || isFinishing) return@post
                 title.text = i.name
                 channel.text = i.uploaderName.orEmpty().let { if (it.startsWith("@")) it else "@" + it.replace(" ", "") }
                 channelUrl = i.uploaderUrl
@@ -351,19 +419,12 @@ class ShortsActivity : AppCompatActivity() {
 
     // ---------- листание, как в ленте Shorts ----------
     private lateinit var page: FrameLayout
-    private lateinit var peek: ImageView
-    private lateinit var cover: ImageView
     private lateinit var burst: ImageView
     private var peekDir = 0
     private var dragging = false
     private var anim: android.animation.ValueAnimator? = null
-    private var waitFrame = false
 
-    private fun canGo(dir: Int): Boolean {
-        val s = svc ?: return false
-        val to = s.index + dir
-        return to >= 0 && to <= s.items.lastIndex
-    }
+    private fun canGo(dir: Int): Boolean { val to = idx + dir; return to >= 0 && to <= items.lastIndex }
 
     /** Обложка шортса (вертикальная, если есть). */
     private fun thumbInto(iv: ImageView, u: String?) {
@@ -377,19 +438,18 @@ class ShortsActivity : AppCompatActivity() {
         }
     }
 
-    /** Показать обложку соседнего шортса снизу (dir=1) или сверху (dir=−1). */
+    /** Подготовить соседний ролик снизу (dir=1) или сверху (dir=−1). */
     private fun preparePeek(dir: Int) {
         peekDir = dir
-        val s = svc
-        val target = s?.items?.getOrNull(s.index + dir)
-        thumbInto(peek, target?.uri)
-        peek.visibility = if (target != null) View.VISIBLE else View.GONE
+        val target = items.getOrNull(idx + dir)
+        if (target != null) { spare.load(target.uri); spare.box.visibility = View.VISIBLE } else spare.box.visibility = View.INVISIBLE
     }
 
     private fun setOffset(dy: Float) {
         val hgt = page.height.toFloat().coerceAtLeast(1f)
         page.translationY = dy
-        peek.translationY = dy + if (peekDir > 0) hgt else -hgt
+        cur.box.translationY = dy
+        spare.box.translationY = dy + if (peekDir > 0) hgt else -hgt
     }
 
     /** Отпустили, не дотянув, — вернуть на место. */
@@ -399,7 +459,7 @@ class ShortsActivity : AppCompatActivity() {
             duration = 220; interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener { setOffset(it.animatedValue as Float) }
             addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: android.animation.Animator) { if (page.translationY == 0f) peek.visibility = View.GONE }
+                override fun onAnimationEnd(a: android.animation.Animator) { if (page.translationY == 0f) spare.box.visibility = View.INVISIBLE }
             })
             start()
         }
@@ -408,7 +468,7 @@ class ShortsActivity : AppCompatActivity() {
     /** Доехать до соседнего шортса и включить его. */
     private fun slideTo(dir: Int) {
         if (!canGo(dir)) return
-        if (peekDir != dir || peek.visibility != View.VISIBLE) { preparePeek(dir); setOffset(page.translationY) }
+        if (peekDir != dir || spare.box.visibility != View.VISIBLE) { preparePeek(dir); setOffset(page.translationY) }
         val hgt = page.height.toFloat().coerceAtLeast(1f)
         val end = -dir * hgt
         anim?.cancel()
@@ -425,32 +485,32 @@ class ShortsActivity : AppCompatActivity() {
     }
 
     private fun switchTo(dir: Int) {
-        val s = svc ?: return
-        val to = s.index + dir
-        if (to < 0 || to > s.items.lastIndex) { setOffset(0f); return }
-        // новая страница встаёт на место с обложкой; видео проявится под ней, как только пойдёт
-        cover.setImageDrawable(peek.drawable); cover.animate().cancel(); cover.alpha = 1f; cover.visibility = View.VISIBLE
-        waitFrame = true
-        page.translationY = 0f; peek.visibility = View.GONE; peek.translationY = 0f; peekDir = 0
-        pauseIcon.visibility = View.GONE
-        s.playIndex(to); s.loopOne = true
-        if (to >= s.items.size - 3) more()
+        val to = idx + dir
+        if (to < 0 || to > items.lastIndex) { setOffset(0f); return }
+        // старый — сразу без звука; новый уже загружен (или грузится с обложкой) и стартует мгновенно
+        cur.deactivate()
+        val old = cur; cur = spare; spare = old
+        idx = to
+        page.translationY = 0f; cur.box.translationY = 0f
+        spare.box.translationY = 0f; spare.box.visibility = View.INVISIBLE
+        cur.box.bringToFront(); page.bringToFront(); bringTopToFront()
+        peekDir = 0; pauseIcon.visibility = View.GONE; userPaused = false; progress.progress = 0
+        cur.activate()
+        com.kino.app.data.Repo.touchRecent(items[idx].uri, items[idx].name)
+        updateInfo()
+        // назад — в запасном уже лежит следующий (тот, что смотрели); вперёд — грузим следующий
+        if (dir > 0 || spare.uri != items.getOrNull(idx + 1)?.uri) preloadNext()
     }
 
     /** Ролик не открылся — тихо к следующему (без анимации). */
     private fun skip() {
-        val s = svc ?: return
-        thumbInto(cover, s.items.getOrNull(s.index + 1)?.uri)
-        cover.alpha = 1f; cover.visibility = View.VISIBLE; waitFrame = true
-        s.playIndex(s.index + 1); s.loopOne = true
+        if (!canGo(1)) return
+        preparePeek(1); switchTo(1)
     }
 
-    /** Кадр пошёл — убираем обложку. */
-    private fun frameShown() {
-        if (!waitFrame) return
-        waitFrame = false
-        cover.animate().alpha(0f).setDuration(160).withEndAction { cover.visibility = View.GONE }.start()
-    }
+    /** Кнопки сверху (назад, поиск, ⋯) — всегда поверх роликов. */
+    private val topViews = ArrayList<View>()
+    private fun bringTopToFront() = topViews.forEach { it.bringToFront() }
 
     /** Двойное нажатие — большой 👍 посередине, как в YouTube. */
     private fun likeBurst() {
@@ -472,18 +532,18 @@ class ShortsActivity : AppCompatActivity() {
 
     /** Подгрузить ещё Shorts в конец ленты — заранее, пока смотрите. */
     private fun more(then: (() -> Unit)? = null) {
-        val s = svc ?: return
         if (loadingMore) return
         loadingMore = true
         if (then != null) toast("Загружаю ещё…")
         Thread {
-            val have = s.items.mapNotNull { YouTube.videoId(it.uri) }.toHashSet()
+            val have = items.mapNotNull { YouTube.videoId(it.uri) }.toHashSet()
             val got = runCatching { YtAccount.shortsPage(null, listOf("shorts", "смешные shorts", "shorts игры", "shorts музыка", "shorts факты", "shorts животные").random()).items }
                 .getOrDefault(emptyList()).filter { YouTube.videoId(it.url) !in have }
             ui.post {
                 loadingMore = false
                 if (got.isEmpty()) { if (then != null) toast("Больше Shorts не нашлось"); return@post }
-                got.forEach { v -> s.items += PlaybackService.Item(v.url, v.title.ifBlank { "Shorts" }) }
+                got.forEach { v -> items += Item(v.url, v.title.ifBlank { "Shorts" }) }
+                if (spare.uri == null && idx + 1 <= items.lastIndex) spare.load(items[idx + 1].uri)
                 then?.invoke()
             }
         }.start()
@@ -499,7 +559,7 @@ class ShortsActivity : AppCompatActivity() {
     }
 
     private fun comments() {
-        val u = cur()?.uri ?: return
+        val u = curItem()?.uri ?: return
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val wait = TextView(this).apply { text = "Загружаю…"; setTextColor(0xFFAAAAAA.toInt()); textSize = 15f; setPadding(px(16f), px(16f), 0, 0) }
         body.addView(wait)
@@ -517,14 +577,14 @@ class ShortsActivity : AppCompatActivity() {
     }
 
     private fun share() {
-        val u = cur()?.uri ?: return
+        val u = curItem()?.uri ?: return
         runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u), "Поделиться")) }
     }
 
     /** ⋮ — описание, канал, обычный плеер. */
     private fun menu() {
-        val u = cur()?.uri ?: return
-        val vid = YouTube.Vid(u, cur()?.name ?: "Shorts", channel.text.toString(), channelUrl.orEmpty(),
+        val u = curItem()?.uri ?: return
+        val vid = YouTube.Vid(u, curItem()?.name ?: "Shorts", channel.text.toString(), channelUrl.orEmpty(),
             "https://i.ytimg.com/vi/${YouTube.videoId(u)}/oardefault.jpg", -1, -1, 0, "")
         val items = arrayListOf(
             YtSheet.Item(R.drawable.ic_info, "Описание") { description(u) },
@@ -535,7 +595,7 @@ class ShortsActivity : AppCompatActivity() {
         channelUrl?.let { ch -> items += YtSheet.Item(R.drawable.ic_people, "Канал ${channel.text}") {
             runCatching { startActivity(Intent(this, YouTubeActivity::class.java).putExtra("channel", ch)) } } }
         items += YtSheet.Item(R.drawable.ic_movie, "Открыть в обычном плеере") {
-            PlayerActivity.open(this, listOf(u), listOf(cur()?.name ?: "Shorts"), 0); finish() }
+            PlayerActivity.open(this, listOf(u), listOf(curItem()?.name ?: "Shorts"), 0); finish() }
         YtSheet.menu(this, items)
     }
 
@@ -574,21 +634,23 @@ class ShortsActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(e)
     }
 
-    override fun onStart() {
-        super.onStart()
-        val i = Intent(this, PlaybackService::class.java)
-        runCatching { startService(i) }
-        bound = bindService(i, conn, Context.BIND_AUTO_CREATE)
-    }
+    private var wasPlaying = false
 
     override fun onStop() {
         super.onStop()
-        svc?.let { s ->
-            s.listener = null
-            if (isFinishing) s.close() else { s.pause(); runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } }
-        }
-        if (bound) { runCatching { unbindService(conn) }; bound = false }
-        svc = null
+        wasPlaying = cur.mp?.isPlaying == true
+        cur.mp?.pause()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (wasPlaying && !userPaused) cur.mp?.play()
+    }
+
+    override fun onDestroy() {
+        if (::cur.isInitialized) { cur.release(); spare.release() }
+        runCatching { lib?.release() }; lib = null
+        super.onDestroy()
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()

@@ -22,6 +22,18 @@
         <item name="android:navigationBarColor">@android:color/black</item>
     </style>
 
+    <!-- Экран просмотра YouTube: выезжает снизу, уезжает вниз (как в YouTube) -->
+    <style name="Kino.WatchAnim" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/yt_watch_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/yt_hold</item>
+        <item name="android:activityCloseEnterAnimation">@anim/yt_hold</item>
+        <item name="android:activityCloseExitAnimation">@anim/yt_watch_out</item>
+    </style>
+
+    <style name="Theme.Kino.Watch" parent="Theme.Kino.Fullscreen">
+        <item name="android:windowAnimationStyle">@style/Kino.WatchAnim</item>
+    </style>
+
     <style name="Rounded8">
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">8dp</item>
