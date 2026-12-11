@@ -163,17 +163,17 @@ class ShortsActivity : AppCompatActivity() {
             setPadding(px(18f), px(18f), px(18f), px(18f))
         }
         page.addView(pauseIcon, FrameLayout.LayoutParams(px(76f), px(76f), Gravity.CENTER))
-        burst = ImageView(this).apply { setImageResource(R.drawable.ic_thumb_up); setColorFilter(Color.WHITE); alpha = 0f }
+        burst = ImageView(this).apply { setImageResource(R.drawable.ic_yt_heart_on); setColorFilter(Color.WHITE); alpha = 0f }
         page.addView(burst, FrameLayout.LayoutParams(px(110f), px(110f), Gravity.CENTER))
 
         // справа — как в Shorts: значок и подпись под ним
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        likeV = side(R.drawable.ic_thumb_up, "Нравится") { rate("like", "Отмечено: нравится") }
+        // как в новом YouTube: ♡ число, комментарии, «Поделиться», «Сохранить»
+        likeV = side(R.drawable.ic_yt_heart, "Нравится") { liked(); rate("like", "Отмечено: нравится") }
         column.addView(likeV)
-        column.addView(side(R.drawable.ic_thumb_down, "Не\nнравится") { rate("dislike", "Отмечено: не нравится") })
-        column.addView(side(R.drawable.ic_comment, "Коммент.") { comments() })
-        column.addView(side(R.drawable.ic_share, "Поделиться") { share() })
-        column.addView(side(R.drawable.ic_more_vert, "") { menu() })
+        column.addView(side(R.drawable.ic_yt_comment, "Коммент.") { comments() })
+        column.addView(side(R.drawable.ic_yt_share, "Поделиться") { share() })
+        column.addView(side(R.drawable.ic_yt_save, "Сохранить") { saveCur() })
         page.addView(column, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply {
             setMargins(0, 0, if (tv) (resources.displayMetrics.widthPixels - h * 9 / 16) / 2 - px(80f) else px(2f), px(70f)) })
 
@@ -181,14 +181,14 @@ class ShortsActivity : AppCompatActivity() {
         val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val chRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         avatar = ImageView(this).apply { clipToOutline = true; outlineProvider = YtSheet.circle(); scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x33FFFFFF) }
-        chRow.addView(avatar, LinearLayout.LayoutParams(px(32f), px(32f)).apply { marginEnd = px(8f) })
-        channel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; typeface = Typeface.DEFAULT_BOLD; maxLines = 1; shadow() }
+        chRow.addView(avatar, LinearLayout.LayoutParams(px(40f), px(40f)).apply { marginEnd = px(10f) })
+        channel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15.5f; typeface = Typeface.DEFAULT_BOLD; maxLines = 1; shadow() }
         chRow.addView(channel, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10f) })
         sub = YtSheet.subscribeButton(this, false) { b -> channelUrl?.let { subscribe(it, channel.text.toString(), b.tag as Boolean) } }
-            .apply { textSize = 12.5f; setPadding(px(12f), px(5f), px(12f), px(5f)) }
+            .apply { textSize = 14f; setPadding(px(16f), px(8f), px(16f), px(8f)) }
         chRow.addView(sub)
         info.addView(chRow)
-        title = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; maxLines = 2; setPadding(0, px(10f), 0, 0); shadow()
+        title = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15.5f; maxLines = 2; setPadding(0, px(12f), 0, 0); shadow()
             ellipsize = android.text.TextUtils.TruncateAt.END }
         info.addView(title)
         val side = if (tv) (resources.displayMetrics.widthPixels - h * 9 / 16) / 2 else 0
@@ -206,12 +206,21 @@ class ShortsActivity : AppCompatActivity() {
             setImageResource(R.drawable.ic_back); setColorFilter(Color.WHITE); setBackgroundColor(Color.TRANSPARENT); contentDescription = "Назад"
             setPadding(px(12f), px(12f), px(12f), px(12f)); setOnClickListener { finish() }; isFocusable = !tv
         }, FrameLayout.LayoutParams(px(48f), px(48f), Gravity.TOP or Gravity.START).apply { setMargins(px(4f), px(24f), 0, 0) })
+        // сверху справа — 🔍 и ⋯, как в Shorts
+        if (!tv) root.addView(LinearLayout(this).apply {
+            fun top(ic: Int, d: String, click: () -> Unit) = ImageButton(this@ShortsActivity).apply {
+                setImageResource(ic); setColorFilter(Color.WHITE); setBackgroundColor(Color.TRANSPARENT); contentDescription = d
+                setPadding(px(11f), px(11f), px(11f), px(11f)); scaleType = ImageView.ScaleType.FIT_CENTER; setOnClickListener { click() } }
+            addView(top(R.drawable.ic_search, "Поиск") {
+                startActivity(Intent(this@ShortsActivity, YouTubeActivity::class.java).putExtra("search", true)); finish() }, LinearLayout.LayoutParams(px(48f), px(48f)))
+            addView(top(R.drawable.ic_yt_more_h, "Ещё") { menu() }, LinearLayout.LayoutParams(px(48f), px(48f)))
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, px(24f), px(4f), 0) })
 
         // жесты: нажатие — пауза, двойное — 👍, тянуть вверх/вниз — лента едет за пальцем
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { if (!dragging) togglePause(); return true }
-            override fun onDoubleTap(e: MotionEvent): Boolean { likeBurst(); rate("like", "Отмечено: нравится"); return true }
+            override fun onDoubleTap(e: MotionEvent): Boolean { likeBurst(); liked(); rate("like", "Отмечено: нравится"); return true }
         })
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         var downY = 0f
@@ -256,8 +265,9 @@ class ShortsActivity : AppCompatActivity() {
     private fun TextView.shadow() = setShadowLayer(6f, 0f, 1f, 0xAA000000.toInt())
 
     private fun side(icon: Int, label: String, click: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 12f; maxLines = 2; setTextColor(Color.WHITE); gravity = Gravity.CENTER; shadow()
-        setCompoundDrawablesWithIntrinsicBounds(null, ContextCompat.getDrawable(context, icon)?.mutate()?.apply { setBounds(0, 0, px(30f), px(30f)) }, null, null)
+        text = label; textSize = 13f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Color.WHITE); gravity = Gravity.CENTER; shadow()
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setCompoundDrawablesWithIntrinsicBounds(null, ContextCompat.getDrawable(context, icon)?.mutate()?.apply { setTint(Color.WHITE); setBounds(0, 0, px(32f), px(32f)) }, null, null)
         compoundDrawablePadding = px(4f); isFocusable = true; isClickable = true
         setPadding(px(4f), px(8f), px(4f), px(8f))
         background = android.graphics.drawable.StateListDrawable().apply {
@@ -265,6 +275,18 @@ class ShortsActivity : AppCompatActivity() {
         }
         setOnClickListener { click() }
         layoutParams = LinearLayout.LayoutParams(px(80f), -2).apply { bottomMargin = px(10f) }
+    }
+
+    /** ♡ стал залитым. */
+    private fun liked() {
+        likeV.setCompoundDrawablesWithIntrinsicBounds(null, ContextCompat.getDrawable(this, R.drawable.ic_yt_heart_on)?.mutate()?.apply {
+            setTint(Color.WHITE); setBounds(0, 0, px(32f), px(32f)) }, null, null)
+    }
+
+    private fun saveCur() {
+        val u = cur()?.uri ?: return
+        YtSave.show(this, YouTube.Vid(u, cur()?.name ?: "Shorts", channel.text.toString(), channelUrl.orEmpty(),
+            "https://i.ytimg.com/vi/${YouTube.videoId(u)}/oardefault.jpg", -1, -1, 0, ""))
     }
 
     /** Видео заполняет экран, как в Shorts (по краям обрезается). */
@@ -284,6 +306,8 @@ class ShortsActivity : AppCompatActivity() {
     private fun updateInfo() {
         val c = cur() ?: return
         title.text = c.name; channel.text = ""; avatar.setImageDrawable(null); likeV.text = "Нравится"; channelUrl = null
+        likeV.setCompoundDrawablesWithIntrinsicBounds(null, ContextCompat.getDrawable(this, R.drawable.ic_yt_heart)?.mutate()?.apply {
+            setTint(Color.WHITE); setBounds(0, 0, px(32f), px(32f)) }, null, null)
         progress.progress = 0; pauseIcon.visibility = View.GONE
         val u = c.uri
         Thread {
