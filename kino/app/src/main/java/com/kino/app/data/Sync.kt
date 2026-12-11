@@ -544,7 +544,7 @@ object Sync {
         }
         if (rec) {
             Repo.recent.sortByDescending { it.time }
-            while (Repo.recent.size > 200) Repo.recent.removeAt(Repo.recent.lastIndex)
+            while (Repo.recent.size > 400) Repo.recent.removeAt(Repo.recent.lastIndex)
             Repo.saveRecent()
         }
 

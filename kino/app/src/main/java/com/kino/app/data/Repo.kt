@@ -41,7 +41,8 @@ object Repo {
         val key = recentKey(uri, pg)
         recent.removeAll { it.uri == uri || recentKey(it.uri, it.page) == key }
         recent.add(0, Recent(uri, name, System.currentTimeMillis(), pg))
-        while (recent.size > 200) recent.removeAt(recent.lastIndex)
+        while (recent.size > 400)   // общая для Kino и YouTube — запас, чтобы YouTube не вытеснял фильмы
+        recent.removeAt(recent.lastIndex)
         saveRecent()
     }
 

@@ -20,7 +20,7 @@ class RecentProvider : ContentProvider() {
         if (callingPackage !in family) return null
         val c = MatrixCursor(arrayOf("name", "uri", "page", "time", "pos", "dur", "image"))
         val covers = context!!.getSharedPreferences("covers", android.content.Context.MODE_PRIVATE)
-        Repo.recent.asSequence().filter { r ->
+        Repo.recent.asSequence().filter { r -> !com.kino.app.player.YouTube.isYoutube(r.uri) } .filter { r ->
             val p = Repo.savedPosition(r.uri, r.name, r.page)
             p != null && !p.watched && p.position > 5000 && (p.duration <= 0 || p.position < p.duration - 10_000)
         }.take(15).forEach { r ->

@@ -50,7 +50,7 @@ class RecentFragment : Fragment(R.layout.fragment_recent), Refreshable {
     }
 
     override fun refresh() {
-        adapter.items = Repo.recent.toList()
+        adapter.items = Repo.recent.filter { !com.kino.app.player.YouTube.isYoutube(it.uri) }   // YouTube — в своей истории
         empty?.visibility = if (adapter.items.isEmpty()) View.VISIBLE else View.GONE
     }
 

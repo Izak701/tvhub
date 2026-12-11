@@ -62,6 +62,7 @@ for m in tv phone; do
   adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny 60fps 4K' --ei index 0"
   sleep 25; echo "сверху: $(adb shell dumpsys activity activities | grep -m1 mResumedActivity)"; if [ $m = tv ]; then key KEYCODE_DPAD_CENTER; else adb shell input tap 300 300; fi; shot 25_yt_layout_$m 2
   adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; shot 25b_yt_home_$m 20
+  if [ "$m" = tv ]; then key DPAD_RIGHT; key DPAD_RIGHT; shot 25c_yt_tv_rail_hidden 3; key DPAD_LEFT; key DPAD_LEFT; key DPAD_LEFT; shot 25d_yt_tv_rail_back 3; fi
 done
 adb shell am force-stop $PKG
 adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; scr reset
@@ -130,6 +131,8 @@ adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.s
 adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'http://10.0.2.2:8001/v/ep3.mp4?tok=w1' --esal names 'Тестовый ролик для экрана просмотра' --ei index 0"
 shot 39e_watch 12
 adb shell input tap 540 350; shot 39f_watch_ctl 1
+adb shell input tap 100 900; sleep 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1   # «System UI не отвечает» на перегруженном эмуляторе
 adb shell input swipe 540 520 540 120 120; shot 39g_watch_full 14
 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -3
 adb logcat -d | grep -E "KinoWatch|ActivityTaskManager: START.*(Player|YtWatch)" | tail -8
