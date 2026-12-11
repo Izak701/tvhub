@@ -66,6 +66,8 @@ object MiniPlayer {
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(x: Activity) {
                 android.util.Log.i("KinoMini", "resumed ${x.javaClass.simpleName} active=$active eligible=${eligible(x)}")
+                // видео играет, а мини-плеера нет (флаг потерялся) — всё равно показать, чтобы к видео можно было вернуться
+                if (!active && eligible(x) && PlaybackService.instance?.let { s -> s.current() != null && s.mp.isPlaying } == true) active = true
                 if (active && eligible(x)) show(x)
             }
             override fun onActivityPaused(x: Activity) { if (host === x) hide() }
@@ -99,7 +101,7 @@ object MiniPlayer {
     }
 
     private fun show(a: Activity) {
-        if (host === a && view != null) return
+        if (host === a && view?.isAttachedToWindow == true) return
         hide()
         host = a
         val d = a.resources.displayMetrics.density
@@ -186,6 +188,9 @@ object MiniPlayer {
                 val len = s.mp.length; if (len > 0) progV?.progress = (s.mp.time * 1000 / len).toInt()
                 playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
             }
+            // окно мини-плеера пропало (экран перестроил содержимое) — вернуть
+            val h = host
+            if (active && h != null && view?.isAttachedToWindow == false && !h.isFinishing) { view = null; show(h); return }
             if (view != null) handler.postDelayed(this, 1000)
         }
     }
