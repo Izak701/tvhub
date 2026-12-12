@@ -415,7 +415,7 @@ object YtAccount {
                 text(o.optJSONObject("voteCount")), id, commentsOf(o)).let { p ->
                     val lk = voteOf(o, "likeButton"); val dl = voteOf(o, "dislikeButton")
                     p.copy(liked = lk.third, likeOn = lk.first, likeOff = lk.second, disliked = dl.third, dislikeOn = dl.first, dislikeOff = dl.second)
-                })
+                }
         }
         return out
     }
