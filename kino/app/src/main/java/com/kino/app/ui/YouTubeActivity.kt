@@ -436,7 +436,14 @@ class YouTubeActivity : AppCompatActivity() {
         adapter.notifyDataSetChanged() // отметки «досмотрено»
         // нижнее меню на странице канала: Главная / Shorts / Вы
         YtChannelActivity.navTo?.let { n -> YtChannelActivity.navTo = null
-            when (n) { "shorts" -> openShortsFeed(); "you" -> showYou(); else -> { channel = null; query = null; show(Tab.HOME) } } }
+            when {
+                n == "shorts" -> openShortsFeed()
+                n == "you" -> showYou()
+                n == "search" -> openSearchBar(true)
+                n == "settings" -> ytSettings()
+                n.startsWith("act:") -> action(n.removePrefix("act:"))
+                else -> { channel = null; query = null; show(Tab.HOME) }
+            } }
         if (vk) {   // вернулись со входа в ВК — показать раздел заново
             if (vkWasIn != Vk.signedIn()) { vkWasIn = Vk.signedIn(); if (channel == null && query == null) show(tab, fresh = true) }
             return
@@ -1089,6 +1096,8 @@ class YouTubeActivity : AppCompatActivity() {
 
     /** «Вы» (телефон): библиотека и всё, что не влезло вниз. */
     private fun showYou() {
+        // телефон/планшет: «Вы» — отдельный экран, как в приложении YouTube
+        if (!tv && !vk) { YtYouActivity.open(this); return }
         stash()   // запомнить вкладку и сбросить shownTab — иначе «Вы» сохранится как «Главная» и та перестанет открываться
         channel = null; query = null
         chanBar.visibility = View.GONE; sectionTitle.visibility = View.VISIBLE

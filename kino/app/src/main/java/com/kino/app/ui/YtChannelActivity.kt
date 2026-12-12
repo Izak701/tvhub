@@ -362,7 +362,7 @@ class YtChannelActivity : AppCompatActivity() {
             box.addView(l, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10f) })
         }
         // «Подписаться» / «🔔 Вы подписаны ⌄»
-        box.addView(subscribeButton(), LinearLayout.LayoutParams(-1, px(36f)).apply { topMargin = px(16f) })
+        box.addView(subscribeButton(), LinearLayout.LayoutParams(-1, px(38f)).apply { topMargin = px(16f) })
         return box
     }
 
@@ -372,7 +372,7 @@ class YtChannelActivity : AppCompatActivity() {
         val subbed = YtStore.subscribed(this, chanUrl()) || YtStore.subscribed(this, url)
         val b = LinearLayout(this).apply {
             gravity = Gravity.CENTER; isClickable = true; isFocusable = true
-            background = GradientDrawable().apply { setColor(if (subbed) CHIP else WHITE); cornerRadius = px(18f).toFloat() }
+            background = GradientDrawable().apply { setColor(if (subbed) CHIP else WHITE); cornerRadius = px(19f).toFloat() }
             if (android.os.Build.VERSION.SDK_INT >= 23) foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33888888), null,
                 GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = px(18f).toFloat() })
         }
@@ -467,7 +467,6 @@ class YtChannelActivity : AppCompatActivity() {
         scroll.addView(l)
         val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         wrap.addView(scroll, LinearLayout.LayoutParams(-1, px(48f)))
-        wrap.addView(View(this).apply { setBackgroundColor(0x33FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
         // выбранная вкладка — на виду (Плейлисты/Записи справа)
         scroll.post { l.getChildAt(tab)?.let { c -> if (c.right > scroll.width) scroll.scrollTo(c.left - px(16f), 0) } }
         return wrap

@@ -11,8 +11,8 @@ tap() {
   b=$(python3 - "$1" <<'P'
 import sys,re
 t=sys.argv[1]; x=open('/tmp/ui.xml',encoding='utf-8').read()
-for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',x):
-    if m.group(1)==t:
+for m in re.finditer(r'text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',x):
+    if m.group(1)==t or ('content-desc="%s"'%t) in m.group(0):
         a,b,c,d=map(int,m.groups()[1:]); print((a+c)//2,(b+d)//2); break
 P
 )
@@ -41,11 +41,15 @@ tap "Видео"; shot ch2_videos 12
 tap "Популярные"; shot ch2_videos_pop 12
 tap "Shorts"; shot ch3_shorts 12
 tap "Трансляции"; shot ch4_live 12
-adb shell input swipe 900 1300 200 1300 300; sleep 1
-adb shell input swipe 540 900 540 1900 300; sleep 1
+adb shell input swipe 900 985 150 985 300; sleep 1
 tap "Плейлисты"; shot ch5_playlists 12
 tap "Записи"; shot ch6_posts 12
 adb shell input swipe 540 1900 540 700 400; shot ch6_posts_scroll 3
-adb logcat -d | grep -E "KinoYT|AndroidRuntime|FATAL" | tail -60
+key KEYCODE_BACK; sleep 2
+adb shell am force-stop $PKG
+adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 12
+tap "Вы"; shot you1 12
+adb shell input swipe 540 1900 540 800 400; shot you2 3
+adb logcat -d | grep -E "KinoYT|AndroidRuntime|FATAL" | grep -v "commands\.|RuntimeInit|Shutting|boot image|lock profiling" | tail -60
 adb logcat -d > $OUT/logcat_full.txt
 adb logcat -d -b crash > $OUT/logcat_crash.txt

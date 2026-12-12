@@ -63,6 +63,7 @@ object YtChannel {
     // ---------------- разбор ----------------
 
     private fun content(o: JSONObject?): String = o?.optString("content").orEmpty()
+    @Volatile private var loggedShort = false
 
     private fun src(o: Any?): String? {
         var best: String? = null; var bw = -1
@@ -99,7 +100,8 @@ object YtChannel {
                 src(vm.optJSONObject("image")), src(vm.optJSONObject("banner")),
                 subs, vids,
                 content(vm.optJSONObject("description")?.optJSONObject("descriptionPreviewViewModel")?.optJSONObject("description")),
-                content(vm.optJSONObject("attribution")?.optJSONObject("attributionViewModel")?.optJSONObject("text")),
+                vm.optJSONObject("attribution")?.optJSONObject("attributionViewModel")?.let { a ->
+                    listOf(content(a.optJSONObject("text")), content(a.optJSONObject("suffix"))).filter { it.isNotBlank() }.joinToString(" ") }.orEmpty(),
                 verified)
         }
         // старая шапка
@@ -200,6 +202,7 @@ object YtChannel {
                         val ov = x.optJSONObject("overlayMetadata")
                         val title = content(ov?.optJSONObject("primaryText")).ifBlank { YtAccount.text(x.optJSONObject("headline")) }
                         val views = content(ov?.optJSONObject("secondaryText")).ifBlank { YtAccount.text(x.optJSONObject("viewCountText")) }
+                        if (!loggedShort) { loggedShort = true; android.util.Log.i("KinoYT", "short sample: " + x.toString().take(1500)) }
                         into(Item.Short(id, title, views, src(x.optJSONObject("thumbnail")) ?: "https://i.ytimg.com/vi/$id/oardefault.jpg"), "s$id")
                     }
                     "lockupViewModel" -> if (x.optString("contentType") == "LOCKUP_CONTENT_TYPE_PLAYLIST" || x.optString("contentType") == "LOCKUP_CONTENT_TYPE_PODCAST") {
