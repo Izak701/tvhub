@@ -195,7 +195,9 @@ class YtYouActivity : AppCompatActivity() {
             val r = LinearLayout(this).apply { setPadding(0, px(8f), 0, 0) }
             val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             c.addView(tv(v.title, 15f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-            if (v.channel.isNotBlank()) c.addView(tv(v.channel, 13f, GRAY).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4f) })
+            if (v.channel.isNotBlank()) c.addView(tv(v.channel, 13f, GRAY).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                if (v.channelUrl.isNotBlank()) { isClickable = true; setOnClickListener { YtChannelActivity.openAny(this@YtYouActivity, v.channelUrl) } } },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4f) })
             r.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
             r.addView(dots { shareText(v.url) }, LinearLayout.LayoutParams(px(28f), px(28f)))
             card.addView(r, LinearLayout.LayoutParams(w, -2))
@@ -216,11 +218,11 @@ class YtYouActivity : AppCompatActivity() {
             if (signed) {
                 val liked = runCatching { YtAccount.playlist("LL") }.getOrDefault(emptyList())
                 out.add(0, Lib("Понравившиеся", "Ограниченный доступ", liked.firstOrNull()?.let { it.thumb ?: thumbOf(it.url) }, R.drawable.ic_yt_like, false) {
-                    startActivity(Intent(ctx, YouTubeActivity::class.java).putExtra("channel", "https://www.youtube.com/playlist?list=LL")) })
+                    YtPlaylistActivity.open(ctx, "LL") })
                 runCatching { YtAccount.playlists() }.getOrDefault(emptyList()).forEach { p ->
                     if (p.url.contains("list=LL") || p.url.contains("list=WL")) return@forEach
                     out += Lib(p.name, "Плейлист" + if (p.subs > 0) " · ${p.subs} видео" else "", p.avatar, R.drawable.ic_yt_playlist, true) {
-                        startActivity(Intent(ctx, YouTubeActivity::class.java).putExtra("channel", p.url)) }
+                        YtPlaylistActivity.open(ctx, p.url) }
                 }
             }
             YtStore.lists(ctx).forEach { p ->

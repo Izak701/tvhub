@@ -249,6 +249,8 @@ class ShortsActivity : AppCompatActivity() {
         chRow.addView(avatar, LinearLayout.LayoutParams(px(40f), px(40f)).apply { marginEnd = px(10f) })
         channel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15.5f; typeface = Typeface.DEFAULT_BOLD; maxLines = 1; shadow() }
         chRow.addView(channel, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10f) })
+        // аватар и имя автора — на его канал, как в YouTube
+        for (v in listOf<View>(avatar, channel)) v.setOnClickListener { channelUrl?.let { YtChannelActivity.openAny(this, it) } }
         sub = YtSheet.subscribeButton(this, false) { b -> channelUrl?.let { subscribe(it, channel.text.toString(), b.tag as Boolean) } }
             .apply { textSize = 14f; setPadding(px(16f), px(8f), px(16f), px(8f)) }
         chRow.addView(sub)
@@ -593,7 +595,7 @@ class ShortsActivity : AppCompatActivity() {
                 toast(if (YtStore.toggleLater(this, vid)) "Добавлено в «Смотреть позже»" else "Убрано") },
             YtSheet.Item(R.drawable.ic_share, "Поделиться") { share() })
         channelUrl?.let { ch -> items += YtSheet.Item(R.drawable.ic_people, "Канал ${channel.text}") {
-            runCatching { startActivity(Intent(this, YouTubeActivity::class.java).putExtra("channel", ch)) } } }
+            YtChannelActivity.openAny(this, ch) } }
         items += YtSheet.Item(R.drawable.ic_movie, "Открыть в обычном плеере") {
             PlayerActivity.open(this, listOf(u), listOf(curItem()?.name ?: "Shorts"), 0); finish() }
         YtSheet.menu(this, items)

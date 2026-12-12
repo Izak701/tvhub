@@ -45,7 +45,13 @@ tap "Shorts"; shot ch3_shorts 12
 tap "Трансляции"; shot ch4_live 12
 adb shell input swipe 900 1053 150 1053 300; sleep 1
 tap "Плейлисты"; shot ch5_playlists 12
+adb shell input tap 300 1250; shot pl1 14
+adb shell input swipe 540 1900 540 900 400; shot pl2 3
+key KEYCODE_BACK; sleep 2
 tap "Записи"; shot ch6_posts 12
+adb shell input tap 540 1700; shot img1 4
+adb shell input swipe 540 1200 540 1200 900; shot img2 2
+key KEYCODE_BACK KEYCODE_BACK; sleep 1
 adb shell input swipe 540 1900 540 700 400; shot ch6_posts_scroll 3
 key KEYCODE_BACK; sleep 2
 adb shell am force-stop $PKG
