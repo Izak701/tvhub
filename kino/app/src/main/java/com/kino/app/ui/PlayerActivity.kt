@@ -1451,7 +1451,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onNeedWeb(url: String, stay: Boolean) {
         val ref = svc?.referer.orEmpty()
-        svc?.close()
+        // уходим на сайт: сначала отвязаться — иначе close() позовёт onClosed, и плеер начнёт следующую серию (ANR на ТВ)
+        svc?.let { s -> if (s.listener === this) s.listener = null; s.close() }
         startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", url).putExtra("referer", ref).putExtra("stay", stay))
         finish()
     }
