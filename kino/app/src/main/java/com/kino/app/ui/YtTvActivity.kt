@@ -82,6 +82,7 @@ class YtTvActivity : AppCompatActivity() {
     private var token = 0
     private var more: (() -> List<Row>)? = null
     private var loadingMore = false
+    private var firstLoad = true
 
     private lateinit var rail: LinearLayout
     private lateinit var railBox: FrameLayout
@@ -119,7 +120,7 @@ class YtTvActivity : AppCompatActivity() {
         root.addView(content, FrameLayout.LayoutParams(-1, -1).apply { leftMargin = collapsedW })
         // меню слева — поверх ленты; раскрывается, когда на нём фокус
         railBox = FrameLayout(this).apply { setBackgroundColor(BG) }
-        rail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), px(28f), px(12f), px(20f)) }
+        rail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), px(22f), px(12f), px(14f)) }
         railBox.addView(rail, FrameLayout.LayoutParams(-1, -1))
         root.addView(railBox, FrameLayout.LayoutParams(collapsedW, -1))
         setContentView(root)
@@ -138,7 +139,7 @@ class YtTvActivity : AppCompatActivity() {
     private fun buildRail() {
         rail.removeAllViews(); railItems.clear()
         // логотип
-        val logo = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(14f), 0, 0, px(22f)) }
+        val logo = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(14f), 0, 0, px(14f)) }
         logo.addView(ImageView(this).apply { setImageResource(R.drawable.ic_youtube) }, LinearLayout.LayoutParams(px(28f), px(28f)))
         logo.addView(TextView(this).apply { text = "YouTube"; setTextColor(Color.WHITE); textSize = 20f; typeface = Typeface.DEFAULT_BOLD; tag = "label"
             setPadding(px(10f), 0, 0, 0); visibility = View.GONE })
@@ -146,20 +147,20 @@ class YtTvActivity : AppCompatActivity() {
         fun item(p: Page, icon: Int, label: String) {
             val v = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true
-                setPadding(px(16f), px(10f), px(16f), px(10f))
+                setPadding(px(16f), px(8f), px(16f), px(8f))
                 addView(ImageView(this@YtTvActivity).apply { setImageResource(icon); tag = "icon" }, LinearLayout.LayoutParams(px(26f), px(26f)))
                 addView(TextView(this@YtTvActivity).apply { text = label; textSize = 16f; tag = "label"; maxLines = 1; setPadding(px(18f), 0, 0, 0); visibility = View.GONE })
-                setOnClickListener { stack.clear(); go(p); focusContent() }
+                setOnClickListener { stack.clear(); stack += p; show(p, focus = true) }
                 setOnFocusChangeListener { _, _ -> ui.post { syncRail() } }
             }
-            rail.addView(v, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4f) })
+            rail.addView(v, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(2f) })
             railItems += p to v
         }
         item(Page.Search, R.drawable.ic_search, "Поиск")
         item(Page.Home, R.drawable.ic_yt_home_outline, "Главная")
         item(Page.Subs, R.drawable.ic_yt_subs_outline, "Подписки")
         item(Page.Library, R.drawable.ic_yt_library, "Библиотека")
-        rail.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { setMargins(px(14f), px(10f), px(14f), px(10f)) })
+        rail.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { setMargins(px(14f), px(6f), px(14f), px(6f)) })
         item(Page.Dest(LIVE, "Трансляции"), R.drawable.ic_yt_live, "Трансляции")
         item(Page.Dest(GAMING, "Видеоигры"), R.drawable.ic_yt_games, "Игры")
         item(Page.Dest(MUSIC, "Музыка"), R.drawable.ic_yt_music, "Музыка")
@@ -167,7 +168,7 @@ class YtTvActivity : AppCompatActivity() {
         rail.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
         // настройки и аккаунт — прежний экран настроек YouTube в Kino
         val set = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; setPadding(px(16f), px(10f), px(16f), px(10f))
+            gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; setPadding(px(16f), px(8f), px(16f), px(8f))
             addView(ImageView(this@YtTvActivity).apply { setImageResource(R.drawable.ic_settings); tag = "icon" }, LinearLayout.LayoutParams(px(26f), px(26f)))
             addView(TextView(this@YtTvActivity).apply { text = "Настройки"; textSize = 16f; tag = "label"; setPadding(px(18f), 0, 0, 0); visibility = View.GONE })
             setOnClickListener { startActivity(Intent(this@YtTvActivity, YouTubeActivity::class.java).putExtra("settings", true).putExtra("classic", true)) }
@@ -214,16 +215,22 @@ class YtTvActivity : AppCompatActivity() {
         (railItems.firstOrNull { sameSection(it.first, cur) }?.second ?: railItems.first().second).requestFocus()
     }
 
-    private fun focusContent() {
-        list.post {
-            val lm = list.layoutManager as LinearLayoutManager
-            for (i in 0 until list.childCount) {
-                val c = list.getChildAt(i)
-                val f = firstFocusable(c)
-                if (f != null) { f.requestFocus(); return@post }
-            }
-            if (lm.childCount == 0) focusRail()
-        }
+    private fun focusContent(tries: Int = 15) {
+        list.postDelayed({
+            if (isFinishing) return@postDelayed
+            val f = (0 until list.childCount).firstNotNullOfOrNull { firstFocusable(list.getChildAt(it)) }
+            if (f != null) f.requestFocus() else if (tries > 0) focusContent(tries - 1)
+        }, 80)
+    }
+
+    /** после смены вкладки/чипа фокус остаётся на нём */
+    private fun focusChip(pos: Int, idx: Int, tries: Int = 12) {
+        list.postDelayed({
+            val v = list.findViewHolderForAdapterPosition(pos)?.itemView as? ViewGroup
+            val row = v?.let { firstFocusable(it)?.parent as? ViewGroup }
+            val c = row?.getChildAt(idx)
+            if (c != null) c.requestFocus() else if (tries > 0) focusChip(pos, idx, tries - 1)
+        }, 80)
     }
 
     private fun firstFocusable(v: View): View? {
@@ -242,6 +249,13 @@ class YtTvActivity : AppCompatActivity() {
             return true
         }
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return true
+        // ← у края ленты: в меню, на текущий раздел (как в YouTube на ТВ)
+        if (e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !railFocused()) {
+            val nf = currentFocus?.focusSearch(View.FOCUS_LEFT)
+            var p: View? = nf; var inRail = false
+            while (p != null) { if (p === rail) { inRail = true; break }; p = p.parent as? View }
+            if (nf == null || inRail) { focusRail(); return true }
+        }
         return super.dispatchKeyEvent(e)
     }
 
@@ -258,7 +272,7 @@ class YtTvActivity : AppCompatActivity() {
             val r = runCatching { f() }
             ui.post {
                 if (my != token || isFinishing) return@post
-                r.onSuccess { l -> set(l.ifEmpty { listOf(Row.Empty("Здесь пока ничего нет")) }); if (focus || stack.size > 1 || !railFocused()) focusContent() }
+                r.onSuccess { l -> set(l.ifEmpty { listOf(Row.Empty("Здесь пока ничего нет")) }); if (focus || firstLoad || stack.size > 1 || !railFocused()) focusContent(); firstLoad = false }
                     .onFailure { e -> set(listOf(Row.Empty("Не загрузилось: ${e.message}"))) }
             }
         }.start()
@@ -310,7 +324,7 @@ class YtTvActivity : AppCompatActivity() {
             Chip(c.text, if (chip == null) c.selected || c === homeChips.first() else c.text == chip.text) {
                 val my = ++token; set(listOf(Row.Loading))
                 Thread { val r = runCatching { homeRows(if (c === homeChips.first()) null else c) }
-                    ui.post { if (my == token) r.onSuccess { set(it); focusContent() } } }.start()
+                    ui.post { if (my == token) r.onSuccess { set(it); focusChip(0, homeChips.indexOf(c)) } } }.start()
             }
         })
         if (chip == null) {
@@ -319,11 +333,27 @@ class YtTvActivity : AppCompatActivity() {
         val rec = vids(page.items.mapNotNull { (it as? YtChannel.Item.Video)?.v })
         rec.chunked(10).forEachIndexed { i, c -> out += Row.Cards(if (i == 0) (if (chip == null) "Рекомендации" else chip.text) else null, c) }
         if (chip == null) subsFeed().takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Новое из подписок", vids(it).take(20)) }
+        if (chip == null && rec.isEmpty()) out += guestRows()
         // дальше лента подгружается рядами
         var nx = page.next
         more = { nx?.let { t -> val p = YtChannel.homeMore(t); nx = p.next
             vids(p.items.mapNotNull { (it as? YtChannel.Item.Video)?.v }).chunked(10).map { Row.Cards(null, it) } } ?: emptyList() }
         return out
+    }
+
+    /** без входа YouTube не отдаёт рекомендации — как YouTube на ТВ у гостя: популярное и полки разделов */
+    private fun guestRows(): List<Row> {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+        try {
+            val tr = pool.submit<List<YouTube.Vid>> { runCatching { YouTube.trending() }.getOrDefault(emptyList()) }
+            val ds = listOf(MUSIC, GAMING, LIVE).map { id -> pool.submit<List<Row>> { runCatching {
+                YtChannel.destination(id).items.filterIsInstance<YtChannel.Item.Shelf>().take(2)
+                    .mapNotNull { sh -> shelfCards(sh.items).takeIf { it.size >= 3 }?.let { Row.Cards(sh.title.ifBlank { null }, it) } } }.getOrDefault(emptyList()) } }
+            val out = ArrayList<Row>()
+            runCatching { tr.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()?.let { l -> vids(l).takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Популярное", it.take(20)) } }
+            ds.forEach { f -> out += runCatching { f.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+            return out
+        } finally { pool.shutdownNow() }
     }
 
     private fun continueRow(): Row? {
@@ -423,8 +453,8 @@ class YtTvActivity : AppCompatActivity() {
         out += Row.Custom { channelHeader(o.header) }
         out += Row.Chips(tabs.mapIndexed { i, t -> Chip(t.title, i == tabIdx) {
             val my = ++token
-            rows = rows.take(2) + Row.Loading; adapter.notifyDataSetChanged()
-            Thread { val r = runCatching { channelRows(url, i) }; ui.post { if (my == token) r.onSuccess { l -> rows = l; adapter.notifyDataSetChanged() } } }.start()
+            rows = rows.take(2) + Row.Loading; adapter.notifyDataSetChanged(); focusChip(1, i)
+            Thread { val r = runCatching { channelRows(url, i) }; ui.post { if (my == token) r.onSuccess { l -> rows = l; adapter.notifyDataSetChanged(); focusChip(1, i) } } }.start()
         } })
         val t = tabs.getOrNull(tabIdx)
         val page = if (t == null || t.kind == YtChannel.Kind.HOME) o.home else YtChannel.tab(o.header.id, t)

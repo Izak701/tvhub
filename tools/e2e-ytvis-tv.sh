@@ -36,9 +36,11 @@ adb shell am force-stop $PKG
 adb shell am start -W -n $PKG/.ui.YtTvActivity --es channel "https://www.youtube.com/@MrLololoshka" >/dev/null
 shot t10_channel 20
 key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN; shot t11_channel_focus 2
-adb shell am force-stop $PKG
-adb shell am start -W -n $PKG/.ui.YtTvActivity --es channel "https://www.youtube.com/playlist?list=PLJMw0sNnDY2XPHkMp9eDy6o6GKmxQfVJr" >/dev/null
-shot t12_playlist 20
+key KEYCODE_DPAD_UP KEYCODE_DPAD_UP
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER; shot t12_ch_playlists 15
+key KEYCODE_DPAD_DOWN; shot t13_ch_pl_focus 2
+key KEYCODE_DPAD_CENTER; shot t14_playlist 15
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN; shot t15_playlist_focus 2
 adb shell am force-stop $PKG
 # разделы через меню: Подписки, Библиотека, Трансляции, Игры, Музыка, Аниме
 adb shell am start -W -n $PKG/.ui.YtTvActivity >/dev/null; sleep 15
@@ -46,7 +48,6 @@ key KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT KEYC
 n=0
 for name in subs library live games music anime; do
   key KEYCODE_DPAD_DOWN
-  [ $name = live ] && key KEYCODE_DPAD_DOWN
   key KEYCODE_DPAD_CENTER; shot t2${n}_$name 18
   key KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT
   n=$((n+1))
