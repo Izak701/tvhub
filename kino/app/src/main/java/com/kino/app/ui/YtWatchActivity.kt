@@ -113,6 +113,11 @@ class YtWatchActivity : AppCompatActivity() {
             paintPlay(); refreshIfChanged()
         }
         override fun onError(msg: String) { spinner.visibility = View.GONE; toast(msg) }
+        override fun onNeedWeb(url: String, stay: Boolean) {
+            leaving = "web"; svc?.close()
+            startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", url).putExtra("stay", stay))
+            finish()
+        }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
         override fun onInfo(msg: String) { toast(msg) }
@@ -320,12 +325,6 @@ class YtWatchActivity : AppCompatActivity() {
         @Suppress("DEPRECATION") if (animated) overridePendingTransition(0, R.anim.yt_watch_out) else overridePendingTransition(0, 0)
     }
 
-    private fun classicPlayer() {
-        handOver("classic")
-        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
-            .putExtra(PlayerActivity.EXTRA_CLASSIC, true))
-        finish()
-    }
 
     // поворот телефона = полный экран (если в системе включён автоповорот)
     private var armedLand = false
@@ -1148,8 +1147,7 @@ class YtWatchActivity : AppCompatActivity() {
             YtSheet.Item(R.drawable.ic_bookmark, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Смотреть позже") {
                 toast(if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано") },
             YtSheet.Item(R.drawable.ic_download, "Скачать") { download() },
-            YtSheet.Item(R.drawable.ic_share, "Поделиться") { share() },
-            YtSheet.Item(R.drawable.ic_movie, "Открыть в обычном плеере") { classicPlayer() })
+            YtSheet.Item(R.drawable.ic_share, "Поделиться") { share() })
         YtSheet.menu(this, items)
     }
 

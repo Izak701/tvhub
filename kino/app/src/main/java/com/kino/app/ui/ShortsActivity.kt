@@ -384,8 +384,6 @@ class ShortsActivity : AppCompatActivity() {
         val v = curVidS() ?: return
         val now = YtStore.toggleLater(this, v)
         paintSide()
-        YouTube.videoId(v.url)?.takeIf { YtAccount.signedIn() }?.let { id ->
-            Thread { runCatching { YtAccount.watchLater(id, now) }.onFailure { e -> ui.post { toast("«Смотреть позже» не сохранилось в YouTube: ${e.message}") } } }.start() }
         if (now) YtSheet.pop(saveV, true)
         toast(if (now) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
     }
