@@ -150,7 +150,7 @@ class YtChannelActivity : AppCompatActivity() {
     private fun iconBtn(icon: Int, desc: String, click: () -> Unit) = ImageView(this).apply {
         setImageResource(icon); setColorFilter(WHITE); contentDescription = desc
         scaleType = ImageView.ScaleType.CENTER; isClickable = true; isFocusable = true
-        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, null).apply { radius = px(22f) }
+        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, null).apply { if (android.os.Build.VERSION.SDK_INT >= 23) radius = px(22f) }
         setOnClickListener { click() }
         layoutParams = LinearLayout.LayoutParams(px(48f), px(48f))
     }
@@ -373,7 +373,7 @@ class YtChannelActivity : AppCompatActivity() {
         val b = LinearLayout(this).apply {
             gravity = Gravity.CENTER; isClickable = true; isFocusable = true
             background = GradientDrawable().apply { setColor(if (subbed) CHIP else WHITE); cornerRadius = px(18f).toFloat() }
-            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33888888), null,
+            if (android.os.Build.VERSION.SDK_INT >= 23) foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33888888), null,
                 GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = px(18f).toFloat() })
         }
         if (subbed) {
