@@ -372,7 +372,10 @@ object YtAccount {
 
     data class Post(val channel: String, val channelUrl: String, val avatar: String?, val time: String, val text: String,
                     val images: List<String>, val videoUrl: String?, val videoTitle: String?, val poll: List<String>, val likes: String,
-                    val postId: String = "", val comments: String = "")
+                    val postId: String = "", val comments: String = "",
+                    /** 👍/👎 записи в аккаунте YouTube: текущее состояние и «команды» сайта, чтобы поставить/снять */
+                    val liked: Boolean = false, val disliked: Boolean = false,
+                    val likeOn: String = "", val likeOff: String = "", val dislikeOn: String = "", val dislikeOff: String = "")
 
     private val POST_TABS = listOf("Egljb21tdW5pdHnyBgQKAkoA", "EgVwb3N0c_IGBAoCSgA=", "Egljb21tdW5pdHk=")
 
@@ -409,9 +412,33 @@ object YtAccount {
             }
             out += Post(text(author), if (chId.startsWith("UC")) "https://www.youtube.com/channel/$chId" else "", avatar,
                 text(o.optJSONObject("publishedTimeText")), text(o.optJSONObject("contentText")), imgs, vUrl, vTitle, poll,
-                text(o.optJSONObject("voteCount")), id, commentsOf(o))
+                text(o.optJSONObject("voteCount")), id, commentsOf(o)).let { p ->
+                    val lk = voteOf(o, "likeButton"); val dl = voteOf(o, "dislikeButton")
+                    p.copy(liked = lk.third, likeOn = lk.first, likeOff = lk.second, disliked = dl.third, dislikeOn = dl.first, dislikeOff = dl.second)
+                })
         }
         return out
+    }
+
+    /** кнопка 👍/👎 записи: (команда «поставить», команда «снять», уже нажата) */
+    private fun voteOf(o: JSONObject, key: String): Triple<String, String, Boolean> {
+        var btn: JSONObject? = null
+        walk(o.optJSONObject("actionButtons") ?: JSONObject()) { k, x -> if (btn == null && k == key) btn = x }
+        val t = btn?.optJSONObject("toggleButtonRenderer") ?: return Triple("", "", false)
+        fun act(ep: JSONObject?): String {
+            var a = ""
+            walk(ep ?: JSONObject()) { k, x -> if (a.isEmpty() && k == "performCommentActionEndpoint") a = x.optString("action") }
+            return a
+        }
+        return Triple(act(t.optJSONObject("defaultServiceEndpoint")), act(t.optJSONObject("toggledServiceEndpoint")), t.optBoolean("isToggled"))
+    }
+
+    /** 👍/👎 записи от имени аккаунта (то же, что нажать на YouTube) */
+    fun postVote(action: String) {
+        val r = call("comment/perform_comment_action", JSONObject().put("actions", JSONArray().put(action)))
+        val st = r.optJSONArray("actionResults")?.optJSONObject(0)?.optString("status").orEmpty()
+        android.util.Log.i("KinoYT", "post vote → $st")
+        if (st.isNotBlank() && st != "STATUS_SUCCEEDED") error("YouTube: $st")
     }
 
     /** число комментариев записи — на кнопке 💬 («76», «2 тыс.») */

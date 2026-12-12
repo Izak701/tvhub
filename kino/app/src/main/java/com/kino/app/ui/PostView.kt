@@ -160,13 +160,40 @@ object PostView {
             if (flip) { rotation = 180f; scaleX = -1f }
             background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, null)
             setOnClickListener { click() } }
-        var liked = false
+        // 👍/👎 — как в аккаунте YouTube: нажатая — залитая; нажатие отправляется на YouTube
+        val st = votes.getOrPut(p.postId.ifBlank { p.text.take(40) }) { intArrayOf(if (p.liked) 1 else if (p.disliked) -1 else 0) }
+        val base = p.likes.trim().toIntOrNull()?.let { it - (if (p.liked) 1 else 0) }
         val likeIc = icon(R.drawable.ic_yt_like) {}
+        val dislikeIc = icon(R.drawable.ic_yt_like, flip = true) {}
         val likeN = tv(p.likes, 15f)
-        likeIc.setOnClickListener { liked = !liked; likeIc.setColorFilter(if (liked) 0xFF3EA6FF.toInt() else WHITE) }
+        fun paint() {
+            likeIc.setImageResource(if (st[0] == 1) R.drawable.ic_thumb_up else R.drawable.ic_yt_like)
+            dislikeIc.setImageResource(if (st[0] == -1) R.drawable.ic_thumb_up else R.drawable.ic_yt_like)
+            if (base != null) likeN.text = (base + if (st[0] == 1) 1 else 0).toString()
+        }
+        fun vote(to: Int) {
+            if (!YtAccount.signedIn()) { android.widget.Toast.makeText(a, "Войдите в аккаунт YouTube — тогда отметка сохранится и на YouTube", android.widget.Toast.LENGTH_LONG).show(); return }
+            val was = st[0]
+            val now = if (was == to) 0 else to
+            // какие команды сайта нужны: снять прежнюю отметку и/или поставить новую
+            val acts = ArrayList<String>()
+            if (now == 1) acts += p.likeOn else if (now == -1) acts += p.dislikeOn
+            else if (was == 1) acts += p.likeOff else if (was == -1) acts += p.dislikeOff
+            if (acts.any { it.isBlank() }) { android.widget.Toast.makeText(a, "YouTube не дал отметить эту запись", android.widget.Toast.LENGTH_SHORT).show(); return }
+            st[0] = now; paint()
+            likeIc.animate().scaleX(1.25f).scaleY(1.25f).setDuration(120).withEndAction { likeIc.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start()
+            Thread {
+                val r = runCatching { acts.forEach { YtAccount.postVote(it) } }
+                if (r.isFailure) a.runOnUiThread { st[0] = was; paint()
+                    android.widget.Toast.makeText(a, "YouTube не принял: ${r.exceptionOrNull()?.message}", android.widget.Toast.LENGTH_SHORT).show() }
+            }.start()
+        }
+        likeIc.setOnClickListener { vote(1) }
+        dislikeIc.setOnClickListener { vote(-1) }
+        paint()
         foot.addView(likeIc, LinearLayout.LayoutParams(px(44f), px(44f)))
         if (p.likes.isNotBlank()) foot.addView(likeN, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(14f) })
-        foot.addView(icon(R.drawable.ic_yt_like, flip = true) {}, LinearLayout.LayoutParams(px(44f), px(44f)))
+        foot.addView(dislikeIc, LinearLayout.LayoutParams(px(44f), px(44f)))
         foot.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
         foot.addView(icon(R.drawable.ic_yt_share) { share(a, p) }, LinearLayout.LayoutParams(px(44f), px(44f)).apply { marginEnd = px(10f) })
         foot.addView(icon(R.drawable.ic_yt_comment) { open(a, p) }, LinearLayout.LayoutParams(px(44f), px(44f)))
@@ -176,6 +203,9 @@ object PostView {
         wrap.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, px(1f)))
         return wrap
     }
+
+    /** отметки, поставленные в этой сессии (запись перерисовалась — состояние то же) */
+    private val votes = HashMap<String, IntArray>()
 
     private fun link(p: YtAccount.Post) = if (p.postId.isNotBlank()) "https://www.youtube.com/post/${p.postId}" else p.videoUrl ?: p.channelUrl
 
