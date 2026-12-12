@@ -92,6 +92,11 @@
             android:exported="false"
             android:theme="@style/Theme.Kino" />
         <activity
+            android:name=".ui.YtTvActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
+            android:exported="true"
+            android:theme="@style/Theme.Kino" />
+        <activity
             android:name=".ui.YtPlaylistActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
             android:exported="false"

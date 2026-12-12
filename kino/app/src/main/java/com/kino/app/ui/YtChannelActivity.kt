@@ -54,9 +54,7 @@ class YtChannelActivity : AppCompatActivity() {
         /** Канал автора: телефон/планшет — этот экран, ТВ — прежний экран канала в YouTube. */
         fun openAny(ctx: Context, url: String) {
             if (url.isBlank()) return
-            if (isTv(ctx)) ctx.startActivity(Intent(ctx, YouTubeActivity::class.java).putExtra("channel", url)
-                .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-            else open(ctx, url)
+            if (isTv(ctx)) YtTvActivity.open(ctx, url) else open(ctx, url)
         }
         /** нижнее меню канала → раздел YouTube (выполнит YouTubeActivity, когда вернёмся) */
         @JvmStatic var navTo: String? = null

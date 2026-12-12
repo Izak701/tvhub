@@ -54,6 +54,19 @@ object YtChannel {
     /** Чип (Популярные/Старые) или «ещё» — по метке продолжения. */
     fun more(token: String, kind: Kind): Page = page(YtAccount.api("browse", JSONObject().put("continuation", token)), kind)
 
+    /** Раздел YouTube (Трансляции, Видеоигры, Музыка…) — полки рядами, как на ТВ. */
+    fun destination(browseId: String): Page = page(YtAccount.api("browse", JSONObject().put("browseId", browseId)), Kind.HOME)
+
+    /** «Главная» YouTube: ролики + чипы тем (со входом — ваши рекомендации, без — общие). */
+    fun home(): Page {
+        val r = YtAccount.api("browse", JSONObject().put("browseId", "FEwhat_to_watch"))
+        return Page(YtAccount.videos(r).map { Item.Video(it) }, chips(r), YtAccount.token(r))
+    }
+    fun homeMore(token: String): Page {
+        val r = YtAccount.api("browse", JSONObject().put("continuation", token))
+        return Page(YtAccount.videos(r).map { Item.Video(it) }, chips(r), YtAccount.token(r))
+    }
+
     /** Поиск по каналу (🔍 в шапке, как в YouTube). */
     fun search(id: String, q: String): Page {
         val r = YtAccount.api("browse", JSONObject().put("browseId", id).put("params", "EgZzZWFyY2jyBgQKAloA").put("query", q))
@@ -145,7 +158,7 @@ object YtChannel {
         return out
     }
 
-    private fun chips(r: JSONObject): List<Chip> {
+    internal fun chips(r: JSONObject): List<Chip> {
         val out = ArrayList<Chip>()
         YtAccount.walk(r) { k, o ->
             if (k != "chipCloudChipRenderer" && k != "chipViewModel") return@walk

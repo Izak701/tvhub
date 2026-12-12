@@ -221,6 +221,11 @@ class YouTubeActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // ТВ: YouTube как на телевизорах — свой экран (этот остаётся для ВК Видео и настроек)
+        if (tv && !vk && !intent.getBooleanExtra("classic", false)) {
+            YtTvActivity.open(this, intent.getStringExtra("channel"), intent.getBooleanExtra("search", false))
+            finish(); return
+        }
         val accent = ContextCompat.getColor(this, R.color.accent)
         // ТВ: слева — меню разделов (как в Kino); телефон: разделы внизу, как в приложении YouTube
         val outer = LinearLayout(this).apply {
