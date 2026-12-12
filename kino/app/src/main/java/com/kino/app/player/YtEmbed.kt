@@ -15,7 +15,8 @@ import org.json.JSONObject
 /**
  * Официальный плеер YouTube (IFrame Player API) в WebView — для роликов, которые YouTube не отдаёт нашему плееру
  * (обычно «для детей»). Без своих кнопок: ими управляет экран Kino (экран просмотра, ТВ-плеер).
- * Субтитры по умолчанию выключены.
+ * Субтитры по умолчанию выключены. Свои надписи плеера YouTube (название сверху, «Другие видео» и логотип снизу)
+ * обрезаны: окно плеера выше экрана на 80px сверху и снизу — видео 16:9 остаётся целиком, а полосы с надписями уходят за край.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class YtEmbed(ctx: Context) {
@@ -64,7 +65,7 @@ class YtEmbed(ctx: Context) {
     fun load(id: String, startSec: Long = 0) {
         videoId = id; timeMs = 0; lenMs = 0; state = -1
         val html = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none}</style></head>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{position:fixed;left:0;top:-80px;width:100%;height:calc(100% + 160px);pointer-events:none}</style></head>
 <body><div id="p"></div><script>
 var p,ready=false,cc=false;
 function noCc(){try{if(!cc){p.unloadModule('captions');p.unloadModule('cc');}}catch(e){}}
