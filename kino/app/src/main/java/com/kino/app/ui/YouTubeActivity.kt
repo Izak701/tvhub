@@ -986,6 +986,12 @@ class YouTubeActivity : AppCompatActivity() {
         val vids = cells.filterIsInstance<Cell.V>().map { it.v }
         val v = (cells[at] as Cell.V).v
         val i = vids.indexOf(v).coerceAtLeast(0)
+        // открыт плейлист (сезоны, микс…) — играем весь плейлист с этого ролика, на экране просмотра будет карточка «Плейлист»
+        val pl = channel?.takeIf { isPl(it) }
+        if (pl != null && "/shorts/" !in v.url) {
+            val all = vids.take(300)
+            PlayerActivity.open(this, all.map { it.url }, all.map { it.title }, i.coerceAtMost(all.lastIndex), listTitle = pl.name.ifBlank { "Плейлист" }); return
+        }
         // очередь — со следующими роликами списка
         val q = vids.drop(i).take(50)
         if ("/shorts/" in v.url) PlayerActivity.open(this, q.map { it.url }, q.map { it.title.ifBlank { "Shorts" } }, 0, shorts = true)

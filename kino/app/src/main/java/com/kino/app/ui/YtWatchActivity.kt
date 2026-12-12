@@ -51,9 +51,13 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class YtWatchActivity : AppCompatActivity() {
 
     companion object {
+        /** Название плейлиста, из которого открыли ролики (null — обычная очередь из ленты: карточку «Плейлист» не показываем). */
+        @JvmStatic var listTitle: String? = null
+
         fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int, startAt: Long = -1L,
-                 referer: String = "", titleId: String? = null, sourceId: String? = null) {
+                 referer: String = "", titleId: String? = null, sourceId: String? = null, listTitle: String? = null) {
             MiniPlayer.active = false
+            Companion.listTitle = listTitle
             ctx.startActivity(Intent(ctx, YtWatchActivity::class.java)
                 .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -108,11 +112,12 @@ class YtWatchActivity : AppCompatActivity() {
             }
         }
         override fun onStateChanged() {
+            hideError()
             // как YouTube: продолжаем с места, где остановились, без вопроса
             svc?.let { s -> if (s.resumeAsk > 0) { toast("Продолжено с ${fmt(s.resumeAsk)}"); s.resumeAsk = 0 } }
             paintPlay(); refreshIfChanged()
         }
-        override fun onError(msg: String) { spinner.visibility = View.GONE; toast(msg) }
+        override fun onError(msg: String) { spinner.visibility = View.GONE; showError(msg) }
         override fun onNeedWeb(url: String, stay: Boolean) {
             leaving = "web"; svc?.close()
             startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", url).putExtra("stay", stay))
@@ -762,6 +767,65 @@ class YtWatchActivity : AppCompatActivity() {
         text = t; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
+    // ---------- плейлист, как в YouTube: карточка «название · 3/48», нажатие — список роликов ----------
+    private fun playlistCard(): View? {
+        val s = svc ?: return null
+        val title = listTitle ?: return null
+        if (s.items.size < 2) return null
+        val card = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(14f), px(10f), px(10f), px(10f))
+            background = GradientDrawable().apply { setColor(0xFF272727.toInt()); cornerRadius = px(12f).toFloat() }
+            isClickable = true; isFocusable = true; setOnClickListener { playlistSheet() } }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(tv(title, 15f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        col.addView(tv("Плейлист · ${s.index + 1} / ${s.items.size}" + (s.items.getOrNull(s.index + 1)?.let { "  ·  Далее: ${it.name}" } ?: ""),
+            12f, 0xFFAAAAAA.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        card.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        card.addView(ImageView(this).apply { setImageResource(R.drawable.ic_yt_chevron); rotation = 90f; setColorFilter(Color.WHITE) },
+            LinearLayout.LayoutParams(px(24f), px(24f)))
+        return card
+    }
+
+    private fun playlistSheet() {
+        val s = svc ?: return
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var dlg: android.app.Dialog? = null
+        s.items.forEachIndexed { i, it ->
+            val cur = i == s.index
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12f), px(6f), px(12f), px(6f))
+                if (cur) setBackgroundColor(0x22FF0033); isClickable = true; isFocusable = true
+                setOnClickListener { dlg?.dismiss(); if (!cur) s.playIndex(i) } }
+            row.addView(tv(if (cur) "▶" else "${i + 1}", 12f, 0xFFAAAAAA.toInt()).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(px(26f), -2))
+            val th = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; setBackgroundColor(0xFF333333.toInt())
+                outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, px(6f).toFloat()) } } }
+            YouTube.videoId(it.uri)?.let { id -> ImageLoader.load(th, "https://i.ytimg.com/vi/$id/mqdefault.jpg") }
+            row.addView(th, LinearLayout.LayoutParams(px(112f), px(63f)).apply { marginEnd = px(10f) })
+            row.addView(tv(it.name, 14f, bold = cur).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+            body.addView(row)
+        }
+        dlg = YtSheet.show(this, "${listTitle ?: "Плейлист"} · ${s.index + 1} / ${s.items.size}", body)
+    }
+
+    // ---------- ролик не открылся: причина целиком + «Открыть на сайте YouTube» ----------
+    private var errorView: View? = null
+
+    private fun showError(msg: String) {
+        hideError()
+        val u = cur()?.uri
+        val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(0xE6000000.toInt())
+            setPadding(px(20f), px(12f), px(20f), px(12f)); isClickable = true }
+        v.addView(tv(msg.replace("Got error UNPLAYABLE: ", "").replace("Got error ", ""), 13f).apply { gravity = Gravity.CENTER; maxLines = 5 })
+        if (u != null) v.addView(tv("Открыть на сайте YouTube", 14f, bold = true).apply {
+            gravity = Gravity.CENTER; setPadding(px(16f), px(10f), px(16f), px(10f))
+            background = GradientDrawable().apply { setColor(0xFF3F3F3F.toInt()); cornerRadius = px(18f).toFloat() }
+            isClickable = true; isFocusable = true
+            setOnClickListener { startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", u).putExtra("stay", true)) }
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(10f) })
+        videoBox.addView(v, FrameLayout.LayoutParams(-1, -1))
+        errorView = v
+    }
+
+    private fun hideError() { errorView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; errorView = null }
+
     private fun header(): View {
         val c = cur()
         val i = info
@@ -800,6 +864,7 @@ class YtWatchActivity : AppCompatActivity() {
         curVid()?.let { v -> YtActions(this, v).bind(lk, dl, sv) }   // нажатые — красные, с анимацией
         row.addView(act(R.drawable.ic_yt_more_h, "Ещё") { menu() }, LinearLayout.LayoutParams(px(46f), px(46f)))
         box.addView(row)
+        playlistCard()?.let { box.addView(it, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12f), px(8f), px(12f), 0) }) }
         // карточка комментариев
         val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), px(10f), px(12f), px(12f))
             background = GradientDrawable().apply { setColor(0xFF272727.toInt()); cornerRadius = px(12f).toFloat() }

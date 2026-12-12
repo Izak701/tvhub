@@ -2569,11 +2569,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }
 
         fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int, referer: String = "",
-                 titleId: String? = null, sourceId: String? = null, startAt: Long = -1L, shorts: Boolean = false) {
+                 titleId: String? = null, sourceId: String? = null, startAt: Long = -1L, shorts: Boolean = false, listTitle: String? = null) {
             // Shorts — свой экран, как в YouTube, а не обычный плеер
             if (shorts) { ShortsActivity.open(ctx, uris, names, index); return }
             // телефон: ролики YouTube — экран просмотра как в YouTube (видео сверху, лента под ним)
-            if (YtWatchActivity.wants(ctx, uris, index)) { YtWatchActivity.open(ctx, uris, names, index, startAt, referer, titleId, sourceId); return }
+            if (YtWatchActivity.wants(ctx, uris, index)) { YtWatchActivity.open(ctx, uris, names, index, startAt, referer, titleId, sourceId, listTitle); return }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
                 .putExtra("shorts", shorts)
                 .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
