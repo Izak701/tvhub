@@ -220,9 +220,15 @@ object YtAccount {
     }
 
     /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */
-    fun createPlaylist(title: String, videoId: String, privacy: String = "PRIVATE") {
+    fun createPlaylist(title: String, videoId: String?, privacy: String = "PRIVATE") {
         call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)
-            .put("videoIds", JSONArray().put(videoId)))
+            .put("videoIds", JSONArray().apply { if (videoId != null) put(videoId) }))
+    }
+
+    /** Удалить свой плейлист из аккаунта. */
+    fun deletePlaylist(id: String) {
+        val r = call("playlist/delete", JSONObject().put("playlistId", id))
+        if (r.optString("status").let { it.isNotBlank() && it != "STATUS_SUCCEEDED" }) error("YouTube: ${r.optString("status")}")
     }
 
     /** Добавить ролик в плейлист аккаунта (WL — «Смотреть позже» YouTube). */

@@ -21,6 +21,9 @@ adb shell wm size 1920x1080; adb shell wm density 320; sleep 2
 adb logcat -c
 adb shell am start -W -n $PKG/.ui.YtTvActivity >/dev/null
 shot t01_home 25
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_UP; shot t30_title_focus 2
+key KEYCODE_DPAD_CENTER; shot t31_all 15
+key KEYCODE_BACK; sleep 2
 key KEYCODE_DPAD_DOWN; shot t02_home_focus 2
 key KEYCODE_DPAD_DOWN KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT; shot t03_home_row2 2
 for i in 1 2 3 4 5 6; do adb shell input keyevent KEYCODE_DPAD_LEFT; sleep 0.4; done; shot t04_rail 2
@@ -40,6 +43,10 @@ key KEYCODE_DPAD_UP KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEY
 key KEYCODE_DPAD_DOWN; shot t13_ch_pl_focus 2
 key KEYCODE_DPAD_CENTER; shot t14_playlist 15
 key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN; shot t15_playlist_focus 2
+adb shell am force-stop $PKG
+adb shell am start -W -n $PKG/.ui.YtTvActivity --es page settings >/dev/null
+shot t40_settings 6
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN; shot t41_settings_sb 2
 adb shell am force-stop $PKG
 # разделы через меню: Подписки, Библиотека, Трансляции, Игры, Музыка, Аниме
 adb shell am start -W -n $PKG/.ui.YtTvActivity >/dev/null; sleep 15

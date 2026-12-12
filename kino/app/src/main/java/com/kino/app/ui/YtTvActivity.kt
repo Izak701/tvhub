@@ -54,11 +54,15 @@ class YtTvActivity : AppCompatActivity() {
     private sealed class Card {
         class V(val v: YouTube.Vid) : Card()
         class C(val url: String, val name: String, val avatar: String?, val sub: String = "") : Card()
-        class P(val id: String, val title: String, val thumb: String?, val count: String, val sub: String) : Card()
+        class P(val id: String, val title: String, val thumb: String?, val count: String, val sub: String, val own: Boolean = false) : Card()
+        /** плитка-действие («＋ Создать плейлист») */
+        class A(val icon: Int, val label: String, val click: () -> Unit) : Card()
     }
     private class Chip(val text: String, val selected: Boolean, val click: () -> Unit)
     private sealed class Row {
-        class Cards(val title: String?, val cards: List<Card>, val grid: Boolean = false) : Row()
+        /** more — подгрузка для «Все ›» (весь раздел на полный экран) */
+        class Cards(val title: String?, val cards: List<Card>, val grid: Boolean = false, val more: (() -> List<Card>)? = null,
+                    val allCards: List<Card> = cards, val all: Boolean = !grid) : Row()
         class Chips(val chips: List<Chip>) : Row()
         class Custom(val make: () -> View) : Row()
         object Loading : Row()
@@ -68,6 +72,7 @@ class YtTvActivity : AppCompatActivity() {
         object Search : Page(); object Home : Page(); object Subs : Page(); object Library : Page()
         class Dest(val id: String, val title: String) : Page(); object Anime : Page()
         class Channel(val url: String) : Page(); class Playlist(val id: String) : Page()
+        class All(val title: String, val cards: List<Card>, val more: (() -> List<Card>)?) : Page(); object Settings : Page()
     }
 
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
@@ -121,7 +126,10 @@ class YtTvActivity : AppCompatActivity() {
         // меню слева — поверх ленты; раскрывается, когда на нём фокус
         railBox = FrameLayout(this).apply { setBackgroundColor(BG) }
         rail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), px(22f), px(12f), px(14f)) }
-        railBox.addView(rail, FrameLayout.LayoutParams(-1, -1))
+        // меню прокручивается, если не помещается по высоте (телефон в режиме ТВ, крупный шрифт)
+        val railScroll = android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; isFocusable = false }
+        railScroll.addView(rail, FrameLayout.LayoutParams(-1, -2))
+        railBox.addView(railScroll, FrameLayout.LayoutParams(-1, -1))
         root.addView(railBox, FrameLayout.LayoutParams(collapsedW, -1))
         setContentView(root)
         buildRail()
@@ -130,6 +138,7 @@ class YtTvActivity : AppCompatActivity() {
             ch != null && ch.contains("list=") -> go(Page.Playlist(YtPlaylist.idOf(ch)))
             ch != null -> go(Page.Channel(ch))
             intent.getBooleanExtra("search", false) -> go(Page.Search)
+            intent.getStringExtra("page") == "settings" -> go(Page.Settings)
             else -> go(Page.Home)
         }
     }
@@ -171,7 +180,7 @@ class YtTvActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; nohl(); setPadding(px(16f), px(6f), px(16f), px(6f))
             addView(ImageView(this@YtTvActivity).apply { setImageResource(R.drawable.ic_settings); tag = "icon" }, LinearLayout.LayoutParams(px(26f), px(26f)))
             addView(TextView(this@YtTvActivity).apply { text = "Настройки"; textSize = 16f; tag = "label"; setPadding(px(18f), 0, 0, 0); visibility = View.GONE })
-            setOnClickListener { startActivity(Intent(this@YtTvActivity, YouTubeActivity::class.java).putExtra("settings", true).putExtra("classic", true)) }
+            setOnClickListener { stack.clear(); stack += Page.Settings; show(Page.Settings, focus = true) }
             setOnFocusChangeListener { _, _ -> ui.post { syncRail() } }
         }
         rail.addView(set, LinearLayout.LayoutParams(-1, -2))
@@ -202,7 +211,7 @@ class YtTvActivity : AppCompatActivity() {
                 typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT }
         }
         for ((p, v) in railItems) paint(v, cur != null && sameSection(p, cur))
-        (rail.getChildAt(rail.childCount - 1) as? LinearLayout)?.let { paint(it, false) }
+        (rail.getChildAt(rail.childCount - 1) as? LinearLayout)?.let { paint(it, cur == Page.Settings) }
         rail.getChildAt(0)?.findViewWithTag<View>("label")?.visibility = if (railOpen) View.VISIBLE else View.GONE
     }
 
@@ -236,6 +245,21 @@ class YtTvActivity : AppCompatActivity() {
         val w = if (n % 10 == 1 && n % 100 != 11) f[0] else if (n % 10 in 2..4 && n % 100 !in 12..14) f[1] else f[2]
         "$n $w назад"
     }.replace(Regex("([\\d.,]+[KMB]?) views")) { "${it.groupValues[1]} просмотров" }
+        .replace(Regex("(\\d{4})-(\\d{2})-(\\d{2})T[\\d:.]+(Z|[+-]\\d{2}:?\\d{2})?")) { m -> isoAgo(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) }
+
+    /** «2026-05-26T10:51:35-07:00» → «6 месяцев назад» */
+    private fun isoAgo(y: Int, mo: Int, d: Int): String {
+        val c = java.util.Calendar.getInstance().apply { set(y, mo - 1, d, 12, 0, 0) }
+        val days = ((System.currentTimeMillis() - c.timeInMillis) / 86_400_000L).toInt()
+        fun pl(n: Int, a: String, b: String, cc: String) = "$n " + (if (n % 10 == 1 && n % 100 != 11) a else if (n % 10 in 2..4 && n % 100 !in 12..14) b else cc) + " назад"
+        return when {
+            days < 1 -> "сегодня"
+            days < 7 -> pl(days, "день", "дня", "дней")
+            days < 30 -> pl(days / 7, "неделю", "недели", "недель")
+            days < 365 -> pl(days / 30, "месяц", "месяца", "месяцев")
+            else -> pl(days / 365, "год", "года", "лет")
+        }
+    }
 
     private fun focusChip(pos: Int, idx: Int, tries: Int = 12) {
         list.postDelayed({
@@ -247,7 +271,7 @@ class YtTvActivity : AppCompatActivity() {
     }
 
     private fun firstFocusable(v: View): View? {
-        if (v.isFocusable && v.visibility == View.VISIBLE && v !is RecyclerView) return v
+        if (v.isFocusable && v.visibility == View.VISIBLE && v !is RecyclerView && v.tag != "rowTitle") return v
         if (v is ViewGroup) for (i in 0 until v.childCount) firstFocusable(v.getChildAt(i))?.let { return it }
         return null
     }
@@ -299,6 +323,8 @@ class YtTvActivity : AppCompatActivity() {
             Page.Anime -> load { animeRows() }
             is Page.Channel -> load { channelRows(p.url, 0) }
             is Page.Playlist -> load { playlistRows(p.id) }
+            is Page.All -> load { allRows(p) }
+            Page.Settings -> load { settingsRows() }
         }
     }
 
@@ -328,6 +354,13 @@ class YtTvActivity : AppCompatActivity() {
     /** ролики рядами по n (сетка без заголовков, как вкладки канала на ТВ) */
     private fun grid(l: List<Card>, title: String? = null) = l.chunked(4).mapIndexed { i, c -> Row.Cards(if (i == 0) title else null, c, grid = true) as Row }
 
+    /** «Все ›»: раздел целиком сеткой, с подгрузкой */
+    private fun allRows(p: Page.All): List<Row> {
+        val m = p.more
+        more = if (m == null) null else ({ m().takeIf { it.isNotEmpty() }?.let { grid(it) } ?: emptyList() })
+        return grid(p.cards, p.title)
+    }
+
     // Главная: чипы · Продолжить просмотр · Рекомендации · Новое из подписок
     private var homeChips: List<YtChannel.Chip> = emptyList()
     private fun homeRows(chip: YtChannel.Chip?): List<Row> {
@@ -345,8 +378,11 @@ class YtTvActivity : AppCompatActivity() {
             continueRow()?.let { out += it }
         }
         val rec = vids(page.items.mapNotNull { (it as? YtChannel.Item.Video)?.v })
-        rec.chunked(10).forEachIndexed { i, c -> out += Row.Cards(if (i == 0) (if (chip == null) "Рекомендации" else chip.text) else null, c) }
-        if (chip == null) subsFeed().takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Новое из подписок", vids(it).take(20)) }
+        var recNx = page.next
+        val recMore: () -> List<Card> = { recNx?.let { t -> val p2 = YtChannel.homeMore(t); recNx = p2.next; vids(p2.items.mapNotNull { (it as? YtChannel.Item.Video)?.v }) } ?: emptyList() }
+        rec.chunked(10).forEachIndexed { i, c -> out += if (i == 0) Row.Cards(if (chip == null) "Рекомендации" else chip.text, c, more = recMore, allCards = rec)
+            else Row.Cards(null, c) }
+        if (chip == null) subsFeed().takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Новое из подписок", vids(it).take(20), allCards = vids(it)) }
         if (chip == null && rec.isEmpty()) out += guestRows()
         // дальше лента подгружается рядами
         var nx = page.next
@@ -364,12 +400,12 @@ class YtTvActivity : AppCompatActivity() {
                 YtChannel.destination(id).items.filterIsInstance<YtChannel.Item.Shelf>().take(2)
                     .mapNotNull { sh -> shelfCards(sh.items).takeIf { it.size >= 3 }?.let { Row.Cards(sh.title.ifBlank { null }, it) } } }.getOrDefault(emptyList()) } }
             val out = ArrayList<Row>()
-            runCatching { tr.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()?.let { l -> vids(l).takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Популярное", it.take(20)) } }
+            runCatching { tr.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()?.let { l -> vids(l).takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Популярное", it.take(20), allCards = it) } }
             ds.forEach { f -> out += runCatching { f.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
             // без повторов: один ролик — в одном ряду
             val seen = HashSet<String>()
             return out.mapNotNull { r -> (r as? Row.Cards)?.let { c ->
-                val k = c.cards.filter { x -> when (x) { is Card.V -> seen.add(Repo.bare(x.v.url)); is Card.P -> seen.add(x.id); is Card.C -> seen.add(x.url) } }
+                val k = c.cards.filter { x -> when (x) { is Card.V -> seen.add(Repo.bare(x.v.url)); is Card.P -> seen.add(x.id); is Card.C -> seen.add(x.url); is Card.A -> true } }
                 if (k.size >= 3) Row.Cards(c.title, k) else null } }
         } finally { pool.shutdownNow() }
     }
@@ -381,7 +417,7 @@ class YtTvActivity : AppCompatActivity() {
             if (p.watched || p.position < 5000 || p.duration <= 0) return@mapNotNull null
             YouTube.Vid(r.uri, r.name, "", "", thumbOf(r.uri), p.duration / 1000, -1, r.time, "", progress = (p.position * 100 / p.duration).toInt())
         }
-        return vids(l).take(15).takeIf { it.isNotEmpty() }?.let { Row.Cards("Продолжить просмотр", it) }
+        return vids(l).takeIf { it.isNotEmpty() }?.let { Row.Cards("Продолжить просмотр", it.take(15), allCards = it) }
     }
 
     private fun subsFeed(): List<YouTube.Vid> =
@@ -391,10 +427,10 @@ class YtTvActivity : AppCompatActivity() {
     private fun subsRows(): List<Row> {
         val out = ArrayList<Row>()
         val chans = (if (YtAccount.signedIn()) runCatching { YtAccount.channels() }.getOrDefault(emptyList()) else emptyList()).ifEmpty { YtStore.subs(this) }
-        if (chans.isNotEmpty()) out += Row.Cards("Каналы", chans.map { Card.C(it.url, it.name, it.avatar) })
+        if (chans.isNotEmpty()) out += Row.Cards("Каналы", chans.map { Card.C(it.url, it.name, it.avatar) })   // «Все ›» — все каналы сеткой
         val feed = vids(subsFeed())
         if (feed.isEmpty() && chans.isEmpty()) return listOf(Row.Empty("Подписок пока нет. Подпишитесь на каналы — их новые ролики будут здесь."))
-        feed.chunked(10).forEachIndexed { i, c -> out += Row.Cards(if (i == 0) "Новое" else null, c) }
+        feed.chunked(10).forEachIndexed { i, c -> out += if (i == 0) Row.Cards("Новое", c, allCards = feed) else Row.Cards(null, c) }
         return out
     }
 
@@ -403,14 +439,19 @@ class YtTvActivity : AppCompatActivity() {
         val signed = YtAccount.signedIn()
         val hist = if (signed) runCatching { YtAccount.historyPage(null).items }.getOrDefault(emptyList())
             else Repo.recent.toList().filter { YouTube.isYoutube(it.uri) }.take(30).map { r -> YouTube.Vid(r.uri, r.name, "", "", thumbOf(r.uri), -1, -1, r.time, "") }
-        if (hist.isNotEmpty()) out += Row.Cards("История", vids(hist).take(30))
+        if (hist.isNotEmpty()) {
+            var hn: String? = if (signed) runCatching { YtAccount.historyPage(null).next }.getOrNull() else null
+            out += Row.Cards("История", vids(hist).take(30), allCards = vids(hist),
+                more = { hn?.let { t -> val pg = YtAccount.historyPage(t); hn = pg.next; vids(pg.items) } ?: emptyList() })
+        }
         val later = YtStore.later(this)
-        if (later.isNotEmpty()) out += Row.Cards("Смотреть позже", vids(later).take(30))
-        if (signed) runCatching { YtAccount.playlist("LL") }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Понравившиеся", vids(it).take(30)) }
+        if (later.isNotEmpty()) out += Row.Cards("Смотреть позже", vids(later).take(30), allCards = vids(later))
+        if (signed) runCatching { YtAccount.playlist("LL") }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Понравившиеся", vids(it).take(30), allCards = vids(it)) }
         val pls = ArrayList<Card>()
         if (signed) runCatching { YtAccount.playlists() }.getOrDefault(emptyList()).forEach { p ->
-            if (!p.url.contains("list=LL") && !p.url.contains("list=WL")) pls += Card.P(YtPlaylist.idOf(p.url), p.name, p.avatar, if (p.subs > 0) "${p.subs}" else "", "Плейлист") }
-        if (pls.isNotEmpty()) out += Row.Cards("Плейлисты", pls)
+            if (!p.url.contains("list=LL") && !p.url.contains("list=WL")) pls += Card.P(YtPlaylist.idOf(p.url), p.name, p.avatar, if (p.subs > 0) "${p.subs}" else "", "Плейлист", own = true) }
+        // ＋ Создать плейлист — первой плиткой, как в YouTube
+        if (signed) out += Row.Cards("Плейлисты", listOf(Card.A(R.drawable.ic_add, "Создать плейлист") { createPlaylist() }) + pls)
         if (out.isEmpty()) out += Row.Empty(if (signed) "Библиотека пуста" else "Войдите в аккаунт YouTube (⚙ Настройки → Аккаунт) — здесь будут история, «Смотреть позже», понравившиеся и плейлисты.")
         return out
     }
@@ -525,6 +566,7 @@ class YtTvActivity : AppCompatActivity() {
 
     private fun playlistRows(id: String): List<Row> {
         val o = YtPlaylist.open(id)
+        plId = id; plEditable = o.editable
         val all = noShorts(o.items)
         val out = ArrayList<Row>()
         out += Row.Custom { playlistHeader(o.header, all) }
@@ -547,7 +589,8 @@ class YtTvActivity : AppCompatActivity() {
         val btns = LinearLayout(this).apply { setPadding(0, px(18f), 0, 0) }
         btns.addView(pill("▶  Воспроизвести все", true) { if (all.isNotEmpty()) PlayerActivity.open(this, all.take(300).map { it.url }, all.take(300).map { it.title }, 0, listTitle = h.title) },
             LinearLayout.LayoutParams(-2, px(44f)).apply { marginEnd = px(12f) })
-        if (h.ownerUrl.isNotBlank()) btns.addView(pill("Канал автора", false) { go(Page.Channel(h.ownerUrl)) }, LinearLayout.LayoutParams(-2, px(44f)))
+        if (h.ownerUrl.isNotBlank()) btns.addView(pill("Канал автора", false) { go(Page.Channel(h.ownerUrl)) }, LinearLayout.LayoutParams(-2, px(44f)).apply { marginEnd = px(12f) })
+        if (plEditable && h.id != "LL" && h.id != "WL") btns.addView(pill("Удалить плейлист", false) { deletePlaylist(h.id, h.title) }, LinearLayout.LayoutParams(-2, px(44f)))
         col.addView(btns)
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         return row
@@ -658,8 +701,8 @@ class YtTvActivity : AppCompatActivity() {
                         .map { Card.P(YtPlaylist.idOf(it.url), it.name, it.avatar, if (it.subs > 0) "${it.subs}" else "", "Плейлист") }
                     val cc = chans.filter { !it.url.contains("list=") }.map { Card.C(it.url, it.name, it.avatar, if (it.subs > 0) Num.short(it.subs) + " подписчиков" else "") }
                     val w = contentW - px(24f) * 2 - px(420f) - px(32f)
-                    for ((t, l) in listOf("Видео" to vv.take(20), "Каналы" to cc, "Плейлисты" to pls)) if (l.isNotEmpty())
-                        box.addView(cardsRow(t, l, w))
+                    for ((t, l) in listOf("Видео" to vv, "Каналы" to cc, "Плейлисты" to pls)) if (l.isNotEmpty())
+                        box.addView(cardsRow(t, l.take(20), w, onAll = if (l.size >= 4) ({ go(Page.All("$t: $q", l, null)) }) else null))
                     if (vv.isEmpty() && cc.isEmpty() && pls.isEmpty()) box.addView(tv("Ничего не нашлось", 18f, GRAY))
                     box.post { firstFocusable(box)?.requestFocus() }
                 }.onFailure { e -> box.addView(tv("Не удалось: ${e.message}", 16f, GRAY)) }
@@ -771,12 +814,159 @@ class YtTvActivity : AppCompatActivity() {
             if (c.sub.isNotBlank()) box.addView(tv(c.sub, 13.5f, GRAY).apply { maxLines = 1 }, LinearLayout.LayoutParams(w, -2))
             focusFx(box, f, 12f)
             box.setOnClickListener { go(Page.Playlist(c.id)) }
+            box.setOnLongClickListener { playlistMenu(c); true }
+            box.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_MENU && e.action == KeyEvent.ACTION_UP) { playlistMenu(c); true } else false }
+            box
+        }
+        is Card.A -> {
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; nohl(); clipChildren = false }
+            val f = FrameLayout(this).apply { clipToOutline = true; outlineProvider = round(12f); setBackgroundColor(CHIP) }
+            f.addView(ImageView(this).apply { setImageResource(c.icon); setColorFilter(Color.WHITE) }, FrameLayout.LayoutParams(px(48f), px(48f), Gravity.CENTER))
+            box.addView(f, LinearLayout.LayoutParams(w, w * 9 / 16))
+            box.addView(tv(c.label, 15.5f, medium = true).apply { setPadding(0, px(12f), 0, 0) }, LinearLayout.LayoutParams(w, -2))
+            focusFx(box, f, 12f)
+            box.setOnClickListener { c.click() }
             box
         }
     }
 
+    // ---------------- настройки — как в YouTube на ТВ: разделы с плитками ----------------
+
+    private class Tile(val icon: Int, val title: String, val value: () -> String, val click: (refresh: () -> Unit) -> Unit)
+
+    private fun settingsRows(): List<Row> {
+        val sp = getSharedPreferences("settings", MODE_PRIVATE)
+        fun on(k: String, d: Boolean = true) = sp.getBoolean(k, d)
+        fun toggle(icon: Int, title: String, k: String, d: Boolean = true, yes: String = "Вкл.", no: String = "Выкл.") =
+            Tile(icon, title, { if (on(k, d)) yes else no }) { rf -> sp.edit().putBoolean(k, !on(k, d)).apply(); rf() }
+        val S = com.kino.app.player.Segments
+        val qs = listOf(0 to "Авто", 2160 to "2160p (4K)", 1440 to "1440p", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p")
+        val signed = YtAccount.signedIn()
+        val login = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
+        val ver = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+        val sections = listOf(
+            "Аккаунт" to listOf(
+                Tile(R.drawable.ic_yt_account, "Аккаунт YouTube", { if (signed) "Вход выполнен" else "Не выполнен" }) { _ ->
+                    startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", if (signed) "https://www.youtube.com/" else login)) },
+                Tile(R.drawable.ic_key, if (signed) "Сменить аккаунт" else "Войти", { "youtube.com" }) { _ ->
+                    startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", login)) }),
+            "Воспроизведение" to listOf(
+                toggle(R.drawable.ic_skip_next, "Автовоспроизведение", "yt_autoplay"),
+                Tile(R.drawable.ic_layers, "Качество по умолчанию", { qs.firstOrNull { it.first == sp.getInt("yt_max_h", 0) }?.second ?: "Авто" }) { rf ->
+                    val cur = qs.indexOfFirst { it.first == sp.getInt("yt_max_h", 0) }.coerceAtLeast(0)
+                    YtSheet.choice(this, "Качество по умолчанию", qs.map { it.second }, cur) { w -> sp.edit().putInt("yt_max_h", qs[w].first).apply(); rf() } },
+                toggle(R.drawable.ic_link, "Ссылки YouTube из «Поделиться»", "yt_player", yes = "В Kino", no = "Как сайт")),
+            "Пропуск вставок (SponsorBlock)" to (listOf(toggle(R.drawable.ic_block, "Пропуск рекламных вставок", "sponsorblock")) +
+                S.CATS.keys.map { c -> Tile(R.drawable.ic_skip_next, S.name(c), { S.modeName(S.mode(this, c)).substringBefore(" (") }) { rf ->
+                    YtSheet.choice(this, S.name(c), S.MODES.map { it.second }, S.MODES.indexOfFirst { it.first == S.mode(this, c) }) { m -> S.setMode(this, c, S.MODES[m].first); rf() } } }),
+            "История" to listOf(
+                toggle(R.drawable.ic_history, "Сохранять в историю YouTube", "yt_history"),
+                Tile(R.drawable.ic_delete, "Очистить историю в Kino", { "фильмы не тронет" }) { _ ->
+                    androidx.appcompat.app.AlertDialog.Builder(this).setMessage("Удалить историю просмотров YouTube в Kino? История в аккаунте YouTube и фильмы не изменятся.")
+                        .setNegativeButton("Отмена", null).setPositiveButton("Очистить") { _, _ ->
+                            Repo.recent.removeAll { YouTube.isYoutube(it.uri) }; Repo.saveRecent()
+                            Toast.makeText(this, "История YouTube в Kino очищена", Toast.LENGTH_SHORT).show() }.show() }),
+            "О приложении" to listOf(
+                Tile(R.drawable.ic_info, "Kino", { "версия $ver" }) { _ -> },
+                Tile(R.drawable.ic_layers, "Прежний экран YouTube", { "классический вид" }) { _ ->
+                    startActivity(Intent(this, YouTubeActivity::class.java).putExtra("classic", true)) }))
+        val out = ArrayList<Row>()
+        out += Row.Custom { tv("Настройки", 30f, bold = true).apply { setPadding(px(24f), 0, 0, px(8f)) } }
+        sections.forEach { (title, tiles) -> out += Row.Custom { settingsSection(title, tiles) } }
+        return out
+    }
+
+    private fun settingsSection(title: String, tiles: List<Tile>): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(12f), 0, px(14f)); clipChildren = false }
+        box.addView(tv(title, 19f, bold = true).apply { setPadding(px(24f), 0, 0, px(12f)) })
+        val sc = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipChildren = false; isFocusable = false }
+        val row = LinearLayout(this).apply { setPadding(px(24f), px(6f), px(24f), px(6f)); clipChildren = false }
+        tiles.forEach { t ->
+            val tile = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; nohl()
+                setPadding(px(18f), px(16f), px(18f), px(14f)) }
+            val ic = ImageView(this).apply { setImageResource(t.icon) }
+            val tt = tv(t.title, 16f, medium = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+            val vv = tv(t.value(), 14f, GRAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+            tile.addView(ic, LinearLayout.LayoutParams(px(30f), px(30f)))
+            tile.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+            tile.addView(tt); tile.addView(vv, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4f) })
+            fun paint(f: Boolean) {
+                tile.background = GradientDrawable().apply { setColor(if (f) Color.WHITE else CHIP); cornerRadius = px(12f).toFloat() }
+                ic.setColorFilter(if (f) Color.BLACK else Color.WHITE); tt.setTextColor(if (f) Color.BLACK else WHITE); vv.setTextColor(if (f) 0xFF444444.toInt() else GRAY)
+                tile.animate().scaleX(if (f) 1.06f else 1f).scaleY(if (f) 1.06f else 1f).setDuration(120).start()
+            }
+            paint(false)
+            tile.setOnFocusChangeListener { _, f -> paint(f) }
+            tile.setOnClickListener { t.click { vv.text = t.value() } }
+            row.addView(tile, LinearLayout.LayoutParams(px(230f), px(140f)).apply { marginEnd = px(14f) })
+        }
+        sc.addView(row); box.addView(sc)
+        return box
+    }
+
+    // ---------------- плейлисты: создать, удалить ----------------
+
+    private fun createPlaylist() {
+        if (!YtAccount.signedIn()) { Toast.makeText(this, "Войдите в аккаунт YouTube (Настройки → Аккаунт)", Toast.LENGTH_LONG).show(); return }
+        val input = android.widget.EditText(this).apply { hint = "Название"; setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(GRAY) }
+        val pad = FrameLayout(this).apply { setPadding(px(20f), px(8f), px(20f), 0); addView(input) }
+        val privs = listOf("PRIVATE" to "Доступ: ограниченный", "UNLISTED" to "Доступ: по ссылке", "PUBLIC" to "Доступ: открытый")
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Новый плейлист").setView(pad)
+            .setPositiveButton("Создать") { _, _ ->
+                val name = input.text.toString().trim().ifBlank { return@setPositiveButton }
+                YtSheet.choice(this, "Кто может смотреть", privs.map { it.second }, 0) { w ->
+                    Thread {
+                        val r = runCatching { YtAccount.createPlaylist(name, null, privs[w].first) }
+                        ui.post {
+                            Toast.makeText(this, if (r.isSuccess) "Плейлист «$name» создан" else "YouTube не создал: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                            if (r.isSuccess && stack.lastOrNull() == Page.Library) show(Page.Library, focus = true)
+                        }
+                    }.start()
+                }
+            }.setNegativeButton("Отмена", null).show()
+        input.requestFocus()
+    }
+
+    private fun playlistMenu(c: Card.P) {
+        val items = arrayListOf(YtSheet.Item(R.drawable.ic_play, "Открыть") { go(Page.Playlist(c.id)) })
+        if (YtAccount.signedIn()) items += YtSheet.Item(R.drawable.ic_delete, if (c.own) "Удалить плейлист" else "Убрать из библиотеки") { deletePlaylist(c.id, c.title) }
+        YtSheet.menu(this, items, c.title)
+    }
+
+    /** свой плейлист — удаляется на YouTube; чужой сохранённый — убирается из библиотеки */
+    private fun deletePlaylist(id: String, title: String) {
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Удалить плейлист «$title»?")
+            .setMessage("Плейлист удалится из аккаунта YouTube. Ролики останутся на YouTube.")
+            .setPositiveButton("Удалить") { _, _ ->
+                Thread {
+                    val r = runCatching { YtAccount.deletePlaylist(id) }.recoverCatching { YtAccount.savePlaylist(id, false) }
+                    ui.post {
+                        Toast.makeText(this, if (r.isSuccess) "Удалено: «$title»" else "YouTube не удалил: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                        if (r.isSuccess) {
+                            if (stack.lastOrNull() is Page.Playlist && stack.size > 1) stack.removeAt(stack.lastIndex)
+                            show(stack.lastOrNull() ?: Page.Library, focus = true)
+                        }
+                    }
+                }.start()
+            }.setNegativeButton("Оставить", null).show()
+    }
+
+    private var plId = ""
+    private var plEditable = false
+
     private fun videoMenu(v: YouTube.Vid) {
-        val items = arrayListOf(
+        val items = arrayListOf<YtSheet.Item>()
+        if (plEditable && stack.lastOrNull().let { it is Page.Playlist && it.id == plId }) items += YtSheet.Item(R.drawable.ic_delete, "Удалить из плейлиста") {
+            val vid = YouTube.videoId(v.url).orEmpty()
+            if (vid.isNotEmpty()) Thread {
+                val r = runCatching { YtAccount.removeFromPlaylist(plId, vid) }
+                ui.post {
+                    Toast.makeText(this, if (r.isSuccess) "Удалено из плейлиста" else "YouTube не удалил: ${r.exceptionOrNull()?.message}", Toast.LENGTH_SHORT).show()
+                    if (r.isSuccess) show(stack.last(), focus = true)
+                }
+            }.start()
+        }
+        items += listOf(
             YtSheet.Item(R.drawable.ic_yt_save, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Смотреть позже") {
                 Toast.makeText(this, if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show() },
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) })
@@ -785,11 +975,30 @@ class YtTvActivity : AppCompatActivity() {
     }
 
     /** ряд: заголовок + карточки вбок (сетка — без прокрутки вбок) */
-    private fun cardsRow(title: String?, cards: List<Card>, avail: Int = contentW, grid: Boolean = false): View {
+    private fun cardsRow(title: String?, cards: List<Card>, avail: Int = contentW, grid: Boolean = false, onAll: (() -> Unit)? = null): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
             setPadding(0, if (title != null) px(10f) else 0, 0, px(if (grid) 22f else 30f)) }
         val w = if (avail == contentW) cardW else ((avail - px(16f) * 3) / 3.3f).toInt()
-        if (title != null) box.addView(tv(title, 21f, bold = true).apply { setPadding(px(24f).takeIf { avail == contentW } ?: 0, 0, 0, px(14f)) })
+        if (title != null) {
+            val padL = if (avail == contentW) px(24f) else 0
+            if (onAll == null) box.addView(tv(title, 21f, bold = true).apply { setPadding(padL, 0, 0, px(14f)) })
+            else {
+                // заголовок ряда — кнопка «Все ›»: раздел целиком на полный экран
+                val t = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; nohl(); tag = "rowTitle"
+                    setPadding(px(12f), px(4f), px(10f), px(4f)) }
+                val tt = tv(title, 21f, bold = true)
+                val arrow = tv("  Все ›", 15f, GRAY, medium = true)
+                t.addView(tt); t.addView(arrow)
+                fun paint(f: Boolean) {
+                    t.background = if (f) GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = px(20f).toFloat() } else null
+                    tt.setTextColor(if (f) Color.BLACK else WHITE); arrow.setTextColor(if (f) 0xFF333333.toInt() else GRAY)
+                }
+                paint(false)
+                t.setOnFocusChangeListener { _, f -> paint(f) }
+                t.setOnClickListener { onAll() }
+                box.addView(t, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = padL - px(12f); bottomMargin = px(10f) })
+            }
+        }
         if (grid) {
             val r = LinearLayout(this).apply { clipChildren = false; setPadding(px(24f), 0, 0, 0) }
             cards.forEach { c -> r.addView(cardView(c, cards, w), LinearLayout.LayoutParams(w, -2).apply { marginEnd = px(16f) }) }
@@ -842,7 +1051,8 @@ class YtTvActivity : AppCompatActivity() {
             val f = h.itemView as FrameLayout
             f.removeAllViews()
             val v = when (val r = rows[p]) {
-                is Row.Cards -> cardsRow(r.title, r.cards, grid = r.grid)
+                is Row.Cards -> cardsRow(r.title, r.cards, grid = r.grid,
+                    onAll = if (r.title != null && r.all && (r.allCards.size >= 4 || r.more != null)) ({ go(Page.All(r.title, r.allCards.filter { it !is Card.A }, r.more)) }) else null)
                 is Row.Chips -> chipsRow(r.chips)
                 is Row.Custom -> r.make()
                 Row.Loading -> FrameLayout(this@YtTvActivity).apply { minimumHeight = px(300f)
