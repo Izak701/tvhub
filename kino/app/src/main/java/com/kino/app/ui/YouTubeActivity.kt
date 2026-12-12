@@ -771,6 +771,12 @@ class YouTubeActivity : AppCompatActivity() {
     private var suggestPop: android.widget.ListPopupWindow? = null
     private val suggestRun = Runnable { fetchSuggest() }
     private fun setupSuggest() {
+        // пульт: ↓ из поля поиска уходит в список подсказок, OK выбирает, ↑ с первой — обратно в поле, «Назад» закрывает
+        search.setOnKeyListener { _, k, e ->
+            val pop = suggestPop?.takeIf { it.isShowing } ?: return@setOnKeyListener false
+            if (k == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) pop.dismiss(); return@setOnKeyListener true }
+            if (e.action == KeyEvent.ACTION_DOWN) pop.onKeyDown(k, e) else pop.onKeyUp(k, e)
+        }
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
