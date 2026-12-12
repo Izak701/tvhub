@@ -304,7 +304,8 @@ object YtPlaylist {
                     val ps = rows.optJSONObject(i)?.optJSONArray("metadataParts") ?: continue
                     for (j in 0 until ps.length()) {
                         val part = ps.optJSONObject(j) ?: continue
-                        val t = content(part.optJSONObject("text"))
+                        // автор — в «стопке аватаров»: avatarStack.avatarStackViewModel.text
+                        val t = content(part.optJSONObject("text")).ifBlank { content(part.optJSONObject("avatarStack")?.optJSONObject("avatarStackViewModel")?.optJSONObject("text")) }
                         var ch = ""
                         YtAccount.walk(part) { _, x -> x.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("UC") }?.let { if (ch.isEmpty()) ch = it } }
                         part.optJSONObject("avatarStack")?.let { av -> YtAccount.walk(av) { _, x ->
@@ -318,7 +319,6 @@ object YtPlaylist {
             }
             YtAccount.walk(vm.optJSONObject("heroImage") ?: JSONObject()) { _, x ->
                 x.optJSONArray("sources")?.let { a -> a.optJSONObject(a.length() - 1)?.optString("url")?.let { if (cover == null) cover = YtAccount.fix(it) } } }
-            if (owner.isEmpty()) android.util.Log.i("KinoYT", "playlist meta: " + vm.optJSONObject("metadata")?.toString()?.take(1500))
             // автор не нашёлся в шапке — тот, чьих роликов в плейлисте больше всего
             if (owner.isEmpty()) items.filter { it.channelUrl.isNotBlank() }.groupBy { it.channelUrl }.maxByOrNull { it.value.size }
                 ?.takeIf { it.value.size * 2 >= items.size }?.let { owner = it.value[0].channel; ownerUrl = it.key }
