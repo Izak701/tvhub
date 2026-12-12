@@ -68,6 +68,8 @@ object HomeData {
             val p = Repo.progress[r.uri]
             p != null && !p.watched && p.position > 5000 && (p.duration == 0L || p.position < p.duration - 60_000)
         }.take(15).forEach { cont += HomeItem.Video(it) }
+        // YouTube: несколько недосмотренных роликов из истории аккаунта (сама история — в YouTube → Вы → История)
+        com.kino.app.data.YtContinue.list(ctx).forEach { y -> cont += HomeItem.Video(Repo.Recent(y.uri, y.name, 0L, "")) }
         if (cont.isNotEmpty() && "continue" in show) out += HomeRow("Продолжить просмотр", CardKind.WIDE, cont)
 
         // мои списки из аккаунтов TMDB / Trakt
@@ -141,6 +143,7 @@ object HomeData {
         val p = Repo.progress[r.uri]
         val pos = if (p != null && p.duration > 0 && !p.watched) "${PlayerActivity.fmt(p.position)} из ${PlayerActivity.fmt(p.duration)}"
         else if (p?.watched == true) "Просмотрено" else ""
+        if (com.kino.app.player.YouTube.isYoutube(r.uri)) return listOf("YouTube", pos).filter { it.isNotBlank() }.joinToString("  ·  ")
         val src = if (r.page.startsWith("http")) host(r.page) else if (r.uri.startsWith("/") || r.uri.startsWith("content:")) "Файл" else host(r.uri)
         return listOf(src, pos, com.kino.app.ui.Ago.ru(r.time)).filter { it.isNotBlank() }.joinToString("  ·  ")
     }

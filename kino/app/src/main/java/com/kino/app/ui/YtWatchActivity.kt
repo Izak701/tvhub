@@ -240,7 +240,8 @@ class YtWatchActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        embed?.let { if (isFinishing) stopEmbed() else it.pause() }
+        // в фоне звук идёт дальше (как у нашего плеера), если не выключено «Воспроизведение в фоне»
+        embed?.let { if (isFinishing) stopEmbed() else if (!prefs().getBoolean("bg", true)) it.pause() }
         orient.disable()
         ui.removeCallbacksAndMessages(null)
         countdown = null
@@ -470,12 +471,13 @@ class YtWatchActivity : AppCompatActivity() {
         e.cb = object : com.kino.app.player.YtEmbed.Callback {
             override fun onTick() { paintPlay(); tick() }
             override fun onEnded() {
-                val s = svc
+                val s = svc ?: PlaybackService.instance   // в фоне экран отвязан — очередь у службы
                 if (s != null && s.index < s.items.lastIndex && autoplay()) s.playIndex(s.index + 1) else ended()
             }
             override fun onFailed(code: Int) { toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true) }
         }
         e.load(id); svc?.rate?.let { if (it != 1f) e.setRate(it) }
+        svc?.attachExt(e)   // наушники, шторка, экран блокировки, история — через плеер YouTube
         showControls()
     }
 

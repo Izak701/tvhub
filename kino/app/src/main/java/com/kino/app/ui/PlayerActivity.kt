@@ -277,7 +277,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onStop() {
         super.onStop()
-        embed?.let { if (isFinishing) stopEmbed() else it.pause() }
+        embed?.let { if (isFinishing) stopEmbed() else if (!prefs().getBoolean("bg", true)) it.pause() }
         handler.removeCallbacksAndMessages(null)
         svc?.let { s ->
             if (s.listener === this) s.listener = null   // экран просмотра мог уже подключиться
@@ -1437,12 +1437,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 }
             }
             override fun onEnded() {
-                val s = svc
+                val s = svc ?: com.kino.app.player.PlaybackService.instance   // в фоне экран отвязан — очередь у службы
                 if (s != null && s.index < s.items.lastIndex) s.playIndex(s.index + 1) else onYoutubeEnded()
             }
             override fun onFailed(code: Int) { info("Плеер YouTube: ошибка $code — открываю сайт"); onNeedWeb(url, true) }
         }
         e.load(id); svc?.rate?.let { if (it != 1f) e.setRate(it) }
+        svc?.attachExt(e)   // наушники, шторка, экран блокировки, история — через плеер YouTube
         setControls(true)
     }
 

@@ -100,6 +100,7 @@ class TvMainActivity : AppCompatActivity() {
         }
         com.kino.app.data.News.load(this) { if (!isFinishing) home.refresh() }
         com.kino.app.data.Accounts.load(this) { if (!isFinishing) home.refresh() }
+        com.kino.app.data.YtContinue.load(this) { if (!isFinishing) home.refresh() }
         home.refresh()
         home.focusFirst()
         showWelcome()
@@ -112,6 +113,7 @@ class TvMainActivity : AppCompatActivity() {
         super.onResume()
         home.refresh()
         com.kino.app.data.Accounts.load(this) { if (!isFinishing) home.refresh() }
+        com.kino.app.data.YtContinue.load(this) { if (!isFinishing) home.refresh() }
         com.kino.app.data.Sync.onChanged = { if (!isFinishing) home.refresh() }
         com.kino.app.data.Sync.consumePending(this)
         com.kino.app.data.Sync.autoSync()

@@ -94,6 +94,7 @@ class HomeFragment : Fragment(), Refreshable {
         home = hv
         com.kino.app.data.News.load(c) { if (isAdded) refresh() }
         com.kino.app.data.Accounts.load(c) { if (isAdded) refresh() }
+        com.kino.app.data.YtContinue.load(c) { if (isAdded) refresh() }
         refresh()
         return hv
     }
@@ -101,6 +102,7 @@ class HomeFragment : Fragment(), Refreshable {
     override fun onResume() {
         super.onResume(); refresh()
         com.kino.app.data.Accounts.load(requireContext()) { if (isAdded) refresh() }
+        com.kino.app.data.YtContinue.load(requireContext()) { if (isAdded) refresh() }
     }
 
     override fun refresh() {
