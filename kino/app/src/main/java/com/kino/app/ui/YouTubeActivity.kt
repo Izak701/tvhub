@@ -434,6 +434,9 @@ class YouTubeActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         adapter.notifyDataSetChanged() // отметки «досмотрено»
+        // нижнее меню на странице канала: Главная / Shorts / Вы
+        YtChannelActivity.navTo?.let { n -> YtChannelActivity.navTo = null
+            when (n) { "shorts" -> openShortsFeed(); "you" -> showYou(); else -> { channel = null; query = null; show(Tab.HOME) } } }
         if (vk) {   // вернулись со входа в ВК — показать раздел заново
             if (vkWasIn != Vk.signedIn()) { vkWasIn = Vk.signedIn(); if (channel == null && query == null) show(tab, fresh = true) }
             return
@@ -874,6 +877,12 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     private fun openChannel(c: YouTube.Chan) {
+        // телефон/планшет: канал — отдельный экран, как в приложении YouTube (ТВ — пока здесь)
+        if (!tv && !vk && !isPl(c) && c.url.contains("youtube.com", true)) {
+            YtChannelActivity.open(this, c.url)
+            if (cells.isEmpty() && intent.getStringExtra("channel") == c.url) finish()   // открыли только ради канала
+            return
+        }
         stash()
         channel = c
         sectionTitle.visibility = View.GONE

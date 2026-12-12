@@ -37,6 +37,9 @@ object YtAccount {
     private fun call(endpoint: String, body: JSONObject): JSONObject =
         call(endpoint, body, auth() ?: throw IllegalStateException("Войдите в YouTube во встроенном браузере Kino"))
 
+    /** Запрос к YouTube: со входом, если вошли, иначе — как гость (каналы, поиск, похожие работают и так). */
+    internal fun api(endpoint: String, body: JSONObject): JSONObject = call(endpoint, body, auth())
+
     /** Страница ленты: ролики + метка «показать ещё» (null — дальше нет). */
     class Page(val items: List<YouTube.Vid>, val next: String?)
 
@@ -55,7 +58,7 @@ object YtAccount {
         return Page(videos(r), token(r))
     }
 
-    private fun token(o: Any?): String? {
+    internal fun token(o: Any?): String? {
         var t: String? = null
         walk(o) { k, x ->
             if (k == "continuationItemRenderer") x.optJSONObject("continuationEndpoint")?.optJSONObject("continuationCommand")
@@ -226,7 +229,7 @@ object YtAccount {
 
     // ---------- разбор ответа сайта (две разметки: старая videoRenderer и новая lockupViewModel) ----------
 
-    private fun videos(root: JSONObject): List<YouTube.Vid> {
+    internal fun videos(root: JSONObject): List<YouTube.Vid> {
         val out = LinkedHashMap<String, YouTube.Vid>()
         walk(root) { k, o ->
             when (k) {
@@ -354,7 +357,7 @@ object YtAccount {
         return emptyList()
     }
 
-    private fun postsOf(root: JSONObject): List<Post> {
+    internal fun postsOf(root: JSONObject): List<Post> {
         val out = ArrayList<Post>()
         val seen = HashSet<String>()
         walk(root) { k, o ->
@@ -383,28 +386,28 @@ object YtAccount {
     }
 
     /** Обойти весь JSON: для каждого объекта — (ключ, объект). */
-    private fun walk(o: Any?, key: String = "", f: (String, JSONObject) -> Unit) {
+    internal fun walk(o: Any?, key: String = "", f: (String, JSONObject) -> Unit) {
         when (o) {
             is JSONObject -> { f(key, o); for (k in o.keys()) walk(o.opt(k), k, f) }
             is JSONArray -> for (i in 0 until o.length()) walk(o.opt(i), key, f)
         }
     }
 
-    private fun text(o: JSONObject?): String {
+    internal fun text(o: JSONObject?): String {
         if (o == null) return ""
         o.optString("simpleText").takeIf { it.isNotBlank() }?.let { return it }
         val runs = o.optJSONArray("runs") ?: return ""
         return (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text").orEmpty() }
     }
 
-    private fun thumb(o: JSONObject): String? {
+    internal fun thumb(o: JSONObject): String? {
         val a = o.optJSONArray("thumbnails") ?: return null
         return a.optJSONObject(a.length() - 1)?.optString("url")
     }
 
-    private fun fix(u: String) = if (u.startsWith("//")) "https:$u" else u
+    internal fun fix(u: String) = if (u.startsWith("//")) "https:$u" else u
 
-    private fun dur(t: String): Long {
+    internal fun dur(t: String): Long {
         val p = t.trim().split(':').mapNotNull { it.toLongOrNull() }
         if (p.isEmpty() || p.size != t.trim().split(':').size) return -1
         return p.fold(0L) { acc, v -> acc * 60 + v }
