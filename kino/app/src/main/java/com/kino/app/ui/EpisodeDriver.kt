@@ -495,16 +495,17 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 val f = org.json.JSONObject.quote(ep.frame)
                 fun post(kind: String, i: Int) = web?.evaluateJavascript("(function(){var d={kino:'$kind',i:$i,frame:$f};" +
                     "document.querySelectorAll('iframe').forEach(function(x){try{x.contentWindow.postMessage(d,'*')}catch(e){}});})()", null)
-                if (ep.season >= 0) { post("season", ep.season); h.postDelayed({ post("ep", ep.index); h.postDelayed(arm, 150) }, 1300) }
-                else { post("ep", ep.index); h.postDelayed(arm, 150) }
+                if (ep.season >= 0) { post("season", ep.season); h.postDelayed({ arm(); post("ep", ep.index) }, 1300) }
+                else { arm(); post("ep", ep.index) }
                 h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 3000)
             } else if (ep.href.isBlank()) {
                 // серия из другого сезона: сначала открыть вкладку сезона, потом нажать серию
+                arm()   // нажатие ниже — ответом будет поток, пришедший с этого момента
                 web?.evaluateJavascript("(function(){var e=document.querySelector('[data-kino-ep=\"${ep.index}\"]');if(!e)return 'no';" +
                     "var s=${ep.season}>=0?document.querySelector('[data-kino-season=\"${ep.season}\"]'):null;" +
                     "function go(){try{e.scrollIntoView({block:'center'});}catch(x){} e.click();}" +
                     "if(s && (e.offsetParent===null || !/active|current|selected/.test((s.className||'')+''))){try{s.click();}catch(x){} setTimeout(go,1300);return 'season';} else go();" +
-                    "return 'ok';})()") { res -> h.postDelayed(arm, if (res?.contains("season") == true) 1450L else 150L) }
+                    "return 'ok';})()") { res -> if (res?.contains("season") == true) { waiting = null; h.postDelayed(arm, 1200) } }
                 h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 2500)
             } else {
                 arm()   // своя страница у серии — её поток и есть ответ
