@@ -43,9 +43,12 @@ object YouTube {
             StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key)
         } catch (e: Exception) {
             // «Подтвердите, что вы не робот» — с вашим входом в YouTube (куки браузера Kino) обычно пускает
-            val bot = e.javaClass.simpleName.contains("SignInConfirmNotBot") || (e.message ?: "").contains("not a bot", true)
-            if (!bot || !YtAccount.signedIn()) throw e
-            android.util.Log.w("KinoYT", "bot check — retry with account cookies")
+            // «Видео недоступно» (UNPLAYABLE) — часть роликов YouTube отдаёт только вошедшему: официальное приложение их играет
+            val n = e.javaClass.simpleName; val m = e.message ?: ""
+            val bot = n.contains("SignInConfirmNotBot") || m.contains("not a bot", true)
+            val na = n.contains("ContentNotAvailable") || m.contains("UNPLAYABLE") || m.contains("LOGIN_REQUIRED")
+            if (!(bot || na) || !YtAccount.signedIn()) throw e
+            android.util.Log.w("KinoYT", "$n — retry with account cookies")
             withAccount.set(true)
             try { StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key) } finally { withAccount.set(false) }
         }
