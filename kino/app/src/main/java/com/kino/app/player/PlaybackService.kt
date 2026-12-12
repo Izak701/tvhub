@@ -279,6 +279,13 @@ class PlaybackService : Service() {
                         }
                         if (err != null && YouTube.isYoutube(it.uri)) {
                             android.util.Log.e("KinoYT", "resolve failed", err)
+                            // «This video is not available» — обычно ролик «для детей»: YouTube не отдаёт его сторонним плеерам,
+                            // а на сайте он идёт. Сразу открываем сайт YouTube вместо окна с ошибкой.
+                            val na = err.javaClass.simpleName.contains("ContentNotAvailable") || (err.message ?: "").contains("UNPLAYABLE")
+                            if (na && listener != null) {
+                                listener?.onInfo("YouTube не отдаёт этот ролик плееру — открываю на сайте YouTube")
+                                listener?.onNeedWeb(it.uri, stay = true); return@post
+                            }
                             lastResolveError = YouTube.explain(err)
                             listener?.onError("YouTube: ${lastResolveError}"); return@post
                         }

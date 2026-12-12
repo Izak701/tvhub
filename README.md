@@ -22,7 +22,7 @@
 | | Приложение | Версия | Для чего | Скачать |
 |:-:|---|:-:|---|:-:|
 | <img src="docs/img/launcher.png" width="56"> | **Лаунчер**<br><sub>`com.example.tvlauncher`</sub> | 14.29 | Главный экран в стиле Android TV: строки приложений, обои, IPTV, заставки, кнопки пульта под себя, голосовой поиск, детский замок | [Launcher.apk](https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk) |
-| <img src="docs/img/kino.png" width="56"> | **Kino**<br><sub>`com.kino.app`</sub> | 4.07 | Плеер почти любых форматов и каталог фильмов для телефона и ТВ: свой YouTube без рекламы, браузер без рекламы, серии, субтитры, озвучка, загрузки, синхронизация | [Kino.apk](https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk)<br><sub>[телефон](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm64.apk) · [ТВ‑приставка](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm32.apk)</sub> |
+| <img src="docs/img/kino.png" width="56"> | **Kino**<br><sub>`com.kino.app`</sub> | 4.08 | Плеер почти любых форматов и каталог фильмов для телефона и ТВ: свой YouTube без рекламы, браузер без рекламы, серии, субтитры, озвучка, загрузки, синхронизация | [Kino.apk](https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk)<br><sub>[телефон](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm64.apk) · [ТВ‑приставка](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm32.apk)</sub> |
 | <img src="docs/img/pult.png" width="56"> | **Пульт**<br><sub>`com.example.pult`</sub> | 3.15 | Телефон как пульт: трекпад, клавиатура, голосовые команды, «открыть скопированное» на ТВ, показ экрана в обе стороны, управление компьютером | [Pult.apk](https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk) |
 | <img src="docs/img/peredacha.png" width="56"> | **Передача**<br><sub>`com.example.peredacha`</sub> | 3.12 | Файлы, текст и ссылки между устройствами по Wi‑Fi и Bluetooth, даже без роутера; докачка после обрыва | [Peredacha.apk](https://github.com/Izak701/tvhub/releases/latest/download/Peredacha.apk) |
 | <img src="docs/img/spectrum.png" width="56"> | **Спектр**<br><sub>`com.example.spectrum`</sub> | 1.11 | Визуализатор звука: 8 эффектов, свои стили, заставка для лаунчера, управление светодиодной лентой ESP32 | [Spectrum.apk](https://github.com/Izak701/tvhub/releases/latest/download/Spectrum.apk) |
@@ -178,7 +178,7 @@ python3 pult_pc.py
 
 ```json
 {"apps":[
- {"pkg":"com.kino.app","code":110,"name":"4.07","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","sha256":"…","notes":"Что нового"}
+ {"pkg":"com.kino.app","code":111,"name":"4.08","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","sha256":"…","notes":"Что нового"}
 ]}
 ```
 
