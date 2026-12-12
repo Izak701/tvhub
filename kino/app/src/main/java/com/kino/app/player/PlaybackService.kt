@@ -59,6 +59,8 @@ class PlaybackService : Service() {
         fun onClosed()
         /** ссылка — страница, видео достаётся только через браузер; stay — смотреть на сайте, не возвращаться в плеер */
         fun onNeedWeb(url: String, stay: Boolean = false) {}
+        /** ролик YouTube не отдаётся нашему плееру — играть его плеером YouTube с нашими кнопками (YtSiteActivity) */
+        fun onNeedYtSite(url: String) { onNeedWeb(url, true) }
         /** режим «Спрашивать качество»: найдено несколько вариантов */
         fun onAskQuality() {}
         /** короткое сообщение поверх видео */
@@ -283,8 +285,7 @@ class PlaybackService : Service() {
                             // а на сайте он идёт. Сразу открываем сайт YouTube вместо окна с ошибкой.
                             val na = err.javaClass.simpleName.contains("ContentNotAvailable") || (err.message ?: "").contains("UNPLAYABLE")
                             if (na && listener != null) {
-                                listener?.onInfo("YouTube не отдаёт этот ролик плееру — открываю на сайте YouTube")
-                                listener?.onNeedWeb(it.uri, stay = true); return@post
+                                listener?.onNeedYtSite(it.uri); return@post
                             }
                             lastResolveError = YouTube.explain(err)
                             listener?.onError("YouTube: ${lastResolveError}"); return@post

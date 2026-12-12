@@ -197,6 +197,9 @@
         </provider>
 
         <activity
+            android:name=".ui.YtSiteActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation" />
+        <activity
             android:name=".ui.WebPlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation"
             android:windowSoftInputMode="adjustResize" />

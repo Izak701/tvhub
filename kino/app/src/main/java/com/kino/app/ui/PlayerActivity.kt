@@ -1411,6 +1411,14 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return true
     }
 
+    override fun onNeedYtSite(url: String) {
+        val s = svc; val items = s?.items?.toList().orEmpty(); val i = s?.index ?: 0
+        s?.close()
+        if (items.isEmpty()) YtSiteActivity.open(this, listOf(url), listOf(""), 0, null)
+        else YtSiteActivity.open(this, items.map { it.uri }, items.map { it.name }, i, YtWatchActivity.listTitle)
+        finish()
+    }
+
     override fun onNeedWeb(url: String, stay: Boolean) {
         val ref = svc?.referer.orEmpty()
         svc?.close()
