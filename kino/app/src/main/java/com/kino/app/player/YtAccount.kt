@@ -55,8 +55,12 @@ object YtAccount {
     /** Рекомендации аккаунта постранично — как бесконечная лента на YouTube. */
     fun homePage(cont: String?): Page {
         val r = call("browse", if (cont == null) JSONObject().put("browseId", "FEwhat_to_watch") else JSONObject().put("continuation", cont))
+        // записи сообщества, которые YouTube сам кладёт на «Главную»
+        runCatching { postsOf(r) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { homePosts = (it + homePosts).distinctBy { p -> p.channelUrl + p.text.take(60) }.take(40) }
         return Page(videos(r), token(r))
     }
+
+    @Volatile var homePosts: List<Post> = emptyList()
 
     internal fun token(o: Any?): String? {
         var t: String? = null

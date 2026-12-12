@@ -71,6 +71,8 @@ class YouTubeActivity : AppCompatActivity() {
         data class R(val title: String, val allId: String, val items: List<RItem>) : Cell()
         /** «Вы → Библиотека»: строка с большой обложкой слева */
         data class L(val item: RItem) : Cell()
+        /** «Сообщество» на Главной (телефон/планшет): полка записей каналов вбок, как в YouTube */
+        data class Q(val posts: List<YtAccount.Post>) : Cell()
     }
     private class RItem(val title: String, val sub: String, val thumb: String?, val click: () -> Unit)
 
@@ -626,6 +628,7 @@ class YouTubeActivity : AppCompatActivity() {
                 fun uniq(l: List<YouTube.Vid>) = l.filter { Repo.bare(it.url) !in hidden && it.channelUrl !in hidden && shown.add(Repo.bare(it.url)) }.map { Cell.V(it) }
                 var cont: String? = null
                 var seedIdx = 0
+                var pages = 0
                 val next: () -> List<Cell> = {
                     var out: List<Cell> = emptyList()
                     // вошли в аккаунт — следующая страница ваших рекомендаций
@@ -643,6 +646,8 @@ class YouTubeActivity : AppCompatActivity() {
                         seedIdx += 3
                         out = out + uniq(got.shuffled())
                     }
+                    // раз в несколько роликов — снова полка «Сообщество», с другими записями
+                    if (!tv && out.size >= 6 && ++pages % 2 == 0) nextShelfPosts().takeIf { it.isNotEmpty() }?.let { ps -> out = out.take(5) + Cell.Q(ps) + out.drop(5) }
                     out
                 }
                 load(emptyText = "Пока нечего показать — подпишитесь на каналы или посмотрите пару роликов", more = next) {
@@ -661,6 +666,7 @@ class YouTubeActivity : AppCompatActivity() {
                     }
                     val l = freshFirst(base.ifEmpty { forYou() })
                     markHomeSeen(l)
+                    if (!tv) addCommunityShelf(l, token)
                     uniq(l)
                 }
             }
@@ -1356,14 +1362,14 @@ class YouTubeActivity : AppCompatActivity() {
 
     private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         override fun getItemCount() = cells.size
-        override fun getItemViewType(p: Int) = when (cells[p]) { is Cell.V -> 0; is Cell.C -> if (isPl((cells[p] as Cell.C).c)) 8 else 1; is Cell.A -> 2; is Cell.H -> 3; is Cell.P -> 4; is Cell.S -> 5; is Cell.R -> 6; is Cell.L -> 7 }
+        override fun getItemViewType(p: Int) = when (cells[p]) { is Cell.V -> 0; is Cell.C -> if (isPl((cells[p] as Cell.C).c)) 8 else 1; is Cell.A -> 2; is Cell.H -> 3; is Cell.P -> 4; is Cell.S -> 5; is Cell.R -> 6; is Cell.L -> 7; is Cell.Q -> 9 }
 
         override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder = when (type) {
             0 -> VideoHolder(parent.context)
             1 -> ChanHolder(parent.context)
             8 -> PlHolder(parent.context)
             4 -> PostHolder(parent.context)
-            5, 6, 7 -> object : RecyclerView.ViewHolder(FrameLayout(parent.context).apply { layoutParams = RecyclerView.LayoutParams(-1, -2) }) {}
+            5, 6, 7, 9 -> object : RecyclerView.ViewHolder(FrameLayout(parent.context).apply { layoutParams = RecyclerView.LayoutParams(-1, -2) }) {}
             3 -> object : RecyclerView.ViewHolder(TextView(parent.context).apply {
                 setTextColor(0xCCFFFFFF.toInt()); textSize = if (tv) 17f else 15f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(px(if (phoneOneCol) 16f else 6f), px(14f), 0, px(6f))
@@ -1381,6 +1387,7 @@ class YouTubeActivity : AppCompatActivity() {
                 is Cell.S -> (h.itemView as FrameLayout).let { f -> f.removeAllViews(); f.addView(chanStrip(c.chans)) }
                 is Cell.R -> (h.itemView as FrameLayout).let { f -> f.removeAllViews(); f.addView(shelf(c)) }
                 is Cell.L -> (h.itemView as FrameLayout).let { f -> f.removeAllViews(); f.addView(libRow(c.item)) }
+                is Cell.Q -> (h.itemView as FrameLayout).let { f -> f.removeAllViews(); f.addView(postShelf(c.posts)) }
             }
         }
     }
@@ -1458,16 +1465,112 @@ class YouTubeActivity : AppCompatActivity() {
 
     /** «Сообщество»: записи каналов из ваших подписок (и канала, если он открыт). */
     private fun communityCells(): List<Cell> {
-        val subs = YtStore.subs(this).take(20)
-        if (subs.isEmpty()) return listOf(Cell.H("Подпишитесь на каналы — здесь появятся их записи"))
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
-        val posts = try {
-            subs.map { ch -> pool.submit<List<YtAccount.Post>> {
-                val id = YtAccount.channelId(ch.url) ?: return@submit emptyList()
-                YtAccount.channelPosts(id).take(4).map { if (it.avatar == null) it.copy(avatar = ch.avatar) else it }
-            } }.flatMap { f -> runCatching { f.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
-        } finally { pool.shutdownNow() }
-        return posts.sortedBy { ageMinutes(it.time) }.map { Cell.P(it) }
+        // как в YouTube: записи каналов из подписок и похожих (из ваших рекомендаций), свежие сверху
+        val posts = com.kino.app.player.YtCommunity.feed(this, force = communityFresh)
+        communityFresh = false
+        if (posts.isEmpty()) return listOf(Cell.H(if (YtStore.subs(this).isEmpty()) "Подпишитесь на каналы или посмотрите пару роликов — здесь появятся записи сообщества" else "Записей сообщества пока нет"))
+        // открыли с полки на Главной — нажатая запись первой
+        val first = communityFirst; communityFirst = null
+        val l = if (first != null) listOf(first) + posts.filter { it !== first } else posts
+        return l.map { Cell.P(it) }
+    }
+    private var communityFresh = false
+    private var communityFirst: YtAccount.Post? = null
+    private var postShelfIdx = 0
+
+    /** Каналы из рекомендаций → «похожие» записи; записи грузятся в фоне и встают полкой после 5-го ролика. */
+    private fun addCommunityShelf(l: List<YouTube.Vid>, tk: Int) {
+        com.kino.app.player.YtCommunity.recChannels = l.filter { it.channelUrl.isNotBlank() }.map { YouTube.Chan(it.channelUrl, it.channel, it.avatar) }.distinctBy { it.url }
+        Thread {
+            runCatching { com.kino.app.player.YtCommunity.feed(this) }
+            ui.post {
+                if (isFinishing || tk != token || tab != Tab.HOME || cells.any { it is Cell.Q }) return@post
+                val ps = nextShelfPosts().takeIf { it.isNotEmpty() } ?: return@post
+                val i = cells.withIndex().filter { it.value is Cell.V }.getOrNull(5)?.index ?: return@post
+                cells = cells.toMutableList().apply { add(i, Cell.Q(ps)) }
+                adapter.notifyItemInserted(i)
+            }
+        }.start()
+    }
+
+    /** следующие записи для полки на Главной (по кругу) */
+    private fun nextShelfPosts(): List<YtAccount.Post> {
+        val all = com.kino.app.player.YtCommunity.cached()
+        if (all.size < 2) return emptyList()
+        val n = minOf(8, all.size)
+        val out = (0 until n).map { all[(postShelfIdx + it) % all.size] }
+        postShelfIdx = (postShelfIdx + n) % all.size
+        return out
+    }
+
+    /** Полка «Сообщество» на Главной: заголовок с «Все ›» и карточки записей вбок. */
+    private fun postShelf(posts: List<YtAccount.Post>): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(10f), 0, px(18f)) }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16f), px(4f), px(8f), px(10f)); isClickable = true
+            setOnClickListener { openCommunity(null) } }
+        head.addView(ImageView(this).apply { setImageResource(R.drawable.ic_comment); setColorFilter(Color.WHITE) }, LinearLayout.LayoutParams(px(24f), px(24f)).apply { marginEnd = px(10f) })
+        head.addView(TextView(this).apply { text = "Сообщество"; setTextColor(Color.WHITE); textSize = 20f; typeface = android.graphics.Typeface.DEFAULT_BOLD },
+            LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(TextView(this).apply { text = "Все"; setTextColor(Color.WHITE); textSize = 14f; setPadding(px(14f), px(6f), px(14f), px(6f))
+            background = GradientDrawable().apply { setStroke(px(1f), 0x55FFFFFF); cornerRadius = px(16f).toFloat() } })
+        box.addView(head)
+        val sw = resources.displayMetrics.widthPixels
+        val w = if (phoneOneCol) (sw * 0.86f).toInt() else minOf(px(380f), (sw * 0.45f).toInt())
+        val rv = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@YouTubeActivity, RecyclerView.HORIZONTAL, false)
+            clipToPadding = false; setPadding(px(12f), 0, px(12f), 0); isNestedScrollingEnabled = false
+            androidx.recyclerview.widget.PagerSnapHelper().attachToRecyclerView(this)
+        }
+        rv.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun getItemCount() = posts.size
+            override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(FrameLayout(p.context)) {}
+            override fun onBindViewHolder(h: RecyclerView.ViewHolder, i: Int) {
+                val f = h.itemView as FrameLayout; f.removeAllViews()
+                f.layoutParams = RecyclerView.LayoutParams(w, -1).apply { setMargins(px(4f), 0, px(4f), 0) }
+                f.addView(postCard(posts[i]), FrameLayout.LayoutParams(-1, -1))
+            }
+        }
+        box.addView(rv, LinearLayout.LayoutParams(-1, px(236f)))
+        return box
+    }
+
+    /** Карточка записи в полке: канал и время, текст, картинка справа, 👍 и 💬 — как в YouTube. */
+    private fun postCard(p: YtAccount.Post): View {
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(14f), px(12f), px(14f), px(10f)); isClickable = true
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),
+                GradientDrawable().apply { setColor(0xFF1F1F1F.toInt()); cornerRadius = px(14f).toFloat(); setStroke(px(1f), 0x22FFFFFF) }, null)
+            setOnClickListener { openCommunity(p) } }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val av = ImageView(this).apply { clipToOutline = true; outlineProvider = round(); scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
+        ImageLoader.load(av, p.avatar)
+        head.addView(av, LinearLayout.LayoutParams(px(30f), px(30f)).apply { marginEnd = px(8f) })
+        head.addView(TextView(this).apply { text = p.channel.ifBlank { "Канал" }; setTextColor(Color.WHITE); textSize = 13.5f; typeface = android.graphics.Typeface.DEFAULT_BOLD; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-2, -2).apply { weight = 0f })
+        head.addView(TextView(this).apply { text = "  ·  " + p.time; setTextColor(0xFFAAAAAA.toInt()); textSize = 12.5f; maxLines = 1 })
+        val toCh = p.channelUrl.takeIf { it.isNotBlank() }?.let { u -> View.OnClickListener { openChannel(YouTube.Chan(u, p.channel, p.avatar)) } }
+        av.setOnClickListener(toCh)
+        card.addView(head)
+        val body = LinearLayout(this).apply { setPadding(0, px(10f), 0, 0) }
+        val pic = p.images.firstOrNull() ?: p.videoUrl?.let { thumbOf(it) }
+        body.addView(TextView(this).apply {
+            text = p.text.ifBlank { p.videoTitle ?: if (p.poll.isNotEmpty()) "Опрос: " + p.poll.joinToString(" / ") else "" }
+            setTextColor(Color.WHITE); textSize = 14.5f; maxLines = if (pic != null) 6 else 7; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.08f)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (pic != null) {
+            val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = rounded(10f); setBackgroundColor(0x22FFFFFF) }
+            ImageLoader.load(img, pic)
+            if (p.images.isNotEmpty()) { img.setOnClickListener { ImageSave.viewer(this, p.images, 0) }; img.setOnLongClickListener { ImageSave.menu(this, p.images[0]); true } }
+            body.addView(img, LinearLayout.LayoutParams(px(96f), px(96f)).apply { marginStart = px(12f) })
+        }
+        card.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        card.addView(TextView(this).apply { text = "👍  ${p.likes.ifBlank { "" }}        👎        💬"; setTextColor(0xFFDDDDDD.toInt()); textSize = 13f; setPadding(0, px(6f), 0, 0) })
+        return card
+    }
+
+    /** Полная лента «Сообщества» (нажатая запись — первой). */
+    private fun openCommunity(first: YtAccount.Post?) {
+        communityFirst = first
+        show(Tab.COMMUNITY, fresh = true)
     }
 
     /** «3 дня назад» → минуты (для порядка «сначала новые»). */
