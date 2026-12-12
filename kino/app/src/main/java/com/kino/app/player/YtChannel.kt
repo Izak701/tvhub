@@ -63,7 +63,6 @@ object YtChannel {
     // ---------------- разбор ----------------
 
     private fun content(o: JSONObject?): String = o?.optString("content").orEmpty()
-    @Volatile private var loggedShort = false
 
     private fun src(o: Any?): String? {
         var best: String? = null; var bw = -1
@@ -202,12 +201,14 @@ object YtChannel {
                         val ov = x.optJSONObject("overlayMetadata")
                         val title = content(ov?.optJSONObject("primaryText")).ifBlank { YtAccount.text(x.optJSONObject("headline")) }
                         // просмотры: «574 тыс. просмотров»; если отдельной строки нет — из подписи для озвучки («…, 574 тысячи просмотров»)
-                        val views = content(ov?.optJSONObject("secondaryText")).ifBlank { YtAccount.text(x.optJSONObject("viewCountText")) }
+                        var second = ""
+                        ov?.optJSONObject("secondRow")?.optJSONArray("metadataParts")?.let { ps ->
+                            second = (0 until ps.length()).mapNotNull { content(ps.optJSONObject(it)?.optJSONObject("text")).takeIf { t -> t.isNotBlank() } }.joinToString(" · ") }
+                        val views = second.ifBlank { content(ov?.optJSONObject("secondaryText")) }.ifBlank { YtAccount.text(x.optJSONObject("viewCountText")) }
                             .ifBlank { x.optString("accessibilityText").substringAfterLast(", ", "").removeSuffix("\"").trim()
                                 .replace(Regex("тысяч[аи]?"), "тыс.").replace(Regex("миллион(а|ов)?"), "млн").replace(Regex("миллиард(а|ов)?"), "млрд") }
-                        if (!loggedShort) { loggedShort = true; android.util.Log.i("KinoYT", "short keys: " + x.keys().asSequence().toList() + " ov=" + ov?.toString()?.take(400) + " th=" + x.optJSONObject("thumbnail")?.toString()?.take(300)) }
                         // обложка — сама картинка Shorts (oar2), а не первый кадр из onTap
-                        val th = x.optJSONObject("thumbnail")?.let { t -> src(JSONObject().put("t", t)) }
+                        val th = (x.optJSONObject("thumbnailViewModel") ?: x.optJSONObject("thumbnail"))?.let { t -> src(JSONObject().put("t", t)) }
                         into(Item.Short(id, title, views, th ?: "https://i.ytimg.com/vi/$id/oar2.jpg"), "s$id")
                     }
                     "lockupViewModel" -> if (x.optString("contentType") == "LOCKUP_CONTENT_TYPE_PLAYLIST" || x.optString("contentType") == "LOCKUP_CONTENT_TYPE_PODCAST") {
