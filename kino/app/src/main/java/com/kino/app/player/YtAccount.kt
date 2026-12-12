@@ -381,10 +381,6 @@ object YtAccount {
             val r = runCatching { call("browse", JSONObject().put("browseId", channelId).put("params", p), auth()) }.getOrNull() ?: continue
             val l = postsOf(r)
             if (l.isNotEmpty()) return l
-            // для отладки: какие разметки пришли вместо записей
-            val keys = HashSet<String>()
-            walk(r) { k, _ -> if (k.contains("ost", true) || k.contains("ackstage", true) || k.endsWith("ViewModel")) keys += k }
-            android.util.Log.i("KinoYT", "posts $channelId params=$p → 0; keys=${keys.take(25)}")
         }
         return emptyList()
     }
