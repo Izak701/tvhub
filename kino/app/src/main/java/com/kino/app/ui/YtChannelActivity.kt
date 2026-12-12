@@ -657,26 +657,26 @@ class YtChannelActivity : AppCompatActivity() {
             override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(FrameLayout(p.context)) {}
             override fun onBindViewHolder(h: RecyclerView.ViewHolder, i: Int) {
                 val f = h.itemView as FrameLayout; f.removeAllViews()
-                val it = s.items[i]
-                val v: View = when (it) {
+                val item = s.items[i]
+                val v: View = when (item) {
                     is Item.Video -> {
                         val w = px(if (wide) 300f else 276f)
-                        LinearLayout(this@YtChannelActivity).apply { orientation = LinearLayout.VERTICAL; isClickable = true; setOnClickListener { play(it.v, vids) }
-                            addView(thumbBox(it.v.thumb, durText(it.v.duration), it.v.progress, 12f), LinearLayout.LayoutParams(w, w * 9 / 16))
+                        LinearLayout(this@YtChannelActivity).apply { orientation = LinearLayout.VERTICAL; isClickable = true; setOnClickListener { play(item.v, vids) }
+                            addView(thumbBox(item.v.thumb, durText(item.v.duration), item.v.progress, 12f), LinearLayout.LayoutParams(w, w * 9 / 16))
                             val r = LinearLayout(this@YtChannelActivity)
                             val c = LinearLayout(this@YtChannelActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(10f), 0, 0) }
-                            c.addView(tv(it.v.title, 14.5f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-                            c.addView(tv(listOf(it.v.channel, compact(it.v.dateText)).filter { s -> s.isNotBlank() }.joinToString(" · "), 12f, GRAY).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                            c.addView(tv(item.v.title, 14.5f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                            c.addView(tv(listOf(item.v.channel, compact(item.v.dateText)).filter { s -> s.isNotBlank() }.joinToString(" · "), 12f, GRAY).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
                             r.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
-                            r.addView(dots { videoMenu(it.v) }, LinearLayout.LayoutParams(px(32f), px(36f)))
+                            r.addView(dots { videoMenu(item.v) }, LinearLayout.LayoutParams(px(32f), px(36f)))
                             addView(r, LinearLayout.LayoutParams(w, -2))
                         }
                     }
-                    is Item.Short -> shortTile(it, s.items.filterIsInstance<Item.Short>()).apply { clipToOutline = true; outlineProvider = round(px(8f).toFloat()) }
-                    is Item.Playlist -> LinearLayout(this@YtChannelActivity).apply { orientation = LinearLayout.VERTICAL; isClickable = true; setOnClickListener { openPlaylist(it) }
+                    is Item.Short -> shortTile(item, s.items.filterIsInstance<Item.Short>()).apply { clipToOutline = true; outlineProvider = round(px(8f).toFloat()) }
+                    is Item.Playlist -> LinearLayout(this@YtChannelActivity).apply { orientation = LinearLayout.VERTICAL; isClickable = true; setOnClickListener { openPlaylist(item) }
                         val w = px(220f)
-                        addView(thumbBox(it.thumb, it.count, -1, 12f), LinearLayout.LayoutParams(w, w * 9 / 16))
-                        addView(tv(it.title, 14f, medium = true).apply { maxLines = 2; setPadding(0, px(8f), 0, 0) }, LinearLayout.LayoutParams(w, -2)) }
+                        addView(thumbBox(item.thumb, item.count, -1, 12f), LinearLayout.LayoutParams(w, w * 9 / 16))
+                        addView(tv(item.title, 14f, medium = true).apply { maxLines = 2; setPadding(0, px(8f), 0, 0) }, LinearLayout.LayoutParams(w, -2)) }
                     else -> View(this@YtChannelActivity)
                 }
                 val lp = if (shorts) FrameLayout.LayoutParams(px(if (wide) 180f else 160f), px(if (wide) 320f else 284f)) else FrameLayout.LayoutParams(-2, -2)
