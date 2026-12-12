@@ -198,9 +198,9 @@ class PlaybackService : Service() {
         AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
         session.isActive = false; session.release()
         mp.setEventListener(null)
-        runCatching { mp.stop() }
-        mp.release(); libVlc.release()
-        closePfd()
+        // stop/release у LibVLC может ждать сеть несколько секунд — не на главном потоке (было «зависание»)
+        val m = mp; val lib = libVlc; val p = pfd; pfd = null
+        vlcStopper.execute { runCatching { m.stop() }; runCatching { m.release() }; runCatching { lib.release() }; runCatching { p?.close() } }
         super.onDestroy()
     }
 
@@ -578,7 +578,11 @@ class PlaybackService : Service() {
         handler.removeCallbacks(saver)
         // после остановки плеер говорит «позиция 0» — дальше ничего не сохраняем, иначе место просмотра затрётся
         durationMs = 0L
-        runCatching { mp.stop() }
+        val m = mp
+        val med = runCatching { m.media }.getOrNull()
+        runCatching { m.pause() }
+        // в фоне; если за это время включили другое видео — его не трогаем
+        vlcStopper.execute { runCatching { if (m.media === med) m.stop() } }
         AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         foreground = false
@@ -890,6 +894,9 @@ class PlaybackService : Service() {
     private fun closePfd() { runCatching { pfd?.close() }; pfd = null }
 
     companion object {
+        /** Остановка плеера в фоне, по порядку (stop → release). */
+        private val vlcStopper = java.util.concurrent.Executors.newSingleThreadExecutor()
+
         /** Запущенная служба (для мини-плеера: играет ли что-то сейчас). */
         @Volatile var instance: PlaybackService? = null
 
