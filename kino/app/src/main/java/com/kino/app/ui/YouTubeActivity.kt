@@ -252,7 +252,7 @@ class YouTubeActivity : AppCompatActivity() {
             tabs.addView(railItem(R.drawable.ic_search, "Поиск") { search.requestFocus(); showKeyboard() })
             // на ТВ Shorts и «Сообщество» не нужны
             // «Смотреть позже» — в «Плейлистах», число в ряд и аккаунт — в ⚙ Настройках
-            for (t in (if (vk) VK_TABS else Tab.values().filter { it != Tab.SHORTS && it != Tab.COMMUNITY && it != Tab.LATER })) tabs.addView(railItem(t.icon, t.title) { show(t) }.also { railTabs += t to it })
+            for (t in (if (vk) VK_TABS else Tab.values().filter { it != Tab.SHORTS && it != Tab.COMMUNITY && it != Tab.LATER })) tabs.addView(railItem(t.icon, t.title) { if (!reselect(t)) show(t) }.also { railTabs += t to it })
             tabs.addView(railItem(R.drawable.ic_refresh, "Обновить") { refresh() })
             tabs.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f)) // настройки — внизу меню
             accountItem = railItem(R.drawable.ic_settings, "Настройки") { ytSettings() }
@@ -278,7 +278,7 @@ class YouTubeActivity : AppCompatActivity() {
             val ytIcons = mapOf(Tab.HOME to (R.drawable.ic_yt_home to R.drawable.ic_yt_home_outline),
                 Tab.SHORTS to (R.drawable.ic_shorts to R.drawable.ic_shorts), Tab.SUBS to (R.drawable.ic_yt_subs to R.drawable.ic_yt_subs_outline))
             for (t in if (vk) listOf(Tab.HOME) else listOf(Tab.HOME, Tab.SHORTS)) bottom(railItem(ytIcons.getValue(t).second, t.title) {
-                if (t == Tab.SHORTS) openShortsFeed() else show(t) }).also { it.tag = ytIcons[t]; railTabs += t to it }
+                if (t == Tab.SHORTS) openShortsFeed() else if (!reselect(t)) show(t) }).also { it.tag = ytIcons[t]; railTabs += t to it }
             youItem = bottom(railItem(R.drawable.ic_yt_account, "Вы") { showYou() })
             // только значки, без подписей — как в новом YouTube
             for (i in 0 until tabs.childCount) (tabs.getChildAt(i) as? LinearLayout)?.let { v ->
@@ -351,7 +351,7 @@ class YouTubeActivity : AppCompatActivity() {
                 chips!!.addView(TextView(this).apply {
                     text = c; textSize = 15.5f; setPadding(px(14f), 0, px(14f), 0); isClickable = true; gravity = Gravity.CENTER
                     typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                    setOnClickListener { when (c) { "Главная" -> show(Tab.HOME); "Подписки" -> show(Tab.SUBS); else -> { search.setText(c); doSearch(); paintChips(c) } } }
+                    setOnClickListener { when (c) { "Главная" -> if (!reselect(Tab.HOME)) show(Tab.HOME); "Подписки" -> if (!reselect(Tab.SUBS)) show(Tab.SUBS); else -> { search.setText(c); doSearch(); paintChips(c) } } }
                 }, LinearLayout.LayoutParams(-2, px(38f)).apply { marginEnd = px(2f) })
             chipsBox = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
             root.addView(chipsBox, LinearLayout.LayoutParams(-1, -2))
@@ -558,6 +558,13 @@ class YouTubeActivity : AppCompatActivity() {
         val pos = lm?.findFirstVisibleItemPosition()?.coerceAtLeast(0) ?: 0
         val off = (lm?.findViewByPosition(pos)?.top ?: 0) - grid.paddingTop
         saved[t] = Saved(cells, more, pos, off, System.currentTimeMillis())
+    }
+
+    /** телефон/планшет: нажали на уже открытую вкладку — быстро листаем наверх, как в YouTube */
+    private fun reselect(t: Tab): Boolean {
+        if (tv || t != tab || channel != null || query != null) return false
+        ScrollTop.toTop(grid)
+        return true
     }
 
     private fun show(t: Tab, fresh: Boolean = false) {
@@ -1197,7 +1204,8 @@ class YouTubeActivity : AppCompatActivity() {
     private fun openShortsFeed() {
         Toast.makeText(this, "Открываю Shorts…", Toast.LENGTH_SHORT).show()
         Thread {
-            val l = runCatching { YtAccount.shortsPage(null).items }.getOrDefault(emptyList()).take(60)
+            // каждый раз свежие: случайные темы, без уже просмотренных
+            val l = runCatching { ShortsActivity.freshFeed(ShortsActivity.seen(this)) }.getOrDefault(emptyList()).take(60)
             ui.post {
                 if (isFinishing) return@post
                 if (l.isEmpty()) { show(Tab.SHORTS); return@post }   // не открылось — список, как раньше

@@ -642,7 +642,8 @@ class YtChannelActivity : AppCompatActivity() {
         for (l in listOf(first, p.line2)) if (l.isNotBlank())
             col.addView(tv(l, 12.5f, GRAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2f) })
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(dots { shareText("https://www.youtube.com/playlist?list=${p.id}") }, LinearLayout.LayoutParams(px(36f), px(28f)))
+        row.addView(dots { playlistMenu(p) }, LinearLayout.LayoutParams(px(36f), px(28f)))
+        row.setOnLongClickListener { playlistMenu(p); true }
         return row
     }
 
@@ -758,6 +759,16 @@ class YtChannelActivity : AppCompatActivity() {
         val i = all.indexOf(v).coerceAtLeast(0)
         val q = if (all.isEmpty()) listOf(v) else all.drop(i).take(50)
         PlayerActivity.open(this, q.map { it.url }, q.map { it.title }, 0)
+    }
+
+    private fun playlistMenu(p: Item.Playlist) {
+        YtSheet.menu(this, listOf(
+            YtSheet.Item(R.drawable.ic_play, "Открыть плейлист") { openPlaylist(p) },
+            YtSheet.Item(R.drawable.ic_bookmark, "Сохранить в библиотеку") {
+                if (!YtAccount.signedIn()) Toast.makeText(this, "Войдите в аккаунт YouTube", Toast.LENGTH_SHORT).show()
+                else Thread { val r = runCatching { YtAccount.savePlaylist(p.id, true) }
+                    ui.post { Toast.makeText(this, if (r.isSuccess) "Сохранено в библиотеке" else "YouTube не принял", Toast.LENGTH_SHORT).show() } }.start() },
+            YtSheet.Item(R.drawable.ic_share, "Поделиться") { shareText("https://www.youtube.com/playlist?list=${p.id}") }), p.title)
     }
 
     private fun openPlaylist(p: Item.Playlist) {
