@@ -49,8 +49,30 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class ShortsActivity : AppCompatActivity() {
 
     companion object {
+        private val QUERIES = listOf("shorts", "#shorts", "смешные shorts", "shorts приколы", "shorts тренды", "shorts игры", "shorts музыка",
+            "shorts факты", "shorts животные", "shorts спорт", "shorts кино", "shorts лайфхаки", "shorts еда", "shorts танцы", "shorts майнкрафт")
+
+        /** Каждый раз новая лента: аккаунт + случайные темы, без уже просмотренных, вперемешку. */
+        fun freshFeed(seen: Set<String>): List<YouTube.Vid> {
+            val out = LinkedHashMap<String, YouTube.Vid>()
+            for (q in QUERIES.shuffled().take(2)) runCatching { YtAccount.shortsPage(null, q).items }.getOrDefault(emptyList())
+                .forEach { v -> YouTube.videoId(v.url)?.let { out.putIfAbsent(it, v) } }
+            val fresh = out.filterKeys { it !in seen }.values.shuffled()
+            return if (fresh.size >= 8) fresh else (fresh + out.filterKeys { it in seen }.values.shuffled())
+        }
+
+        private const val SEEN = "shorts_seen"
+        fun seen(c: Context): Set<String> = c.getSharedPreferences("yt_shorts", Context.MODE_PRIVATE).getString(SEEN, "").orEmpty()
+            .split(',').filter { it.isNotBlank() }.toHashSet()
+        fun markSeen(c: Context, uri: String) {
+            val id = YouTube.videoId(uri) ?: return
+            val sp = c.getSharedPreferences("yt_shorts", Context.MODE_PRIVATE)
+            val l = sp.getString(SEEN, "").orEmpty().split(',').filter { it.isNotBlank() && it != id } + id
+            sp.edit().putString(SEEN, l.takeLast(600).joinToString(",")).apply()
+        }
+
         fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int) {
-            MiniPlayer.active = false
+            // мини-плеер не закрываем: видео встаёт на паузу и продолжится, когда выйдете из Shorts
             ctx.startActivity(Intent(ctx, ShortsActivity::class.java)
                 .putStringArrayListExtra("uris", ArrayList(uris))
                 .putStringArrayListExtra("names", ArrayList(names))
@@ -184,7 +206,8 @@ class ShortsActivity : AppCompatActivity() {
     private val stopOther = object : ServiceConnection {
         override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
             val s = (b as PlaybackService.LocalBinder).service
-            if (s.mp.isPlaying) s.pause()
+            // пауза, а не закрытие: после Shorts видео продолжится само
+            if (s.isPlayingNow()) { s.pause(); pausedOther = true }
             runCatching { unbindService(this) }
         }
         override fun onServiceDisconnected(n: ComponentName?) {}
@@ -205,7 +228,6 @@ class ShortsActivity : AppCompatActivity() {
         uris.forEachIndexed { i, u -> items += Item(u, names.getOrNull(i)?.ifBlank { "Shorts" } ?: "Shorts") }
         idx = intent.getIntExtra("index", 0).coerceIn(0, (items.size - 1).coerceAtLeast(0))
         lib = runCatching { LibVLC(this, arrayListOf("--http-reconnect", "--network-caching=1200", "--audio-time-stretch", "--avcodec-skiploopfilter=1")) }.getOrNull()
-        MiniPlayer.active = false
         runCatching { bindService(Intent(this, PlaybackService::class.java), stopOther, 0) }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -330,7 +352,7 @@ class ShortsActivity : AppCompatActivity() {
         }
         setContentView(root)
         if (items.isNotEmpty()) { cur.active = true; cur.load(items[idx].uri); preloadNext(); updateInfo()
-            com.kino.app.data.Repo.touchRecent(items[idx].uri, items[idx].name) }
+            com.kino.app.data.Repo.touchRecent(items[idx].uri, items[idx].name); markSeen(this, items[idx].uri) }
     }
 
     /** Следующий ролик — заранее в запасной слот (на паузе, без звука). */
@@ -499,6 +521,7 @@ class ShortsActivity : AppCompatActivity() {
         peekDir = 0; pauseIcon.visibility = View.GONE; userPaused = false; progress.progress = 0
         cur.activate()
         com.kino.app.data.Repo.touchRecent(items[idx].uri, items[idx].name)
+        markSeen(this, items[idx].uri)
         updateInfo()
         // назад — в запасном уже лежит следующий (тот, что смотрели); вперёд — грузим следующий
         if (dir > 0 || spare.uri != items.getOrNull(idx + 1)?.uri) preloadNext()
@@ -539,8 +562,8 @@ class ShortsActivity : AppCompatActivity() {
         if (then != null) toast("Загружаю ещё…")
         Thread {
             val have = items.mapNotNull { YouTube.videoId(it.uri) }.toHashSet()
-            val got = runCatching { YtAccount.shortsPage(null, listOf("shorts", "смешные shorts", "shorts игры", "shorts музыка", "shorts факты", "shorts животные").random()).items }
-                .getOrDefault(emptyList()).filter { YouTube.videoId(it.url) !in have }
+            val seen = seen(this@ShortsActivity)
+            val got = freshFeed(seen).filter { YouTube.videoId(it.url) !in have }
             ui.post {
                 loadingMore = false
                 if (got.isEmpty()) { if (then != null) toast("Больше Shorts не нашлось"); return@post }
@@ -637,6 +660,7 @@ class ShortsActivity : AppCompatActivity() {
     }
 
     private var wasPlaying = false
+    private var pausedOther = false
 
     override fun onStop() {
         super.onStop()
@@ -651,6 +675,8 @@ class ShortsActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         if (::cur.isInitialized) { cur.release(); spare.release() }
+        // вернулись из Shorts — продолжить видео, которое играло до них
+        if (pausedOther) { pausedOther = false; ui.postDelayed({ runCatching { PlaybackService.instance?.let { if (it.current() != null && !it.isPlayingNow()) it.play() } } }, 350) }
         runCatching { lib?.release() }; lib = null
         super.onDestroy()
     }

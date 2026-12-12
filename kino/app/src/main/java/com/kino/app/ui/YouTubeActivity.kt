@@ -1204,7 +1204,8 @@ class YouTubeActivity : AppCompatActivity() {
     private fun openShortsFeed() {
         Toast.makeText(this, "Открываю Shorts…", Toast.LENGTH_SHORT).show()
         Thread {
-            val l = runCatching { YtAccount.shortsPage(null).items }.getOrDefault(emptyList()).take(60)
+            // каждый раз свежие: случайные темы, без уже просмотренных
+            val l = runCatching { ShortsActivity.freshFeed(ShortsActivity.seen(this)) }.getOrDefault(emptyList()).take(60)
             ui.post {
                 if (isFinishing) return@post
                 if (l.isEmpty()) { show(Tab.SHORTS); return@post }   // не открылось — список, как раньше
