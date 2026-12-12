@@ -188,8 +188,9 @@ class YtTvActivity : AppCompatActivity() {
             val lp = railBox.layoutParams
             lp.width = if (open) expandedW else collapsedW
             railBox.layoutParams = lp
-            railBox.background = if (open) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(BG, 0xF20F0F0F.toInt())) else null
-            railBox.setBackgroundColor(if (open) 0xF50F0F0F.toInt() else BG)
+            railBox.setBackgroundColor(BG)
+            railBox.elevation = if (open) px(12f).toFloat() else 0f
+            content.animate().alpha(if (open) 0.45f else 1f).setDuration(150).start()   // лента притухает, как в YouTube на ТВ
         }
         val cur = stack.lastOrNull()
         fun paint(v: LinearLayout, selected: Boolean) {
