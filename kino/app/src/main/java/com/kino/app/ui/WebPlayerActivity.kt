@@ -182,6 +182,16 @@ class WebPlayerActivity : AppCompatActivity() {
                     com.kino.app.player.StreamHeaders.note(u.toString(),
                         request.requestHeaders["Referer"] ?: request.requestHeaders["referer"]
                             ?: (request.requestHeaders["Origin"] ?: request.requestHeaders["origin"])?.let { "$it/" })
+                // ВК Видео: поток идёт с okcdn/vkuser без расширения в адресе — распознаём сами
+                val h = u.host.orEmpty()
+                if (pageHost.contains("vk") && (h.endsWith("okcdn.ru") || h.contains("vkuser") || h.endsWith("mycdn.me"))) {
+                    android.util.Log.i("KinoVK", "req $h${u.path} ? " + u.queryParameterNames.joinToString(","))
+                    // целый файл (type=…, без диапазона байт) — VLC сыграет его напрямую
+                    if (u.getQueryParameter("type") != null && u.getQueryParameter("bytes") == null && !us.contains("range=")) {
+                        com.kino.app.player.StreamHeaders.note(u.toString(), "https://vkvideo.ru/")
+                        sniff(u.toString(), force = true); return null
+                    }
+                }
                 sniff(u.toString())
                 return null
             }

@@ -274,7 +274,8 @@ class PlaybackService : Service() {
                         val err = r.exceptionOrNull()
                         if (err != null && VkVideo.isVk(it.uri)) {
                             android.util.Log.e("KinoVK", "resolve failed", err)
-                            listener?.onError("ВК Видео: ${err.message ?: "не удалось открыть"}"); return@post
+                            // ссылки не достались — открыть ролик на сайте ВК в браузере Kino: видео пойдёт там и вернётся в плеер
+                            listener?.onNeedWeb(it.uri); return@post
                         }
                         if (err != null && YouTube.isYoutube(it.uri)) {
                             android.util.Log.e("KinoYT", "resolve failed", err)
@@ -434,13 +435,20 @@ class PlaybackService : Service() {
         }
     }
 
+    private var historyWarned = false
+    private var historyOk = false
     private val markWatched = Runnable {
         val u = current()?.uri ?: return@Runnable
         if (!YouTube.isYoutube(u) || !prefs().getBoolean("yt_history", true)) return@Runnable
         val id = Repo.bare(u).removePrefix("youtube:").takeIf { it.length == 11 } ?: return@Runnable
         Thread {
-            if (!YtAccount.signedIn()) return@Thread
-            runCatching { YtAccount.markWatched(id) }.onFailure { e ->
+            if (!YtAccount.signedIn()) {   // без входа история в YouTube не пишется — сказать об этом один раз
+                if (!historyWarned) { historyWarned = true; handler.post { listener?.onInfo("История YouTube не сохраняется: войдите в аккаунт YouTube (⚙ → Аккаунт)") } }
+                return@Thread
+            }
+            runCatching { YtAccount.markWatched(id) }.onSuccess {
+                if (!historyOk) { historyOk = true; handler.post { listener?.onInfo("Записано в историю YouTube") } }
+            }.onFailure { e ->
                 android.util.Log.w("KinoYT", "history failed", e)
                 handler.post { listener?.onInfo("История YouTube: не записалось — ${e.message}") }
             }
