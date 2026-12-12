@@ -359,7 +359,7 @@ class YtSearchActivity : AppCompatActivity() {
             setOnClickListener { play(v) }; setOnLongClickListener { menu(v); true } }
         val f = FrameLayout(this).apply { setBackgroundColor(CHIP); if (wide) { clipToOutline = true; outlineProvider = round(12f) } }
         f.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ImageLoader.load(this, v.thumb) }, FrameLayout.LayoutParams(-1, -1))
-        val live = v.dateText.contains("смотр", true) || v.dateText.contains("в эфире", true) || v.duration <= 0 && v.dateText.contains("зрител", true)
+        val live = v.duration <= 0 && (v.dateText.contains("смотрят", true) || v.dateText.contains("в эфире", true) || v.dateText.contains("зрител", true) || v.dateText.contains("watching", true))
         val badge = if (live) "В ЭФИРЕ" else dur(v.duration)
         if (badge.isNotEmpty()) f.addView(tv(badge, 12f, Color.WHITE, medium = true).apply { setPadding(px(5f), px(1f), px(5f), px(1f))
             background = GradientDrawable().apply { setColor(if (live) 0xFFCC0000.toInt() else 0xCC000000.toInt()); cornerRadius = px(4f).toFloat() } },
@@ -413,6 +413,33 @@ class YtSearchActivity : AppCompatActivity() {
         return row
     }
 
+    private fun shortThumb(v: YouTube.Vid) = v.thumb ?: YouTube.videoId(v.url)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+
+    /** фильтр «Shorts» — сеткой в 2 столбца, как в YouTube */
+    private fun shortsGrid(s: Item.Shorts): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), 0, px(12f), 0) }
+        val cols = if (wide) 4 else 2
+        val w = (resources.displayMetrics.widthPixels - px(24f) - px(8f) * (cols - 1)) / cols
+        s.items.chunked(cols).forEachIndexed { r, row ->
+            val line = LinearLayout(this)
+            row.forEachIndexed { c, v ->
+                val i = r * cols + c
+                val f = FrameLayout(this).apply { clipToOutline = true; outlineProvider = round(10f); setBackgroundColor(CHIP)
+                    setOnClickListener { ShortsActivity.open(this@YtSearchActivity, s.items.map { it.url }, s.items.map { it.title.ifBlank { "Shorts" } }, i) } }
+                f.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ImageLoader.load(this, shortThumb(v)) }, FrameLayout.LayoutParams(-1, -1))
+                f.addView(View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xCC000000.toInt(), 0)) },
+                    FrameLayout.LayoutParams(-1, px(90f), Gravity.BOTTOM))
+                val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(10f), 0, px(10f), px(10f)) }
+                t.addView(tv(v.title, 14f, Color.WHITE, medium = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                if (v.dateText.isNotBlank()) t.addView(tv(v.dateText.substringBefore(" · "), 12.5f, 0xFFDDDDDD.toInt()).apply { maxLines = 1 })
+                f.addView(t, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+                line.addView(f, LinearLayout.LayoutParams(w, w * 16 / 9).apply { if (c < cols - 1) marginEnd = px(8f) })
+            }
+            box.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
+        }
+        return box
+    }
+
     private fun shortsShelf(s: Item.Shorts): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(4f), 0, px(22f)) }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16f), 0, px(16f), px(12f)) }
@@ -430,7 +457,7 @@ class YtSearchActivity : AppCompatActivity() {
                 val f = h.itemView as FrameLayout; f.removeAllViews()
                 f.layoutParams = RecyclerView.LayoutParams(w, w * 16 / 9).apply { setMargins(px(4f), 0, px(4f), 0) }
                 f.clipToOutline = true; f.outlineProvider = round(10f); f.setBackgroundColor(CHIP)
-                f.addView(ImageView(this@YtSearchActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ImageLoader.load(this, v.thumb) }, FrameLayout.LayoutParams(-1, -1))
+                f.addView(ImageView(this@YtSearchActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ImageLoader.load(this, shortThumb(v)) }, FrameLayout.LayoutParams(-1, -1))
                 f.addView(View(this@YtSearchActivity).apply { background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xCC000000.toInt(), 0)) },
                     FrameLayout.LayoutParams(-1, px(90f), Gravity.BOTTOM))
                 val c = LinearLayout(this@YtSearchActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(px(10f), 0, px(10f), px(10f)) }
@@ -517,7 +544,7 @@ class YtSearchActivity : AppCompatActivity() {
             val v: View = when (val it = items[p]) {
                 is Item.Video -> videoCard(it.v)
                 is Item.Channel -> channelCard(it)
-                is Item.Shorts -> shortsShelf(it)
+                is Item.Shorts -> if (filters.type == 9) shortsGrid(it) else shortsShelf(it)
                 is Item.Playlist -> playlistCard(it)
                 is Item.Shelf -> LinearLayout(this@YtSearchActivity).apply { orientation = LinearLayout.VERTICAL
                     if (it.title.isNotBlank()) addView(shelfHeader(it.title))
