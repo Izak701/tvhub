@@ -500,7 +500,7 @@ class PlaybackService : Service() {
                     false -> handler.post { listener?.onInfo("История YouTube: запрос принят, но ролика в истории нет. Проверьте, не приостановлена ли история в аккаунте (YouTube → Вы → История)") }
                     else -> if (!historyOk) { historyOk = true; handler.post { listener?.onInfo("Записано в историю YouTube") } }
                 }
-                YtContinue.refreshSoon(applicationContext)
+                com.kino.app.data.YtContinue.refreshSoon(applicationContext)
             }.onFailure { e ->
                 android.util.Log.w("KinoYT", "history failed", e)
                 handler.post { listener?.onInfo("История YouTube: не записалось — ${e.message}") }
