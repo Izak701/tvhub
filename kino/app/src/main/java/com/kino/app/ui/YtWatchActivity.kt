@@ -475,11 +475,12 @@ class YtWatchActivity : AppCompatActivity() {
             }
             override fun onFailed(code: Int) { toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true) }
         }
-        e.load(id)
+        e.load(id); svc?.rate?.let { if (it != 1f) e.setRate(it) }
         showControls()
     }
 
     private fun stopEmbed() { embed?.release(); embed = null }
+    private val EMBED_QUALITY = "Этот ролик идёт через плеер YouTube: качество он выбирает сам по скорости интернета — выбрать вручную YouTube не даёт"
 
     private fun isPlaying() = embed?.playing ?: (svc?.mp?.isPlaying == true)
     private fun posMs(): Long = embed?.timeMs ?: svc?.mp?.time ?: 0L
@@ -1110,16 +1111,17 @@ class YtWatchActivity : AppCompatActivity() {
     private fun settings() {
         val s = svc ?: return
         val items = ArrayList<YtSheet.Item>()
-        if (s.qualities.isNotEmpty()) items += YtSheet.Item(R.drawable.ic_layers, "Качество", s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто") {
+        val e = embed
+        if (e != null) items += YtSheet.Item(R.drawable.ic_layers, "Качество", "Авто") { toast(EMBED_QUALITY) }
+        else if (s.qualities.isNotEmpty()) items += YtSheet.Item(R.drawable.ic_layers, "Качество", s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто") {
             YtSheet.choice(this, "Качество", s.qualities.map { it.label }, s.qualityIdx) { w -> s.setQuality(w) }
         }
         val speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         items += YtSheet.Item(R.drawable.ic_speed, "Скорость", if (s.rate == 1f) "Обычная" else "${s.rate}×") {
-            YtSheet.choice(this, "Скорость", speeds.map { if (it == 1f) "Обычная" else "${it}×" }, speeds.indexOf(s.rate)) { w -> s.setSpeed(speeds[w]) }
+            YtSheet.choice(this, "Скорость", speeds.map { if (it == 1f) "Обычная" else "${it}×" }, speeds.indexOf(s.rate)) { w -> s.setSpeed(speeds[w]); embed?.setRate(speeds[w]) }
         }
         items += YtSheet.Item(R.drawable.ic_skip_next, "Автовоспроизведение", if (autoplay()) "Вкл." else "Выкл.") {
             prefs().edit().putBoolean("yt_autoplay", !autoplay()).apply() }
-        val e = embed
         if (e != null) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (e.captions) "Вкл." else "Выкл.") { e.setCaptions(!e.captions) }
         else items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if ((s.mp.spuTrack) < 0) "Выкл." else "Вкл.") { subs() }
         if (e == null && s.mp.audioTracks?.count { it.id >= 0 } ?: 0 > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audio() }

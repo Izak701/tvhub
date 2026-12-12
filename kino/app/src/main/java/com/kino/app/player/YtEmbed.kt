@@ -36,6 +36,8 @@ class YtEmbed(ctx: Context) {
     /** 1 играет, 2 пауза, 3 буферизация, 0 конец, -1 ещё не началось */
     var state = -1; private set
     var captions = false; private set
+    /** скорость: плеер YouTube умеет 0.25…2 */
+    var rate = 1f; private set
     var videoId: String? = null; private set
     val playing get() = state == 1
     /** не на паузе пользователем и не досмотрено: идёт или грузится — заставке нельзя */
@@ -71,7 +73,7 @@ var p,ready=false,cc=false;
 function noCc(){try{if(!cc){p.unloadModule('captions');p.unloadModule('cc');}}catch(e){}}
 function onYouTubeIframeAPIReady(){p=new YT.Player('p',{width:'100%',height:'100%',videoId:'$id',
  playerVars:{autoplay:1,playsinline:1,controls:0,rel:0,fs:0,iv_load_policy:3,disablekb:1,cc_load_policy:0,start:$startSec,origin:'https://kino.app'},
- events:{onReady:function(e){ready=true;e.target.playVideo();noCc();},
+ events:{onReady:function(e){ready=true;try{e.target.setPlaybackRate($rate)}catch(x){}e.target.playVideo();noCc();},
   onApiChange:function(){noCc();},
   onStateChange:function(e){if(e.data==1)noCc();K.state(e.data);},onError:function(e){K.error(e.data);}}});}
 function cap(on){cc=on;try{if(on){p.loadModule('captions');p.setOption('captions','track',{languageCode:'ru'});}else noCc();}catch(e){}}
@@ -87,6 +89,7 @@ function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0
     fun toggle() = if (playing) pause() else play()
     fun seekTo(ms: Long) { val t = ms.coerceAtLeast(0); timeMs = t; js("p.seekTo(${t / 1000.0},true)") }
     fun seekBy(ms: Long) = seekTo((timeMs + ms).coerceIn(0, if (lenMs > 0) lenMs else Long.MAX_VALUE))
+    fun setRate(r: Float) { rate = r.coerceIn(0.25f, 2f); js("p.setPlaybackRate($rate)") }
     fun setCaptions(on: Boolean) { captions = on; view.evaluateJavascript("window.cap&&cap($on)", null) }
 
     fun release() {
