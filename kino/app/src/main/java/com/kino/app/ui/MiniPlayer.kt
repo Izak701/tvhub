@@ -101,7 +101,7 @@ object MiniPlayer {
     }
 
     private fun show(a: Activity) {
-        if (host === a && view?.isAttachedToWindow == true) return
+        if (host === a && view?.parent != null) return
         hide()
         host = a
         val d = a.resources.displayMetrics.density
@@ -175,7 +175,7 @@ object MiniPlayer {
         root.addView(card, lp)
         view = card; video = v; titleV = t; playV = play
         bound = a.applicationContext.bindService(Intent(a, PlaybackService::class.java), conn, Context.BIND_AUTO_CREATE)
-        tick.run()
+        handler.removeCallbacks(tick); tick.run()
     }
 
     private var progV: android.widget.ProgressBar? = null
@@ -190,7 +190,11 @@ object MiniPlayer {
             }
             // окно мини-плеера пропало (экран перестроил содержимое) — вернуть
             val h = host
-            if (active && h != null && view?.isAttachedToWindow == false && !h.isFinishing) { view = null; show(h); return }
+            // (parent, а не isAttachedToWindow: только что добавленное окно ещё «не прикреплено» — было бесконечное пересоздание и зависание)
+            if (active && h != null && view != null && view?.parent == null && !h.isFinishing) {
+                if (bound) { runCatching { h.applicationContext.unbindService(conn) }; bound = false }
+                view = null; handler.post { show(h) }; return
+            }
             if (view != null) handler.postDelayed(this, 1000)
         }
     }
