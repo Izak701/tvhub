@@ -79,7 +79,7 @@ class YouTubeActivity : AppCompatActivity() {
     private val VK_TABS = listOf(Tab.HOME, Tab.CHANNELS, Tab.PLAYLISTS, Tab.HISTORY)
 
     private enum class Tab(val title: String, val icon: Int) {
-        HOME("Главная", R.drawable.ic_home), TRENDING("В тренде", R.drawable.ic_star), SHORTS("Shorts", R.drawable.ic_shorts), SUBS("Подписки", R.drawable.ic_layers), LATER("Смотреть позже", R.drawable.ic_bookmark), COMMUNITY("Сообщество", R.drawable.ic_comment),
+        HOME("Главная", R.drawable.ic_home), TRENDING("В тренде", R.drawable.ic_star), SHORTS("Shorts", R.drawable.ic_shorts), SUBS("Подписки", R.drawable.ic_layers), LATER("Смотреть позже", R.drawable.ic_bookmark), COMMUNITY("Записи", R.drawable.ic_comment),
         HISTORY("История", R.drawable.ic_history), PLAYLISTS("Плейлисты", R.drawable.ic_list), CHANNELS("Каналы", R.drawable.ic_people)
     }
 
@@ -1368,7 +1368,7 @@ class YouTubeActivity : AppCompatActivity() {
             0 -> VideoHolder(parent.context)
             1 -> ChanHolder(parent.context)
             8 -> PlHolder(parent.context)
-            4 -> PostHolder(parent.context)
+            4 -> if (tv) PostHolder(parent.context) else object : RecyclerView.ViewHolder(FrameLayout(parent.context).apply { layoutParams = RecyclerView.LayoutParams(-1, -2) }) {}
             5, 6, 7, 9 -> object : RecyclerView.ViewHolder(FrameLayout(parent.context).apply { layoutParams = RecyclerView.LayoutParams(-1, -2) }) {}
             3 -> object : RecyclerView.ViewHolder(TextView(parent.context).apply {
                 setTextColor(0xCCFFFFFF.toInt()); textSize = if (tv) 17f else 15f
@@ -1383,7 +1383,9 @@ class YouTubeActivity : AppCompatActivity() {
                 is Cell.C -> if (h is PlHolder) h.bind(c.c) else (h as ChanHolder).bind(c.c)
                 is Cell.A -> (h as TileHolder).bindAction(c)
                 is Cell.H -> (h.itemView as TextView).text = c.text
-                is Cell.P -> (h as PostHolder).bind(c.p)
+                is Cell.P -> if (h is PostHolder) h.bind(c.p) else (h.itemView as FrameLayout).let { f -> f.removeAllViews()
+                    // телефон/планшет — запись точь-в-точь как в YouTube
+                    f.addView(PostView.make(this@YouTubeActivity, c.p) { p -> openChannel(YouTube.Chan(p.channelUrl, p.channel, p.avatar)) }) }
                 is Cell.S -> (h.itemView as FrameLayout).let { f -> f.removeAllViews(); f.addView(chanStrip(c.chans)) }
                 is Cell.R -> (h.itemView as FrameLayout).let { f -> f.removeAllViews(); f.addView(shelf(c)) }
                 is Cell.L -> (h.itemView as FrameLayout).let { f -> f.removeAllViews(); f.addView(libRow(c.item)) }

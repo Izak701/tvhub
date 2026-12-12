@@ -170,7 +170,32 @@ object Updater {
     private var asked = false
 
     /** При каждом запуске приложения: если есть обновление, спрашиваем «Обновить / Позже». */
+    // ---------- автообновление (без вопросов) ----------
+
+    /** Включено в настройках: вышел релиз — скачать и поставить самому, без окна «Доступны обновления». */
+    fun silentOn(c: Context) = prefs(c).getBoolean("auto_silent", false)
+    fun setSilent(c: Context, on: Boolean) { prefs(c).edit().putBoolean("auto_silent", on).remove("silent_at").apply() }
+    /** зовётся перед установкой — приложение может подготовиться (Лаунчер: нажать «Установить» за пользователя) */
+    var beforeInstall: (() -> Unit)? = null
+    @Volatile private var silentBusy = false
+
+    /** Проверка не чаще раза в 3 часа; есть новое — ставим все приложения семейства, своё — последним. */
+    fun silent(a: Activity, all: Boolean) {
+        if (!silentOn(a) || silentBusy) return
+        if (System.currentTimeMillis() - prefs(a).getLong("silent_at", 0) < 3 * 3600_000L) return
+        if (Build.VERSION.SDK_INT >= 26 && !a.packageManager.canRequestPackageInstalls()) return
+        silentBusy = true
+        prefs(a).edit().putLong("silent_at", System.currentTimeMillis()).apply()
+        cleanup(a)
+        check(a, if (all) null else a.packageName) { list, _ ->
+            silentBusy = false
+            if (a.isFinishing || list.isNullOrEmpty()) return@check
+            installAll(a, list)
+        }
+    }
+
     fun auto(a: Activity, all: Boolean, dialog: Boolean) {
+        if (silentOn(a)) { silent(a, all); return }
         if (asked) return
         asked = true
         cleanup(a)
@@ -290,6 +315,8 @@ object Updater {
             val pi = a.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(u.pkg)
+            // Android 12+: обновление без окна «Установить?», если ставили мы сами (или это мы)
+            if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             val id = pi.createSession(params)
             pi.openSession(id).use { s ->
                 f.inputStream().use { inp -> s.openWrite("app.apk", 0, f.length()).use { o -> inp.copyTo(o); s.fsync(o) } }
@@ -331,6 +358,7 @@ object Updater {
                     a, id, Intent(action).setPackage(a.packageName),
                     PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                 )
+                runCatching { beforeInstall?.invoke() }
                 s.commit(pend.intentSender)
             }
         } catch (e: Throwable) {

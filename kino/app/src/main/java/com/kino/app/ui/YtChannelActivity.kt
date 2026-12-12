@@ -647,67 +647,7 @@ class YtChannelActivity : AppCompatActivity() {
         return row
     }
 
-    private fun postView(p: YtAccount.Post): View {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16f), px(14f), px(4f), px(14f)) }
-        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val av = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = circle(); setBackgroundColor(0xFF272727.toInt()) }
-        ImageLoader.load(av, p.avatar ?: header?.avatar)
-        head.addView(av, LinearLayout.LayoutParams(px(40f), px(40f)).apply { marginEnd = px(12f) })
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(tv(p.channel.ifBlank { header?.name.orEmpty() }, 13f, medium = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        col.addView(tv(p.time, 12f, GRAY))
-        head.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(dots(true) { shareText(p.text) }, LinearLayout.LayoutParams(px(40f), px(40f)))
-        box.addView(head)
-        if (p.text.isNotBlank()) {
-            val t = tv(p.text, 15f).apply { setLineSpacing(0f, 1.1f) }
-            t.setOnClickListener { t.maxLines = Int.MAX_VALUE; t.text = p.text }
-            box.addView(t, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(10f), px(12f), 0) })
-            // как в YouTube: две строки и «…Читать дальше» серым в конце
-            t.post {
-                val l = t.layout ?: return@post
-                if (l.lineCount <= 2) return@post
-                val more = "…Читать дальше"
-                val start = l.getLineStart(1); val end = l.getLineEnd(1)
-                val avail = t.width - t.totalPaddingLeft - t.totalPaddingRight - t.paint.measureText(more) - px(6f)
-                val second = TextUtils.ellipsize(p.text.substring(start, end).trimEnd('\n'), t.paint, avail, TextUtils.TruncateAt.END).toString().removeSuffix("…")
-                t.text = SpannableStringBuilder(p.text.substring(0, start)).append(second).append(more).apply {
-                    setSpan(ForegroundColorSpan(GRAY), length - more.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    setSpan(StyleSpan(Typeface.BOLD), length - more.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            }
-        }
-        // картинки записи: одна — во всю ширину, несколько — лентой вбок; нажатие — на весь экран, удержание — «Сохранить»
-        if (p.images.isNotEmpty()) {
-            val full = resources.displayMetrics.widthPixels - px(32f)
-            val many = p.images.size > 1
-            val w = if (many) (full * 0.85f).toInt() else full
-            val strip = LinearLayout(this)
-            p.images.forEachIndexed { i, img ->
-                val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = round(px(12f).toFloat())
-                    setBackgroundColor(0xFF272727.toInt()); isClickable = true; isLongClickable = true
-                    setOnClickListener { ImageSave.viewer(this@YtChannelActivity, p.images, i) }
-                    setOnLongClickListener { ImageSave.menu(this@YtChannelActivity, img); true } }
-                ImageLoader.load(iv, img)
-                strip.addView(iv, LinearLayout.LayoutParams(w, w).apply { marginEnd = if (many) px(8f) else 0 })
-            }
-            box.addView(if (many) android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) } else strip,
-                LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(12f), px(12f), 0) })
-        }
-        if (p.videoUrl != null) box.addView(tv("▶ " + (p.videoTitle ?: "Видео"), 14f, 0xFF3EA6FF.toInt()).apply { setPadding(0, px(10f), 0, 0)
-            setOnClickListener { PlayerActivity.open(this@YtChannelActivity, listOf(p.videoUrl), listOf(p.videoTitle ?: ""), 0) } })
-        if (p.poll.isNotEmpty()) p.poll.forEach { c -> box.addView(tv(c, 14f).apply { setPadding(px(12f), px(10f), px(12f), px(10f))
-            background = GradientDrawable().apply { setStroke(px(1f), 0x55FFFFFF); cornerRadius = px(8f).toFloat() } },
-            LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(8f), px(12f), 0) }) }
-        val foot = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(10f), 0, 0) }
-        foot.addView(ImageView(this).apply { setImageResource(R.drawable.ic_yt_like); setColorFilter(WHITE) }, LinearLayout.LayoutParams(px(20f), px(20f)).apply { marginEnd = px(6f) })
-        foot.addView(tv(p.likes, 12f, GRAY))
-        box.addView(foot)
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        wrap.addView(box)
-        wrap.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
-        return wrap
-    }
+    private fun postView(p: YtAccount.Post): View = PostView.make(this, p, header?.avatar, header?.name.orEmpty())
 
     private fun shelf(s: Item.Shelf): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(18f), 0, px(8f)) }

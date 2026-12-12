@@ -10,6 +10,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -139,6 +140,14 @@
         <receiver
             android:name=".SleepReceiver"
             android:exported="false" />
+        <!-- Kino обновляется сам: нажать «Установить» за пользователя (если включено автообновление) -->
+        <receiver
+            android:name=".AutoInstallReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.tvlauncher.AUTO_INSTALL" />
+            </intent-filter>
+        </receiver>
         <!-- Kino: видео грузится/идёт — заставку не включать -->
         <receiver
             android:name=".KeepAwakeReceiver"

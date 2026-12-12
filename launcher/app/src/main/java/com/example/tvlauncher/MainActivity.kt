@@ -373,8 +373,18 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    /** автообновление: пока Лаунчер на экране — проверка раз в 3 часа (не чаще — внутри silent) */
+    private val updTick = object : Runnable {
+        override fun run() {
+            try { if (Updater.silentOn(this@MainActivity)) Updater.silent(this@MainActivity, true) } catch (e: Throwable) {}
+            window.decorView.postDelayed(this, 30 * 60_000L)
+        }
+    }
+
     override fun onResume() {
+        Updater.beforeInstall = { LauncherAccessibilityService.allowAutoInstall() }
         try { Updater.auto(this, true, true) } catch (e: Throwable) {}
+        window.decorView.removeCallbacks(updTick); window.decorView.postDelayed(updTick, 30 * 60_000L)
         super.onResume()
         resumed = true
         if (!warnedA11y && !Health.launcherService(this)) {
@@ -399,6 +409,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        window.decorView.removeCallbacks(updTick)
         super.onPause()
         CloudLite.autoUpload(this)
         if (!UiDialogs.isShowing()) UiDialogs.resetNav()
@@ -1206,6 +1217,16 @@ class MainActivity : Activity() {
 
         head(L.t("Обновления"))
         add(L.t("Обновить приложения"), L.t("Лаунчер, Пульт, Передача — по интернету")) { Updater.run(this, true) }
+        add(L.t("Автообновление") + ": " + (if (Updater.silentOn(this)) L.t("вкл.") else L.t("выкл.")),
+            L.t("вышел релиз — Лаунчер, Kino и др. обновятся сами, раз в 3 ч")) {
+            val on = !Updater.silentOn(this)
+            Updater.setSilent(this, on)
+            if (on && android.os.Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                Toast.makeText(this, L.t("Разрешите Лаунчеру устанавливать приложения"), Toast.LENGTH_LONG).show()
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:$packageName"))) }
+            } else Toast.makeText(this, if (on) L.t("Автообновление включено") else L.t("Автообновление выключено"), Toast.LENGTH_SHORT).show()
+            if (on) Updater.silent(this, true)
+        }
         add(L.t("Адрес файла обновлений"), Updater.url(this)) { Updater.setUrl(this) }
         add(L.t("Приложения автора"), L.t("установить Kino, Пульт, Передачу, Спектр")) { Updater.family(this) }
         add(L.t("Облачная синхронизация"), if (CloudLite.connected(this)) L.t("подключена · общий аккаунт") else L.t("перенос настроек через общий аккаунт Kino")) { CloudLite.menu(this) }
