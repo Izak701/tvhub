@@ -35,9 +35,8 @@ shot t07_search_open 2
 adb shell am force-stop $PKG
 adb shell am start -W -n $PKG/.ui.YtTvActivity --es channel "https://www.youtube.com/@MrLololoshka" >/dev/null
 shot t10_channel 20
-key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN; shot t11_channel_focus 2
-key KEYCODE_DPAD_UP KEYCODE_DPAD_UP
-key KEYCODE_DPAD_DOWN KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER; shot t12_ch_playlists 15
+key KEYCODE_DPAD_DOWN; shot t11_channel_focus 2
+key KEYCODE_DPAD_UP KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER; shot t12_ch_playlists 15
 key KEYCODE_DPAD_DOWN; shot t13_ch_pl_focus 2
 key KEYCODE_DPAD_CENTER; shot t14_playlist 15
 key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN; shot t15_playlist_focus 2

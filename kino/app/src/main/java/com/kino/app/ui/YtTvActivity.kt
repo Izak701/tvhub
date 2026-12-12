@@ -93,7 +93,7 @@ class YtTvActivity : AppCompatActivity() {
     private var railOpen = false
 
     private val collapsedW by lazy { px(80f) }
-    private val expandedW by lazy { px(250f) }
+    private val expandedW by lazy { px(290f) }
     private val contentW get() = resources.displayMetrics.widthPixels - collapsedW
     /** ширина карточки: 4 и край пятой, как в YouTube на ТВ */
     private val cardW get() = ((contentW - px(48f) - px(16f) * 4) / 4.35f).toInt()
@@ -139,15 +139,15 @@ class YtTvActivity : AppCompatActivity() {
     private fun buildRail() {
         rail.removeAllViews(); railItems.clear()
         // логотип
-        val logo = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(14f), 0, 0, px(14f)) }
+        val logo = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(14f), 0, 0, px(10f)) }
         logo.addView(ImageView(this).apply { setImageResource(R.drawable.ic_youtube) }, LinearLayout.LayoutParams(px(28f), px(28f)))
         logo.addView(TextView(this).apply { text = "YouTube"; setTextColor(Color.WHITE); textSize = 20f; typeface = Typeface.DEFAULT_BOLD; tag = "label"
             setPadding(px(10f), 0, 0, 0); visibility = View.GONE })
         rail.addView(logo)
         fun item(p: Page, icon: Int, label: String) {
             val v = LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true
-                setPadding(px(16f), px(8f), px(16f), px(8f))
+                gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; nohl()
+                setPadding(px(16f), px(6f), px(16f), px(6f))
                 addView(ImageView(this@YtTvActivity).apply { setImageResource(icon); tag = "icon" }, LinearLayout.LayoutParams(px(26f), px(26f)))
                 addView(TextView(this@YtTvActivity).apply { text = label; textSize = 16f; tag = "label"; maxLines = 1; setPadding(px(18f), 0, 0, 0); visibility = View.GONE })
                 setOnClickListener { stack.clear(); stack += p; show(p, focus = true) }
@@ -168,7 +168,7 @@ class YtTvActivity : AppCompatActivity() {
         rail.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
         // настройки и аккаунт — прежний экран настроек YouTube в Kino
         val set = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; setPadding(px(16f), px(8f), px(16f), px(8f))
+            gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; nohl(); setPadding(px(16f), px(6f), px(16f), px(6f))
             addView(ImageView(this@YtTvActivity).apply { setImageResource(R.drawable.ic_settings); tag = "icon" }, LinearLayout.LayoutParams(px(26f), px(26f)))
             addView(TextView(this@YtTvActivity).apply { text = "Настройки"; textSize = 16f; tag = "label"; setPadding(px(18f), 0, 0, 0); visibility = View.GONE })
             setOnClickListener { startActivity(Intent(this@YtTvActivity, YouTubeActivity::class.java).putExtra("settings", true).putExtra("classic", true)) }
@@ -224,6 +224,18 @@ class YtTvActivity : AppCompatActivity() {
     }
 
     /** после смены вкладки/чипа фокус остаётся на нём */
+    private fun View.nohl(): View { if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false; return this }
+
+    /** «2 months ago» (NewPipe) → «2 месяца назад», как в русском YouTube */
+    private fun ru(t: String): String = Regex("(\\d+) (second|minute|hour|day|week|month|year)s? ago").replace(t) { m ->
+        val n = m.groupValues[1].toInt()
+        val f = when (m.groupValues[2]) { "second" -> arrayOf("секунду", "секунды", "секунд"); "minute" -> arrayOf("минуту", "минуты", "минут")
+            "hour" -> arrayOf("час", "часа", "часов"); "day" -> arrayOf("день", "дня", "дней"); "week" -> arrayOf("неделю", "недели", "недель")
+            "month" -> arrayOf("месяц", "месяца", "месяцев"); else -> arrayOf("год", "года", "лет") }
+        val w = if (n % 10 == 1 && n % 100 != 11) f[0] else if (n % 10 in 2..4 && n % 100 !in 12..14) f[1] else f[2]
+        "$n $w назад"
+    }.replace(Regex("([\\d.,]+[KMB]?) views")) { "${it.groupValues[1]} просмотров" }
+
     private fun focusChip(pos: Int, idx: Int, tries: Int = 12) {
         list.postDelayed({
             val v = list.findViewHolderForAdapterPosition(pos)?.itemView as? ViewGroup
@@ -272,7 +284,8 @@ class YtTvActivity : AppCompatActivity() {
             val r = runCatching { f() }
             ui.post {
                 if (my != token || isFinishing) return@post
-                r.onSuccess { l -> set(l.ifEmpty { listOf(Row.Empty("Здесь пока ничего нет")) }); if (focus || firstLoad || stack.size > 1 || !railFocused()) focusContent(); firstLoad = false }
+                r.onSuccess { l -> set(l.ifEmpty { listOf(Row.Empty("Здесь пока ничего нет")) })
+                    if (focus || firstLoad || stack.size > 1 || !railFocused()) { if (p is Page.Channel) focusChip(1, 0) else focusContent() }; firstLoad = false }
                     .onFailure { e -> set(listOf(Row.Empty("Не загрузилось: ${e.message}"))) }
             }
         }.start()
@@ -352,7 +365,11 @@ class YtTvActivity : AppCompatActivity() {
             val out = ArrayList<Row>()
             runCatching { tr.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()?.let { l -> vids(l).takeIf { it.isNotEmpty() }?.let { out += Row.Cards("Популярное", it.take(20)) } }
             ds.forEach { f -> out += runCatching { f.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
-            return out
+            // без повторов: один ролик — в одном ряду
+            val seen = HashSet<String>()
+            return out.mapNotNull { r -> (r as? Row.Cards)?.let { c ->
+                val k = c.cards.filter { x -> when (x) { is Card.V -> seen.add(Repo.bare(x.v.url)); is Card.P -> seen.add(x.id); is Card.C -> seen.add(x.url) } }
+                if (k.size >= 3) Row.Cards(c.title, k) else null } }
         } finally { pool.shutdownNow() }
     }
 
@@ -588,7 +605,7 @@ class YtTvActivity : AppCompatActivity() {
     }
 
     private fun key(label: String, size: Float, click: () -> Unit) = tv(label, if (label.length <= 2) 20f else 15f, Color.WHITE, medium = true).apply {
-        gravity = Gravity.CENTER; isFocusable = true; isClickable = true
+        gravity = Gravity.CENTER; isFocusable = true; isClickable = true; nohl()
         background = GradientDrawable().apply { setColor(0x14FFFFFF); cornerRadius = px(8f).toFloat() }
         setOnFocusChangeListener { v, f -> (v as TextView).setTextColor(if (f) Color.BLACK else Color.WHITE)
             v.background = GradientDrawable().apply { setColor(if (f) Color.WHITE else 0x14FFFFFF); cornerRadius = px(8f).toFloat() } }
@@ -613,7 +630,7 @@ class YtTvActivity : AppCompatActivity() {
                 box.removeAllViews()
                 l.forEach { s ->
                     box.addView(LinearLayout(this).apply {
-                        gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; setPadding(px(14f), px(8f), px(14f), px(8f))
+                        gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; nohl(); setPadding(px(14f), px(8f), px(14f), px(8f))
                         addView(ImageView(this@YtTvActivity).apply { setImageResource(R.drawable.ic_search); setColorFilter(GRAY); tag = "icon" }, LinearLayout.LayoutParams(px(22f), px(22f)).apply { marginEnd = px(14f) })
                         addView(tv(s, 18f).apply { tag = "label"; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
                         setOnFocusChangeListener { v, f -> v.background = if (f) GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = px(8f).toFloat() } else null
@@ -664,7 +681,7 @@ class YtTvActivity : AppCompatActivity() {
         v.scaleX = if (focused) 1.06f else 1f; v.scaleY = v.scaleX
     }
     private fun pill(label: String, primary: Boolean, click: (View) -> Unit) = tv(label, 16f, medium = true).apply {
-        gravity = Gravity.CENTER; isFocusable = true; isClickable = true; setPadding(px(24f), 0, px(24f), 0)
+        gravity = Gravity.CENTER; isFocusable = true; isClickable = true; nohl(); setPadding(px(24f), 0, px(24f), 0)
         stylePill(this, primary, false)
         setOnFocusChangeListener { v, f -> stylePill(v as TextView, primary, f) }
         setOnClickListener { click(it) }
@@ -688,7 +705,7 @@ class YtTvActivity : AppCompatActivity() {
     private fun cardView(c: Card, row: List<Card>, w: Int): View = when (c) {
         is Card.V -> {
             val v = c.v
-            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; clipChildren = false; clipToPadding = false }
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; nohl(); clipChildren = false; clipToPadding = false }
             val f = FrameLayout(this).apply { clipToOutline = true; outlineProvider = round(12f); setBackgroundColor(CHIP) }
             val id = YouTube.videoId(v.url)
             f.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP
@@ -707,7 +724,7 @@ class YtTvActivity : AppCompatActivity() {
             }
             box.addView(f, LinearLayout.LayoutParams(w, w * 9 / 16))
             box.addView(tv(v.title, 15.5f, medium = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(0, px(12f), 0, 0) }, LinearLayout.LayoutParams(w, -2))
-            val meta = listOf(v.channel, v.dateText.replace(" · ", " • ")).filter { it.isNotBlank() }.joinToString(" • ")
+            val meta = listOf(v.channel, ru(v.dateText).replace(" · ", " • ")).filter { it.isNotBlank() }.joinToString(" • ")
             if (meta.isNotBlank()) box.addView(tv(meta, 13.5f, GRAY).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(0, px(4f), 0, 0) }, LinearLayout.LayoutParams(w, -2))
             focusFx(box, f, 12f)
             val vl = row.filterIsInstance<Card.V>().map { it.v }
@@ -721,7 +738,7 @@ class YtTvActivity : AppCompatActivity() {
             box
         }
         is Card.C -> {
-            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isFocusable = true; isClickable = true }
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isFocusable = true; isClickable = true; nohl() }
             val s = (w * 0.62f).toInt()
             val av = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = circle(); setBackgroundColor(CHIP) }
             ImageLoader.load(av, c.avatar)
@@ -738,7 +755,7 @@ class YtTvActivity : AppCompatActivity() {
             box
         }
         is Card.P -> {
-            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; clipChildren = false }
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; nohl(); clipChildren = false }
             val f = FrameLayout(this).apply { clipToOutline = true; outlineProvider = round(12f); setBackgroundColor(CHIP) }
             f.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ImageLoader.load(this, c.thumb) }, FrameLayout.LayoutParams(-1, -1))
             if (c.count.isNotBlank()) {
@@ -802,7 +819,7 @@ class YtTvActivity : AppCompatActivity() {
         val l = LinearLayout(this).apply { setPadding(px(24f), px(4f), px(24f), px(22f)); clipChildren = false }
         chips.forEach { c ->
             l.addView(tv(c.text, 16f, medium = true).apply {
-                gravity = Gravity.CENTER; isFocusable = true; isClickable = true; setPadding(px(20f), 0, px(20f), 0)
+                gravity = Gravity.CENTER; isFocusable = true; isClickable = true; nohl(); setPadding(px(20f), 0, px(20f), 0)
                 fun paint(f: Boolean) { setTextColor(if (f || c.selected) Color.BLACK else Color.WHITE)
                     background = GradientDrawable().apply { setColor(if (f) Color.WHITE else if (c.selected) 0xFFE6E6E6.toInt() else CHIP); cornerRadius = px(8f).toFloat() }
                     scaleX = if (f) 1.06f else 1f; scaleY = scaleX }
