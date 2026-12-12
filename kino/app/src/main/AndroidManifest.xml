@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- установка обновлений с GitHub -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- автообновление без вопросов на Android 12+ -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -221,6 +223,9 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation"
             android:windowSoftInputMode="adjustResize" />
         <receiver android:name=".data.NewEpisodes$Receiver" android:exported="false" />
+        <receiver android:name=".data.AutoUpdate$Status" android:exported="false" />
+        <service android:name=".data.AutoUpdate$Job" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Kino в фоне: ждёт видео с телефона (включение устройства, сигнал лаунчера) -->
         <service android:name=".data.Background$Keeper" android:exported="false"
             android:foregroundServiceType="dataSync" />

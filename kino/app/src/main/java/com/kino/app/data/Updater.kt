@@ -110,6 +110,15 @@ object Updater {
         return null
     }
 
+    /** для автообновления */
+    fun latestOrNull(ctx: Context): Release? = runCatching { fetchLatest(ctx) }.getOrNull()
+    fun newer(ctx: Context, r: Release) = isNewer(ctx, r)
+    fun sha256(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { i -> val b = ByteArray(65536); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun isNewer(ctx: Context, r: Release): Boolean =
         if (r.code > 0) r.code > currentCode(ctx) else ver(r.name) > ver(currentName(ctx))
 
@@ -120,6 +129,8 @@ object Updater {
     /** Проверка при запуске: не чаще раза в 12 часов, молча, если обновлений нет. */
     fun autoCheck(act: Activity) {
         // установщик прошлого обновления больше не нужен — не занимаем память
+        // автообновление включено — оно само скачает и поставит, без окна «Доступна версия»
+        if (AutoUpdate.enabled(act)) { AutoUpdate.Job.runNow(act); return }
         Thread { runCatching { File(act.cacheDir, "updates").listFiles()?.forEach { it.delete() } } }.start()
         if (!auto(act) || System.currentTimeMillis() - lastCheck(act) < 12 * 3600_000L) return
         check(act, manual = false)

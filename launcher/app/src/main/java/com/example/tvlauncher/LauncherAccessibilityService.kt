@@ -20,6 +20,31 @@ class LauncherAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var inst: LauncherAccessibilityService? = null
+        /** до этого момента (uptime) окно установщика нажимаем сами — идёт автообновление */
+        @Volatile
+        var autoInstallUntil = 0L
+        fun allowAutoInstall(ms: Long = 10 * 60_000L) { autoInstallUntil = SystemClock.uptimeMillis() + ms }
+    }
+
+    /** Автообновление: в окне системного установщика нажать «Установить/Обновить», затем «Готово». */
+    private fun autoInstallClick(n: Int, done: Boolean = false) {
+        if (SystemClock.uptimeMillis() > autoInstallUntil) return
+        val root = rootInActiveWindow
+        val pkg = root?.packageName?.toString().orEmpty()
+        if (root != null && pkg.contains("installer", true)) {
+            val words = if (done) listOf("Готово", "Done", "ГОТОВО", "DONE") else listOf("Установить", "Обновить", "Install", "Update", "УСТАНОВИТЬ", "ОБНОВИТЬ", "INSTALL", "UPDATE")
+            for (w in words) {
+                val node = root.findAccessibilityNodeInfosByText(w)?.firstOrNull { it.text?.toString()?.trim().equals(w, true) && it.isEnabled }
+                var c = node
+                while (c != null && !c.isClickable) c = c.parent
+                if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    // после «Установить» ждём экран «Приложение установлено» и жмём «Готово»
+                    if (!done) h.postDelayed({ autoInstallClick(0, done = true) }, 2500)
+                    return
+                }
+            }
+        }
+        if (n < (if (done) 25 else 10)) h.postDelayed({ autoInstallClick(n + 1, done) }, if (done) 800L else 500L)
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -206,6 +231,9 @@ class LauncherAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            SystemClock.uptimeMillis() < autoInstallUntil && event.packageName?.toString()?.contains("installer", true) == true)
+            h.postDelayed({ autoInstallClick(0) }, 400)
         if (busy) return
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return

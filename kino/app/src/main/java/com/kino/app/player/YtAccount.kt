@@ -371,7 +371,8 @@ object YtAccount {
     // ---------------- Сообщество (посты каналов) ----------------
 
     data class Post(val channel: String, val channelUrl: String, val avatar: String?, val time: String, val text: String,
-                    val images: List<String>, val videoUrl: String?, val videoTitle: String?, val poll: List<String>, val likes: String)
+                    val images: List<String>, val videoUrl: String?, val videoTitle: String?, val poll: List<String>, val likes: String,
+                    val postId: String = "", val comments: String = "")
 
     private val POST_TABS = listOf("Egljb21tdW5pdHnyBgQKAkoA", "EgVwb3N0c_IGBAoCSgA=", "Egljb21tdW5pdHk=")
 
@@ -408,9 +409,18 @@ object YtAccount {
             }
             out += Post(text(author), if (chId.startsWith("UC")) "https://www.youtube.com/channel/$chId" else "", avatar,
                 text(o.optJSONObject("publishedTimeText")), text(o.optJSONObject("contentText")), imgs, vUrl, vTitle, poll,
-                text(o.optJSONObject("voteCount")))
+                text(o.optJSONObject("voteCount")), id, commentsOf(o))
         }
         return out
+    }
+
+    /** число комментариев записи — на кнопке 💬 («76», «2 тыс.») */
+    private fun commentsOf(o: JSONObject): String {
+        var c = ""
+        walk(o.optJSONObject("actionButtons") ?: JSONObject()) { k, x ->
+            if (c.isEmpty() && k == "replyButton") x.optJSONObject("buttonRenderer")?.let { b -> c = text(b.optJSONObject("text")).trim() }
+        }
+        return c.takeIf { it.any { ch -> ch.isDigit() } }.orEmpty()
     }
 
     /** Обойти весь JSON: для каждого объекта — (ключ, объект). */

@@ -366,6 +366,15 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 .view.setOnClickListener { com.kino.app.data.Updater.folderDialog(requireActivity()) }
             switchRow(this, R.drawable.ic_download, cGreen, "Проверять автоматически", "При запуске, через GitHub",
                 com.kino.app.data.Updater.auto(ctx)) { prefs.edit().putBoolean("upd_auto", it).apply() }
+            switchRow(this, R.drawable.ic_refresh, cGreen, "Обновлять автоматически",
+                "Вышел релиз — Kino сам скачает и установит (каждые 3 ч, не во время просмотра)",
+                com.kino.app.data.AutoUpdate.enabled(ctx)) { on ->
+                if (on && android.os.Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
+                    android.widget.Toast.makeText(ctx, "Разрешите Kino устанавливать приложения — и автообновление заработает", android.widget.Toast.LENGTH_LONG).show()
+                    runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${ctx.packageName}"))) }
+                }
+                com.kino.app.data.AutoUpdate.setEnabled(ctx, on)
+            }
             row(this, R.drawable.ic_info, cGreen, "Сообщить об ошибке", "Описание + журнал приложения → GitHub, Telegram или скопировать")
                 .view.setOnClickListener { com.kino.app.CrashLog.report(requireActivity()) }
         }
