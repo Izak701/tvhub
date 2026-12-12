@@ -1484,7 +1484,7 @@ class YouTubeActivity : AppCompatActivity() {
         Thread {
             runCatching { com.kino.app.player.YtCommunity.feed(this) }
             ui.post {
-                if (isFinishing || tk != token || tab != Tab.HOME || cells.any { it is Cell.Q }) return@post
+                if (isFinishing || tab != Tab.HOME || channel != null || query != null || cells.any { it is Cell.Q }) return@post
                 val ps = nextShelfPosts().takeIf { it.isNotEmpty() } ?: return@post
                 val i = cells.withIndex().filter { it.value is Cell.V }.getOrNull(5)?.index ?: return@post
                 cells = cells.toMutableList().apply { add(i, Cell.Q(ps)) }
