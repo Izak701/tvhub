@@ -56,6 +56,10 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     private var waiting: ((String) -> Unit)? = null
     private val seen = HashSet<String>()
     private var lastGiven = ""
+    /** что играет сейчас (серия и её поток) и что просим включить — чтобы не принять одно за другое */
+    private var playingUrl = ""
+    private var playingKey = ""
+    private var jobKey = ""
     private var jobStart = 0L
     var episodes: List<Ep> = emptyList(); private set
     var seasons: List<Season> = emptyList(); private set
@@ -180,6 +184,8 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
             if (url == lastGiven && SystemClock.uptimeMillis() - jobStart < 2500) return@post
             if (!seen.add(url)) return@post
             val cb = waiting ?: return@post
+            // поток серии, которая уже играет, — не ответ на просьбу включить другую
+            if (url == playingUrl && jobKey != playingKey) { android.util.Log.i("KinoEp", "ignore: это поток текущей серии"); return@post }
             lastGiven = url
             waiting = null
             web?.evaluateJavascript(MUTE_JS, null)
@@ -272,6 +278,13 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         }
     }
 
+    /** Что сейчас играет (открыли с сайта, а не через список): поток и отмеченная серия. */
+    fun nowPlaying(url: String?) {
+        if (url.isNullOrBlank()) return
+        playingUrl = url
+        episodes.firstOrNull { it.active }?.let { playingKey = it.label + "|" + it.season }
+    }
+
     /** Сверить «активную» серию с названием текущего видео («Сезон 2, Серия 4»): сайт мог пометить не ту. */
     fun alignActive(name: String?) {
         if (name.isNullOrBlank() || episodes.isEmpty()) return
@@ -360,8 +373,10 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         subs.clear()  // у новой серии свои субтитры — найдём заново
         onExtras?.invoke()
         val key = ep.label + "|" + ep.href
-        prefetched?.let { (k, url) -> if (k == key) { prefetched = null; mark(ep); done(url, ep.href.ifBlank { page }); return } }
-        start(ep, user = true) { url -> if (url != null) mark(ep); done(url, ep.href.ifBlank { page }) }
+        // заготовленная заранее ссылка — только если она для этой самой серии и не совпадает с текущей
+        prefetched?.let { (k, url) -> if (k == key && url != playingUrl) { prefetched = null; playingUrl = url; mark(ep); done(url, ep.href.ifBlank { page }); return } }
+        prefetched = null
+        start(ep, user = true) { url -> if (url != null) { playingUrl = url; mark(ep) }; done(url, ep.href.ifBlank { page }) }
     }
 
     /** Заранее получить ссылку на следующую серию (под конец текущей), чтобы переключиться сразу. */
@@ -373,6 +388,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     }
 
     private fun mark(ep: Ep) {
+        playingKey = ep.label + "|" + ep.season
         if (ep.href.isNotBlank()) page = ep.href
         episodes = episodes.map { it.copy(active = it.index == ep.index && it.href == ep.href && it.season == ep.season) }
         if (ep.season >= 0) seasons = seasons.map { it.copy(active = it.index == ep.season) }
@@ -468,25 +484,30 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         // уже виденные ссылки забываем всегда: при возврате к прошлой серии на той же странице
         // сайт отдаёт тот же адрес — раньше он игнорировался, и серия «не включалась»
         seen.clear(); jobStart = SystemClock.uptimeMillis()
+        jobKey = ep0.label + "|" + ep0.season
         open(target) { if (my != gen) return@open; locate(ep0) { ep ->
             if (finished || my != gen) return@locate
-            waiting = { u -> finish(u) }
+            // ответом считаем только поток, пришедший ПОСЛЕ нажатия на серию: до него плеер сайта
+            // часто сам грузит серию «по умолчанию» (обычно первую) — её принимали за нужную
+            val arm = { if (!finished && my == gen) waiting = { u -> finish(u) } }
             if (ep.frame.isNotEmpty()) {
                 // серия во встроенном плеере: просим его скрипт нажать (сначала сезон, потом серию)
                 val f = org.json.JSONObject.quote(ep.frame)
                 fun post(kind: String, i: Int) = web?.evaluateJavascript("(function(){var d={kino:'$kind',i:$i,frame:$f};" +
                     "document.querySelectorAll('iframe').forEach(function(x){try{x.contentWindow.postMessage(d,'*')}catch(e){}});})()", null)
-                if (ep.season >= 0) { post("season", ep.season); h.postDelayed({ post("ep", ep.index) }, 1300) } else post("ep", ep.index)
+                if (ep.season >= 0) { post("season", ep.season); h.postDelayed({ post("ep", ep.index); h.postDelayed(arm, 150) }, 1300) }
+                else { post("ep", ep.index); h.postDelayed(arm, 150) }
                 h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 3000)
             } else if (ep.href.isBlank()) {
                 // серия из другого сезона: сначала открыть вкладку сезона, потом нажать серию
                 web?.evaluateJavascript("(function(){var e=document.querySelector('[data-kino-ep=\"${ep.index}\"]');if(!e)return 'no';" +
                     "var s=${ep.season}>=0?document.querySelector('[data-kino-season=\"${ep.season}\"]'):null;" +
                     "function go(){try{e.scrollIntoView({block:'center'});}catch(x){} e.click();}" +
-                    "if(s && (e.offsetParent===null || !/active|current|selected/.test((s.className||'')+''))){try{s.click();}catch(x){} setTimeout(go,1300);} else go();" +
-                    "return 'ok';})()", null)
+                    "if(s && (e.offsetParent===null || !/active|current|selected/.test((s.className||'')+''))){try{s.click();}catch(x){} setTimeout(go,1300);return 'season';} else go();" +
+                    "return 'ok';})()") { res -> h.postDelayed(arm, if (res?.contains("season") == true) 1450L else 150L) }
                 h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 2500)
             } else {
+                arm()   // своя страница у серии — её поток и есть ответ
                 h.postDelayed({ if (!finished && my == gen) tapPlayer() }, 800)
             }
             // заставка или реклама перед видео — нажимаем ещё раз
