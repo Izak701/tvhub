@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import android.widget.Toast
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -52,7 +53,9 @@ class YtYouActivity : AppCompatActivity() {
     private var chip = 0
     private var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout? = null
 
-    private class Lib(val title: String, val sub: String, val thumb: String?, val badge: Int, val playlist: Boolean, val open: () -> Unit)
+    /** ytId — плейлист аккаунта YouTube, kinoId — плейлист Kino (их можно удалить из меню ⋯) */
+    private class Lib(val title: String, val sub: String, val thumb: String?, val badge: Int, val playlist: Boolean,
+                      val ytId: String? = null, val kinoId: String? = null, val open: () -> Unit)
     private var libs: List<Lib> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,7 +106,7 @@ class YtYouActivity : AppCompatActivity() {
         for ((ic, d, n) in listOf(Triple(R.drawable.ic_yt_home_outline, "Главная", "home"), Triple(R.drawable.ic_shorts, "Shorts", "shorts"),
             Triple(R.drawable.ic_yt_account, "Вы", ""))) {
             addView(ImageView(this@YtYouActivity).apply { setImageResource(ic); setColorFilter(Color.WHITE); contentDescription = d; isClickable = true
-                setOnClickListener { if (n.isNotEmpty()) nav(n) } }, LinearLayout.LayoutParams(0, px(28f), 1f))
+                setOnClickListener { if (n.isNotEmpty()) nav(n) else ScrollTop.toTop(content.parent as? View) } }, LinearLayout.LayoutParams(0, px(28f), 1f))
         }
     }
 
@@ -207,7 +210,8 @@ class YtYouActivity : AppCompatActivity() {
                 if (v.channelUrl.isNotBlank()) { isClickable = true; setOnClickListener { YtChannelActivity.openAny(this@YtYouActivity, v.channelUrl) } } },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4f) })
             r.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
-            r.addView(dots { shareText(v.url) }, LinearLayout.LayoutParams(px(28f), px(28f)))
+            r.addView(dots { vidMenu(v) }, LinearLayout.LayoutParams(px(28f), px(28f)))
+            card.setOnLongClickListener { vidMenu(v); true }
             card.addView(r, LinearLayout.LayoutParams(w, -2))
             histRow.addView(card, LinearLayout.LayoutParams(w, -2).apply { marginEnd = px(12f) })
         }
@@ -229,12 +233,14 @@ class YtYouActivity : AppCompatActivity() {
                     YtPlaylistActivity.open(ctx, "LL") })
                 runCatching { YtAccount.playlists() }.getOrDefault(emptyList()).forEach { p ->
                     if (p.url.contains("list=LL") || p.url.contains("list=WL")) return@forEach
-                    out += Lib(p.name, "Плейлист" + if (p.subs > 0) " · ${p.subs} видео" else "", p.avatar, R.drawable.ic_yt_playlist, true) {
+                    out += Lib(p.name, "Плейлист" + if (p.subs > 0) " · ${p.subs} видео" else "", p.avatar, R.drawable.ic_yt_playlist, true,
+                        ytId = com.kino.app.player.YtPlaylist.idOf(p.url)) {
                         YtPlaylistActivity.open(ctx, p.url) }
                 }
             }
             YtStore.lists(ctx).forEach { p ->
-                out += Lib(p.name, "Kino · Плейлист · ${p.vids.size} видео", p.vids.firstOrNull()?.let { it.thumb ?: thumbOf(it.url) }, R.drawable.ic_yt_playlist, true) {
+                out += Lib(p.name, "Kino · Плейлист · ${p.vids.size} видео", p.vids.firstOrNull()?.let { it.thumb ?: thumbOf(it.url) }, R.drawable.ic_yt_playlist, true,
+                    kinoId = p.id) {
                     nav("act:plist:" + p.id) }
             }
             ui.post { if (!isFinishing) { libs = out; paintLib(); swipe?.isRefreshing = false } }
@@ -257,9 +263,68 @@ class YtYouActivity : AppCompatActivity() {
             c.addView(tv(x.title, 17f, medium = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
             c.addView(tv(x.sub, 14f, GRAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4f) })
             row.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(dots { x.open() }, LinearLayout.LayoutParams(px(36f), px(36f)))
+            row.addView(dots { libMenu(x) }, LinearLayout.LayoutParams(px(36f), px(36f)))
+            row.setOnLongClickListener { libMenu(x); true }
             libList.addView(row)
         }
+        // ＋ Новый плейлист — внизу списка, как в YouTube
+        val add = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16f), px(12f), px(8f), px(12f)); isClickable = true
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, null)
+            setOnClickListener { createPlaylist() } }
+        add.addView(ImageView(this).apply { setImageResource(R.drawable.ic_add); setColorFilter(WHITE); scaleType = ImageView.ScaleType.CENTER
+            background = GradientDrawable().apply { setColor(CHIP); cornerRadius = px(10f).toFloat() } }, LinearLayout.LayoutParams(px(56f), px(56f)))
+        add.addView(tv("Новый плейлист", 17f, medium = true).apply { setPadding(px(16f), 0, 0, 0) })
+        libList.addView(add)
+    }
+
+    private fun libMenu(x: Lib) {
+        val items = arrayListOf(YtSheet.Item(R.drawable.ic_play, "Открыть") { x.open() })
+        x.ytId?.let { id -> items += YtSheet.Item(R.drawable.ic_share, "Поделиться") { shareText("https://www.youtube.com/playlist?list=$id") } }
+        if (x.ytId != null || x.kinoId != null) items += YtSheet.Item(R.drawable.ic_delete, "Удалить плейлист") {
+            androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Удалить плейлист «${x.title}»?")
+                .setMessage(if (x.ytId != null) "Плейлист удалится из аккаунта YouTube (сохранённый чужой — уберётся из библиотеки)." else "Плейлист Kino удалится с устройства.")
+                .setNegativeButton("Оставить", null).setPositiveButton("Удалить") { _, _ ->
+                    val kid = x.kinoId
+                    if (kid != null) { YtStore.deleteList(this, kid); loadLibrary(); return@setPositiveButton }
+                    val id = x.ytId ?: return@setPositiveButton
+                    Thread {
+                        val r = runCatching { YtAccount.deletePlaylist(id) }.recoverCatching { YtAccount.savePlaylist(id, false) }
+                        ui.post { Toast.makeText(this, if (r.isSuccess) "Удалено: «${x.title}»" else "YouTube не удалил: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                            if (r.isSuccess) loadLibrary() }
+                    }.start()
+                }.show()
+        }
+        YtSheet.menu(this, items, x.title)
+    }
+
+    private fun createPlaylist() {
+        val input = android.widget.EditText(this).apply { hint = "Название"; setSingleLine() }
+        val pad = FrameLayout(this).apply { setPadding(px(20f), px(8f), px(20f), 0); addView(input) }
+        val signed = YtAccount.signedIn()
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle(if (signed) "Новый плейлист YouTube" else "Новый плейлист Kino").setView(pad)
+            .setNegativeButton("Отмена", null).setPositiveButton("Создать") { _, _ ->
+                val name = input.text.toString().trim().ifBlank { return@setPositiveButton }
+                if (!signed) { YtStore.createList(this, name, null); loadLibrary(); return@setPositiveButton }
+                val privs = listOf("PRIVATE" to "Ограниченный доступ", "UNLISTED" to "Доступ по ссылке", "PUBLIC" to "Открытый доступ")
+                YtSheet.choice(this, "Кто может смотреть", privs.map { it.second }, 0) { w ->
+                    Thread {
+                        val r = runCatching { YtAccount.createPlaylist(name, null, privs[w].first) }
+                        ui.post { Toast.makeText(this, if (r.isSuccess) "Плейлист «$name» создан" else "YouTube не создал: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                            if (r.isSuccess) loadLibrary() }
+                    }.start()
+                }
+            }.show()
+    }
+
+    private fun vidMenu(v: YouTube.Vid) {
+        val items = arrayListOf(
+            YtSheet.Item(R.drawable.ic_yt_save, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Сохранить в «Смотреть позже»") {
+                Toast.makeText(this, if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show() },
+            YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },
+            YtSheet.Item(R.drawable.ic_download, "Скачать") { com.kino.app.player.DownloadService.start(this, v.url, v.title, "", ytHeight = 1080) },
+            YtSheet.Item(R.drawable.ic_share, "Поделиться") { shareText(v.url) })
+        if (v.channelUrl.isNotBlank()) items += YtSheet.Item(R.drawable.ic_people, "Перейти на канал") { YtChannelActivity.openAny(this, v.channelUrl) }
+        YtSheet.menu(this, items)
     }
 
     private fun shareText(t: String) {

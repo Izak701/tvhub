@@ -39,6 +39,8 @@ class MainActivity : AppCompatActivity() {
         if (isTv(this)) { setupTv(bottom, savedInstanceState); return }
         val nav: com.google.android.material.navigation.NavigationBarView = bottom
         navView = nav
+        // повторное нажатие на вкладку — наверх
+        nav.setOnItemReselectedListener { ScrollTop.toTop(supportFragmentManager.fragments.lastOrNull { it.isVisible }?.view) }
         nav.setOnItemSelectedListener { item ->
             if (isTv(this) && UiMode.chosen(this) && item.itemId == R.id.nav_main) { openTvHome(); return@setOnItemSelectedListener false }
             show(when (item.itemId) {
