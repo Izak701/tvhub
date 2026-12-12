@@ -211,6 +211,14 @@ object YtAccount {
         call(if (save) "like/like" else "like/removelike", JSONObject().put("target", JSONObject().put("playlistId", id)))
     }
 
+    /** Убрать ролик из своего плейлиста (LL — снять 👍, как делает YouTube для «Понравившихся»). */
+    fun removeFromPlaylist(playlistId: String, videoId: String) {
+        if (playlistId == "LL") { rate(videoId, "removelike"); return }
+        val r = call("browse/edit_playlist", JSONObject().put("playlistId", playlistId).put("actions", JSONArray().put(
+            JSONObject().put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID").put("removedVideoId", videoId))))
+        if (r.optString("status").let { it.isNotBlank() && it != "STATUS_SUCCEEDED" }) error("YouTube: ${r.optString("status")}")
+    }
+
     /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */
     fun createPlaylist(title: String, videoId: String, privacy: String = "PRIVATE") {
         call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)

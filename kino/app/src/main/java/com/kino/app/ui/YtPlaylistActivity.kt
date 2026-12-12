@@ -55,6 +55,8 @@ class YtPlaylistActivity : AppCompatActivity() {
     private var next: String? = null
     private var loadingMore = false
     private var tint = 0xFF2B2B40.toInt()
+    private var editable = false
+    private lateinit var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 
     private lateinit var list: RecyclerView
     private lateinit var bgView: View
@@ -90,7 +92,14 @@ class YtPlaylistActivity : AppCompatActivity() {
                 if (lm.findLastVisibleItemPosition() >= vids.size - 5) more()
             }
         })
-        col.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        // потянуть вниз — обновить
+        swipe = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this).apply {
+            setColorSchemeColors(0xFFFF0033.toInt()); setProgressBackgroundColorSchemeColor(0xFF232327.toInt())
+            setOnRefreshListener { next = null; load() }
+            addView(list, ViewGroup.LayoutParams(-1, -1))
+        }
+        col.addView(swipe, LinearLayout.LayoutParams(-1, 0, 1f))
+        swipeToRemove()
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         paintBg()
@@ -129,8 +138,9 @@ class YtPlaylistActivity : AppCompatActivity() {
             val r = runCatching { YtPlaylist.open(id) }
             ui.post {
                 if (isFinishing) return@post
+                swipe.isRefreshing = false
                 r.onSuccess { o ->
-                    header = o.header; vids = o.items; next = o.next; barTitle.text = o.header.title
+                    header = o.header; vids = o.items; next = o.next; barTitle.text = o.header.title; editable = o.editable
                     adapter.notifyDataSetChanged()
                     ImageLoader.loadBitmap(o.header.cover) { bm -> ui.post { if (bm != null && !isFinishing) runCatching { tint = tintFrom(bm); paintBg() } } }
                     // аватара автора в ответе нет — берём с его канала
@@ -199,9 +209,72 @@ class YtPlaylistActivity : AppCompatActivity() {
             YtSheet.Item(R.drawable.ic_download, "Скачать") { downloadAll() }))
     }
 
+    /** убрать ролик из своего плейлиста: сразу из списка, на YouTube — в фоне; не вышло — вернуть на место */
+    private fun remove(v: YouTube.Vid) {
+        val i = vids.indexOf(v).takeIf { it >= 0 } ?: return
+        val vid = YouTube.videoId(v.url) ?: return
+        vids = vids.toMutableList().also { it.removeAt(i) }
+        adapter.notifyItemRemoved(i + 1)
+        adapter.notifyItemRangeChanged(i + 1, vids.size - i)
+        val name = header?.title ?: "плейлиста"
+        Thread {
+            val r = runCatching { YtAccount.removeFromPlaylist(id, vid) }
+            ui.post {
+                if (isFinishing) return@post
+                if (r.isSuccess) Toast.makeText(this, "Удалено из «$name»", Toast.LENGTH_SHORT).show()
+                else {
+                    vids = vids.toMutableList().also { it.add(i.coerceAtMost(it.size), v) }
+                    adapter.notifyDataSetChanged()
+                    Toast.makeText(this, "YouTube не удалил: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    /** свайп влево по ролику — «Удалить» или «Оставить», как в YouTube */
+    private fun swipeToRemove() {
+        val red = 0xFFCC1F1F.toInt()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = px(15f).toFloat(); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+        val bgPaint = android.graphics.Paint().apply { color = red }
+        val trash = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_delete)?.mutate()?.apply { setTint(Color.WHITE) }
+        androidx.recyclerview.widget.ItemTouchHelper(object : androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(0, androidx.recyclerview.widget.ItemTouchHelper.LEFT) {
+            override fun getSwipeDirs(rv: RecyclerView, h: RecyclerView.ViewHolder) =
+                if (editable && h.bindingAdapterPosition > 0) androidx.recyclerview.widget.ItemTouchHelper.LEFT else 0
+            override fun onMove(rv: RecyclerView, a: RecyclerView.ViewHolder, b: RecyclerView.ViewHolder) = false
+            override fun getSwipeThreshold(h: RecyclerView.ViewHolder) = 0.35f
+            override fun onSwiped(h: RecyclerView.ViewHolder, dir: Int) {
+                val p = h.bindingAdapterPosition
+                val v = vids.getOrNull(p - 1) ?: run { adapter.notifyItemChanged(p); return }
+                androidx.appcompat.app.AlertDialog.Builder(this@YtPlaylistActivity)
+                    .setTitle("Удалить из «${header?.title ?: "плейлиста"}»?").setMessage(v.title)
+                    .setPositiveButton("Удалить") { _, _ -> remove(v) }
+                    .setNegativeButton("Оставить") { _, _ -> adapter.notifyItemChanged(p) }
+                    .setOnCancelListener { adapter.notifyItemChanged(p) }
+                    .show()
+            }
+            override fun onChildDraw(c: android.graphics.Canvas, rv: RecyclerView, h: RecyclerView.ViewHolder, dX: Float, dY: Float, state: Int, active: Boolean) {
+                val it = h.itemView
+                if (dX < 0) {
+                    c.drawRect(it.right + dX, it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat(), bgPaint)
+                    val label = "Удалить"
+                    val tw = paint.measureText(label)
+                    val cy = (it.top + it.bottom) / 2f
+                    val ic = px(24f)
+                    val x = it.right - px(20f) - tw
+                    c.drawText(label, x, cy + paint.textSize / 3, paint)
+                    trash?.setBounds((x - px(8f) - ic).toInt(), (cy - ic / 2).toInt(), (x - px(8f)).toInt(), (cy + ic / 2).toInt())
+                    if (it.right + dX < x - px(8f) - ic) trash?.draw(c)
+                }
+                super.onChildDraw(c, rv, h, dX, dY, state, active)
+            }
+        }).attachToRecyclerView(list)
+    }
+
     private fun videoMenu(v: YouTube.Vid) {
         val later = YtStore.isLater(this, v.url)
-        val items = arrayListOf(
+        val items = arrayListOf<YtSheet.Item>()
+        if (editable) items += YtSheet.Item(R.drawable.ic_delete, "Удалить из «${header?.title ?: "плейлиста"}»") { remove(v) }
+        items += listOf(
             YtSheet.Item(R.drawable.ic_yt_save, if (later) "Убрать из «Смотреть позже»" else "Сохранить в «Смотреть позже»") {
                 Toast.makeText(this, if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show() },
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },
@@ -275,7 +348,7 @@ class YtPlaylistActivity : AppCompatActivity() {
     private fun row(v: YouTube.Vid, i: Int): View {
         val row = LinearLayout(this).apply { setPadding(px(16f), px(8f), px(4f), px(8f)); isClickable = true
             background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, null)
-            setOnClickListener { playFrom(i) }; setOnLongClickListener { videoMenu(v); true } }
+            setOnClickListener { playFrom(vids.indexOf(v).coerceAtLeast(0)) }; setOnLongClickListener { videoMenu(v); true } }
         val w = if (wide) px(170f) else px(146f)
         val f = FrameLayout(this).apply { clipToOutline = true; outlineProvider = round(px(8f).toFloat()); setBackgroundColor(0x33FFFFFF) }
         f.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ImageLoader.load(this, v.thumb) }, FrameLayout.LayoutParams(-1, -1))

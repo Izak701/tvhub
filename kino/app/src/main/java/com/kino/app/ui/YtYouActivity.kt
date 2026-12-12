@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -49,6 +50,7 @@ class YtYouActivity : AppCompatActivity() {
     private lateinit var libList: LinearLayout
     private lateinit var chipsRow: LinearLayout
     private var chip = 0
+    private var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout? = null
 
     private class Lib(val title: String, val sub: String, val thumb: String?, val badge: Int, val playlist: Boolean, val open: () -> Unit)
     private var libs: List<Lib> = emptyList()
@@ -65,7 +67,13 @@ class YtYouActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = true }
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, px(16f)) }
         scroll.addView(content)
-        frame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        // потянуть вниз — обновить историю и библиотеку
+        swipe = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this).apply {
+            setColorSchemeColors(0xFFFF0033.toInt()); setProgressBackgroundColorSchemeColor(0xFF232327.toInt())
+            setOnRefreshListener { loadHistory(); loadLibrary(); ui.postDelayed({ isRefreshing = false }, 12000) }
+            addView(scroll, ViewGroup.LayoutParams(-1, -1))
+        }
+        frame.addView(swipe, FrameLayout.LayoutParams(-1, -1))
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(View(this).apply { setBackgroundColor(0x1AFFFFFF) }, LinearLayout.LayoutParams(-1, px(1f)))
         root.addView(bottomNav(), LinearLayout.LayoutParams(-1, -2))
@@ -229,7 +237,7 @@ class YtYouActivity : AppCompatActivity() {
                 out += Lib(p.name, "Kino · Плейлист · ${p.vids.size} видео", p.vids.firstOrNull()?.let { it.thumb ?: thumbOf(it.url) }, R.drawable.ic_yt_playlist, true) {
                     nav("act:plist:" + p.id) }
             }
-            ui.post { if (!isFinishing) { libs = out; paintLib() } }
+            ui.post { if (!isFinishing) { libs = out; paintLib(); swipe?.isRefreshing = false } }
         }.start()
     }
 

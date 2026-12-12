@@ -287,7 +287,8 @@ object YtChannel {
 object YtPlaylist {
     data class Header(val id: String, val title: String, val owner: String, val ownerUrl: String, val ownerAvatar: String?,
                       val stats: String, val cover: String?, val description: String)
-    data class Opened(val header: Header, val items: List<YouTube.Vid>, val next: String?)
+    /** editable — свой плейлист аккаунта: ролики можно удалять (как «Удалить из плейлиста» в YouTube) */
+    data class Opened(val header: Header, val items: List<YouTube.Vid>, val next: String?, val editable: Boolean = false)
 
     private fun content(o: JSONObject?): String = o?.optString("content").orEmpty()
 
@@ -296,7 +297,8 @@ object YtPlaylist {
     fun open(id: String): Opened {
         val r = YtAccount.api("browse", JSONObject().put("browseId", "VL$id"))
         val items = YtAccount.videos(r)
-        return Opened(header(id, r, items), items, YtAccount.token(r))
+        val editable = YtAccount.signedIn() && (id == "LL" || id == "WL" || r.toString().contains("ACTION_REMOVE_VIDEO"))
+        return Opened(header(id, r, items), items, YtAccount.token(r), editable)
     }
 
     fun more(token: String): Pair<List<YouTube.Vid>, String?> {
