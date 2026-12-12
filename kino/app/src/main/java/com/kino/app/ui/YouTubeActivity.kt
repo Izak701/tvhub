@@ -826,8 +826,9 @@ class YouTubeActivity : AppCompatActivity() {
             return
         }
         load {
-            val (v, c) = YouTube.search(q)
-            (if (c.isNotEmpty()) listOf(Cell.H("Каналы")) + c.take(4).map { Cell.C(it) } + Cell.H("Ролики") else emptyList()) + v.map { Cell.V(it) }
+            val (feed, c) = YouTube.search(q)
+            (if (c.isNotEmpty()) listOf(Cell.H("Каналы")) + c.take(4).map { Cell.C(it) } + Cell.H("Ролики и плейлисты") else emptyList()) +
+                feed.map { if (it is YouTube.Vid) Cell.V(it) else Cell.C(it as YouTube.Chan) }
         }
     }
 

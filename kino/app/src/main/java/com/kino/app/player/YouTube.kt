@@ -140,15 +140,20 @@ object YouTube {
     private fun yt(): org.schabi.newpipe.extractor.StreamingService { init(); return NewPipe.getService(0) }
 
     /** Поиск: ролики и каналы. */
-    fun search(q: String): Pair<List<Vid>, List<Chan>> {
+    /**
+     * Поиск как на YouTube: каналы отдельно; ролики и плейлисты (сезоны сериалов и т. п.) — в порядке выдачи.
+     * В ленте: Vid — ролик, Chan с адресом …list=… — плейлист (4-е поле — число видео).
+     */
+    fun search(q: String): Pair<List<Any>, List<Chan>> {
         val s = yt()
         val info = org.schabi.newpipe.extractor.search.SearchInfo.getInfo(s, s.searchQHFactory.fromQuery(q))
-        val v = ArrayList<Vid>(); val c = ArrayList<Chan>()
+        val feed = ArrayList<Any>(); val c = ArrayList<Chan>()
         for (it in info.relatedItems) when (it) {
-            is org.schabi.newpipe.extractor.stream.StreamInfoItem -> if (!it.isShortFormContent) v += vid(it)
+            is org.schabi.newpipe.extractor.stream.StreamInfoItem -> if (!it.isShortFormContent) feed += vid(it)
             is org.schabi.newpipe.extractor.channel.ChannelInfoItem -> c += Chan(it.url, it.name, best(it.thumbnails), it.subscriberCount)
+            is org.schabi.newpipe.extractor.playlist.PlaylistInfoItem -> feed += Chan(it.url, it.name, best(it.thumbnails), it.streamCount)
         }
-        return v to c
+        return feed to c
     }
 
     /** Канал: сведения и свежие ролики (вкладка «Видео»). */
