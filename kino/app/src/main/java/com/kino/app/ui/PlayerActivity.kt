@@ -77,9 +77,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun prefs() = getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val mp: MediaPlayer? get() = svc?.mp
-    private val duration: Long get() = svc?.durationMs ?: 0L
+    private val duration: Long get() = embed?.lenMs ?: svc?.durationMs ?: 0L
     private var keySeek = -1L
-    private val doKeySeek = Runnable { if (keySeek >= 0) { noteSeek(keySeek); svc?.seekTo(keySeek); keySeek = -1L } }
+    private val doKeySeek = Runnable { if (keySeek >= 0) { noteSeek(keySeek); seekToMs(keySeek); keySeek = -1L } }
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -212,6 +212,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     override fun onDestroy() {
+        stopEmbed()
         runCatching { contentResolver.unregisterContentObserver(brightObserver) }
         if (com.kino.app.player.Together.role.isNotEmpty()) com.kino.app.player.Together.stop()
         handler.removeCallbacks(guestWatch)
@@ -276,6 +277,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onStop() {
         super.onStop()
+        embed?.let { if (isFinishing) stopEmbed() else it.pause() }
         handler.removeCallbacksAndMessages(null)
         svc?.let { s ->
             if (s.listener === this) s.listener = null   // экран просмотра мог уже подключиться
@@ -315,7 +317,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onVlcEvent(ev: MediaPlayer.Event) {
         when (ev.type) {
-            MediaPlayer.Event.Playing -> { playBtn.setImageResource(R.drawable.ic_pause); buffering(false); updateTrackButtons(); theaterSync() }
+            MediaPlayer.Event.Playing -> { stopEmbed(); playBtn.setImageResource(R.drawable.ic_pause); buffering(false); updateTrackButtons(); theaterSync() }
             MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted -> updateTrackButtons()
             MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> playBtn.setImageResource(R.drawable.ic_play)
             MediaPlayer.Event.Buffering -> buffering(ev.buffering < 100f)
@@ -362,6 +364,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         val it = s.current() ?: return
         findViewById<TextView>(R.id.title).text = it.name
+        // переключили ролик — плеер YouTube (если был) на паузу, пока наш плеер пробует новый
+        embed?.let { e -> if (e.videoId != com.kino.app.player.YouTube.videoId(it.uri)) e.pause() }
         if (toWatch()) return   // следующий ролик в списке — YouTube: дальше в экране просмотра
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
         if (!epsAuto && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
@@ -1411,13 +1415,39 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return true
     }
 
+    // ---------- ролик, который YouTube не отдаёт нашему плееру: играет плеер YouTube, кнопки и пульт — наши ----------
+    private var embed: com.kino.app.player.YtEmbed? = null
+
     override fun onNeedYtSite(url: String) {
-        val s = svc; val items = s?.items?.toList().orEmpty(); val i = s?.index ?: 0
-        s?.close()
-        if (items.isEmpty()) YtSiteActivity.open(this, listOf(url), listOf(""), 0, null)
-        else YtSiteActivity.open(this, items.map { it.uri }, items.map { it.name }, i, YtWatchActivity.listTitle)
-        finish()
+        val id = com.kino.app.player.YouTube.videoId(url) ?: run { onNeedWeb(url, true); return }
+        buffering(false); hideSplash()
+        val e = embed ?: com.kino.app.player.YtEmbed(this).also { em ->
+            embed = em
+            val parent = videoLayout.parent as android.view.ViewGroup
+            parent.addView(em.view, parent.indexOfChild(videoLayout) + 1, android.view.ViewGroup.LayoutParams(-1, -1))
+        }
+        e.cb = object : com.kino.app.player.YtEmbed.Callback {
+            override fun onTick() {
+                syncPlayState()
+                buffering(e.state == 3 || e.state == -1)
+                if (e.lenMs > 0) { totalTime.text = fmt(e.lenMs); seek.isEnabled = true }
+                if (!userSeeking && keySeek < 0) {
+                    curTime.text = fmt(e.timeMs)
+                    if (e.lenMs > 0) seek.progress = (e.timeMs * 1000 / e.lenMs).toInt()
+                }
+            }
+            override fun onEnded() {
+                val s = svc
+                if (s != null && s.index < s.items.lastIndex) s.playIndex(s.index + 1) else onYoutubeEnded()
+            }
+            override fun onFailed(code: Int) { info("Плеер YouTube: ошибка $code — открываю сайт"); onNeedWeb(url, true) }
+        }
+        e.load(id)
+        setControls(true)
     }
+
+    private fun stopEmbed() { embed?.release(); embed = null }
+    private fun seekToMs(ms: Long) { embed?.seekTo(ms) ?: svc?.seekTo(ms) }
 
     override fun onNeedWeb(url: String, stay: Boolean) {
         val ref = svc?.referer.orEmpty()
@@ -1427,21 +1457,21 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     private fun syncPlayState() {
-        playBtn.setImageResource(if (mp?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play)
+        playBtn.setImageResource(if ((embed?.playing ?: mp?.isPlaying) == true) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
     private fun buffering(on: Boolean) {
         findViewById<View>(R.id.buffering).visibility = if (on) View.VISIBLE else View.GONE
     }
 
-    private fun togglePlay() { svc?.toggle(); setControls(true) }
+    private fun togglePlay() { embed?.let { it.toggle(); syncPlayState() } ?: svc?.toggle(); setControls(true) }
 
     private fun seekBy(ms: Long) {
         val s = svc ?: return
         if (duration <= 0) return
-        val t = (s.mp.time + ms).coerceIn(0, duration - 1000)
+        val t = ((embed?.timeMs ?: s.mp.time) + ms).coerceIn(0, duration - 1000)
         noteSeek(t)
-        s.seekTo(t)
+        seekToMs(t)
         info((if (ms > 0) "+" else "−") + "${abs(ms) / 1000} с  (${fmt(t)})")
     }
 
@@ -1522,7 +1552,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             override fun onStartTrackingTouch(sb: SeekBar) { userSeeking = true; handler.removeCallbacks(hideControls) }
             override fun onStopTrackingTouch(sb: SeekBar) {
                 userSeeking = false
-                if (duration > 0) { noteSeek(sb.progress * duration / 1000); svc?.seekTo(sb.progress * duration / 1000) }
+                if (duration > 0) { noteSeek(sb.progress * duration / 1000); seekToMs(sb.progress * duration / 1000) }
                 scheduleHide()
             }
         })
@@ -2009,7 +2039,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (s.qualities.isNotEmpty()) items += YtSheet.Item(R.drawable.ic_layers, "Качество",
             s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто") { qualityMenu() }
         items += YtSheet.Item(R.drawable.ic_speed, "Скорость", if (s.rate == 1f) "Обычная" else "${s.rate}×") { speedMenu() }
-        if (realSpu().isNotEmpty() || siteSubs().isNotEmpty()) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры",
+        embed?.let { e -> items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (e.captions) "Вкл." else "Выкл.") { e.setCaptions(!e.captions) } }
+        if (embed == null && (realSpu().isNotEmpty() || siteSubs().isNotEmpty())) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры",
             if ((mp?.spuTrack ?: -1) < 0) "Выкл." else "Вкл.") { subsMenu() }
         if (realAudio().size > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audioMenu() }
         items += YtSheet.Item(R.drawable.ic_rotate, "Повтор видео", if (s.loopOne) "Вкл." else "Выкл.") {
