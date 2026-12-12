@@ -139,7 +139,13 @@ class YtChannelActivity : AppCompatActivity() {
         list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) { onScroll() }
         })
-        body.addView(list, FrameLayout.LayoutParams(-1, -1))
+        // потянуть вниз — обновить канал (текущую вкладку)
+        swipe = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this).apply {
+            setColorSchemeColors(0xFFFF0033.toInt()); setProgressBackgroundColorSchemeColor(0xFF232327.toInt())
+            setOnRefreshListener { reload() }
+            addView(list, ViewGroup.LayoutParams(-1, -1))
+        }
+        body.addView(swipe, FrameLayout.LayoutParams(-1, -1))
         // вкладки, прилипшие под верхней строкой (как в YouTube при прокрутке)
         sticky = FrameLayout(this).apply { setBackgroundColor(BG); visibility = View.GONE; isClickable = true }
         body.addView(sticky, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -174,6 +180,13 @@ class YtChannelActivity : AppCompatActivity() {
 
     // ---------------- загрузка ----------------
 
+    private var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout? = null
+    private fun reload() {
+        cache.clear()
+        ui.postDelayed({ swipe?.isRefreshing = false }, 12000)
+        if (tab <= 0 || header == null) load() else { val t = tab; tab = -1; selectTab(t) }
+    }
+
     private fun load() {
         val my = ++token
         Thread {
@@ -189,6 +202,7 @@ class YtChannelActivity : AppCompatActivity() {
                     if (o.home.items.isEmpty()) tabs.indexOfFirst { it.kind == Kind.VIDEOS }.takeIf { it > 0 }?.let { selectTab(it) }
                 }.onFailure { e ->
                     android.util.Log.w("KinoYT", "channel open failed", e)
+                    swipe?.isRefreshing = false
                     rows = listOf(Row.Empty("Не удалось открыть канал: ${e.message}")); adapter.notifyDataSetChanged()
                 }
             }
@@ -196,6 +210,7 @@ class YtChannelActivity : AppCompatActivity() {
     }
 
     private fun show(items: List<Item>, ch: List<YtChannel.Chip>, nx: String?) {
+        swipe?.isRefreshing = false
         chips = ch; next = nx
         val kind = tabs.getOrNull(tab)?.kind
         val body = if (items.isEmpty()) listOf<Row>(Row.Empty(when (kind) {

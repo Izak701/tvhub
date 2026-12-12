@@ -96,7 +96,18 @@ class HomeFragment : Fragment(), Refreshable {
         com.kino.app.data.Accounts.load(c) { if (isAdded) refresh() }
         com.kino.app.data.YtContinue.load(c) { if (isAdded) refresh() }
         refresh()
-        return hv
+        // потянуть вниз — обновить главную (новинки, аккаунты, «Продолжить» с YouTube)
+        return androidx.swiperefreshlayout.widget.SwipeRefreshLayout(c).apply {
+            setColorSchemeColors(androidx.core.content.ContextCompat.getColor(c, R.color.accent)); setProgressBackgroundColorSchemeColor(0xFF232327.toInt())
+            setOnRefreshListener {
+                val done = { post { if (isAdded) { refresh(); isRefreshing = false } } }
+                com.kino.app.data.News.load(c, force = true) { post { if (isAdded) refresh() } }
+                com.kino.app.data.Accounts.load(c, force = true) { post { if (isAdded) refresh() } }
+                com.kino.app.data.YtContinue.load(c, force = true) { done() }
+                postDelayed({ isRefreshing = false }, 12000)
+            }
+            addView(hv, ViewGroup.LayoutParams(-1, -1))
+        }
     }
 
     override fun onResume() {
