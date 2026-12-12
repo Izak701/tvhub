@@ -123,6 +123,14 @@ class YtWatchActivity : AppCompatActivity() {
             startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", url).putExtra("stay", stay))
             finish()
         }
+        override fun onNeedYtSite(url: String) {
+            val s = svc; leaving = "web"
+            val items = s?.items?.toList().orEmpty(); val i = s?.index ?: 0
+            s?.close()
+            if (items.isEmpty()) YtSiteActivity.open(this@YtWatchActivity, listOf(url), listOf(""), 0, null)
+            else YtSiteActivity.open(this@YtWatchActivity, items.map { it.uri }, items.map { it.name }, i, listTitle)
+            finish()
+        }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
         override fun onInfo(msg: String) { toast(msg) }
