@@ -41,7 +41,7 @@ tap "Видео"; shot ch2_videos 12
 tap "Популярные"; shot ch2_videos_pop 12
 tap "Shorts"; shot ch3_shorts 12
 tap "Трансляции"; shot ch4_live 12
-adb shell input swipe 900 985 150 985 300; sleep 1
+adb shell input swipe 900 1053 150 1053 300; sleep 1
 tap "Плейлисты"; shot ch5_playlists 12
 tap "Записи"; shot ch6_posts 12
 adb shell input swipe 540 1900 540 700 400; shot ch6_posts_scroll 3
@@ -50,6 +50,14 @@ adb shell am force-stop $PKG
 adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 12
 tap "Вы"; shot you1 12
 adb shell input swipe 540 1900 540 800 400; shot you2 3
+key KEYCODE_BACK; adb shell am force-stop $PKG
+# экран просмотра (телефон): вертикально, кнопки, полный экран, «Другие видео»
+adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny' --ei index 0"
+shot w1_watch 30
+adb shell input tap 540 420; shot w2_watch_ctl 1
+adb shell input swipe 540 560 540 100 120; shot w3_full 12
+adb shell input tap 1200 540; shot w4_full_ctl 1
+tap "Другие видео"; shot w5_more 8
 adb logcat -d | grep -E "KinoYT|AndroidRuntime|FATAL" | grep -v "commands\.|RuntimeInit|Shutting|boot image|lock profiling" | tail -60
 adb logcat -d > $OUT/logcat_full.txt
 adb logcat -d -b crash > $OUT/logcat_crash.txt
