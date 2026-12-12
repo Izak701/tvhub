@@ -45,7 +45,7 @@ class YtSiteActivity : AppCompatActivity() {
         }
     }
 
-    private lateinit var web: WebView
+    private lateinit var embed: com.kino.app.player.YtEmbed
     private lateinit var ctrl: View
     private lateinit var title: TextView
     private lateinit var timeV: TextView
@@ -64,12 +64,6 @@ class YtSiteActivity : AppCompatActivity() {
 
     private fun px(dp: Float) = (dp * resources.displayMetrics.density).toInt()
 
-    private val poll = object : Runnable {
-        override fun run() {
-            web.evaluateJavascript("typeof st=='function'?st():''") { r -> onPoll(r) }
-            ui.postDelayed(this, 500)
-        }
-    }
     private val hide = Runnable { ctrl.visibility = View.GONE }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -85,18 +79,13 @@ class YtSiteActivity : AppCompatActivity() {
         listTitle = intent.getStringExtra("listTitle")
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        web = WebView(this).apply {
-            isFocusable = false; isFocusableInTouchMode = false
-            setBackgroundColor(Color.BLACK)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = WebChromeClient()
-            webViewClient = WebViewClient()
-            addJavascriptInterface(Bridge(), "K")
+        embed = com.kino.app.player.YtEmbed(this)
+        embed.cb = object : com.kino.app.player.YtEmbed.Callback {
+            override fun onTick() { onPoll() }
+            override fun onEnded() { go(idx + 1, endOfList = true) }
+            override fun onFailed(code: Int) { toast("Плеер YouTube: ошибка $code — открываю сайт"); site() }
         }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-        root.addView(web, FrameLayout.LayoutParams(-1, -1))
+        root.addView(embed.view, FrameLayout.LayoutParams(-1, -1))
 
         // прозрачный слой над видео: касание — показать/спрятать кнопки (сам сайт касаний не получает)
         root.addView(View(this).apply { setOnClickListener { toggleCtrl() } }, FrameLayout.LayoutParams(-1, -1))
@@ -140,7 +129,8 @@ class YtSiteActivity : AppCompatActivity() {
         top.addView(btn(R.drawable.ic_back, 0f, "Назад", 44f) { finish() })
         title = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        if (uris.size > 1) top.addView(chip("Плейлист") { playlist() })
+        top.addView(chip("Субтитры") { embed.setCaptions(!embed.captions); toast(if (embed.captions) "Субтитры включены" else "Субтитры выключены") })
+        if (uris.size > 1) top.addView(chip("Плейлист") { playlist() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8f) })
         top.addView(chip("Сайт YouTube") { site() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8f) })
         box.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
@@ -180,38 +170,20 @@ class YtSiteActivity : AppCompatActivity() {
         if (id == null) { site(); return }
         title.text = names.getOrNull(idx).orEmpty() + (if (uris.size > 1) "  ·  ${idx + 1} / ${uris.size}" else "")
         dur = 0.0; pos = 0.0; paused = false
-        val html = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{position:fixed;left:0;top:0;width:100%;height:100%}</style></head>
-<body><div id="p"></div><script>
-var p,ready=false;
-function onYouTubeIframeAPIReady(){p=new YT.Player('p',{width:'100%',height:'100%',videoId:'$id',
- playerVars:{autoplay:1,playsinline:1,controls:0,rel:0,fs:0,iv_load_policy:3,disablekb:1,origin:'https://kino.app'},
- events:{onReady:function(e){ready=true;e.target.playVideo();},onStateChange:function(e){K.state(e.data);},onError:function(e){K.error(e.data);}}});}
-function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0,d:p.getDuration()||0,s:p.getPlayerState()});}
-</script><script src="https://www.youtube.com/iframe_api"></script></body></html>"""
-        web.loadDataWithBaseURL("https://kino.app/", html, "text/html", "utf-8", null)
+        embed.load(id)
     }
 
-    private fun onPoll(r: String?) {
-        val s = r?.trim('"')?.replace("\\\"", "\"").orEmpty()
-        if (!s.startsWith("{")) return
-        val o = runCatching { JSONObject(s) }.getOrNull() ?: return
-        pos = o.optDouble("t", 0.0); dur = o.optDouble("d", 0.0)
-        paused = o.optInt("s", -1) == 2
+    private fun onPoll() {
+        pos = embed.timeMs / 1000.0; dur = embed.lenMs / 1000.0
+        paused = embed.state == 2
         playBtn.setImageResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause)
         if (!dragging && dur > 0) { bar.progress = (pos / dur * 1000).toInt(); timeV.text = "${fmt(pos)} / ${fmt(dur)}" }
     }
 
-    private inner class Bridge {
-        @JavascriptInterface fun state(s: Int) { ui.post { if (s == 0) go(idx + 1, endOfList = true) } }
-        /** 101/150 — автор запретил встраивание, 2/5/100 — ролик не открылся: тогда обычный сайт YouTube */
-        @JavascriptInterface fun error(code: Int) { ui.post { toast("Плеер YouTube: ошибка $code — открываю сайт"); site() } }
-    }
 
-    private fun js(code: String) = web.evaluateJavascript("if(window.p&&ready){$code}", null)
-    private fun togglePlay() = js(if (paused) "p.playVideo()" else "p.pauseVideo()")
-    private fun seekTo(sec: Double) = js("p.seekTo(${sec.coerceAtLeast(0.0)},true)")
-    private fun seekBy(d: Double) { seekTo((pos + d).coerceIn(0.0, if (dur > 0) dur else Double.MAX_VALUE)); pos += d }
+    private fun togglePlay() = if (paused) embed.play() else embed.pause()
+    private fun seekTo(sec: Double) = embed.seekTo((sec * 1000).toLong())
+    private fun seekBy(d: Double) = embed.seekBy((d * 1000).toLong())
 
     private fun go(i: Int, endOfList: Boolean = false) {
         if (i !in uris.indices) { if (endOfList) finish(); return }
@@ -271,9 +243,8 @@ function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0
         return super.dispatchKeyEvent(e)
     }
 
-    override fun onResume() { super.onResume(); web.onResume(); ui.post(poll) }
-    override fun onPause() { super.onPause(); ui.removeCallbacks(poll); if (isFinishing) web.loadUrl("about:blank") else web.onPause() }
-    override fun onDestroy() { ui.removeCallbacksAndMessages(null); web.destroy(); super.onDestroy() }
+    override fun onPause() { super.onPause(); if (isFinishing) embed.release() else embed.pause() }
+    override fun onDestroy() { ui.removeCallbacksAndMessages(null); embed.release(); super.onDestroy() }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     private fun fmt(sec: Double): String {

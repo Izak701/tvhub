@@ -610,6 +610,7 @@ class PlaybackService : Service() {
                 if (maxTime - startedAt < 3000 && ev.timeChanged - startedAt >= 3000) android.util.Log.i("KinoYT", "playing ok t=${ev.timeChanged} q=$qualityIdx/${qualities.size}")
                 if (ev.timeChanged > maxTime) maxTime = ev.timeChanged; applyPendingStart()
             }
+            MediaPlayer.Event.Buffering -> Awake.ping(this)   // грузится — лаунчеру: заставку не включать
             MediaPlayer.Event.EndReached -> {
                 // «закончилось», так и не начав играть — это сбой загрузки, а не конец ролика
                 if (maxTime - startedAt < 3000 && (durationMs <= 0 || durationMs > 10_000)) {

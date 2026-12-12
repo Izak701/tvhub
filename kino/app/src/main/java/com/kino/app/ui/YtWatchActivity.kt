@@ -104,7 +104,7 @@ class YtWatchActivity : AppCompatActivity() {
     private val listener = object : PlaybackService.Listener {
         override fun onVlcEvent(ev: MediaPlayer.Event) {
             when (ev.type) {
-                MediaPlayer.Event.Playing -> { spinner.visibility = View.GONE; hideEnd(); paintPlay() }
+                MediaPlayer.Event.Playing -> { spinner.visibility = View.GONE; hideEnd(); stopEmbed(); paintPlay() }
                 MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> paintPlay()
                 MediaPlayer.Event.Buffering -> spinner.visibility = if (ev.buffering < 100f) View.VISIBLE else View.GONE
                 MediaPlayer.Event.TimeChanged -> { if (ev.timeChanged > 0) spinner.visibility = View.GONE; tick() }
@@ -115,6 +115,8 @@ class YtWatchActivity : AppCompatActivity() {
             hideError()
             // как YouTube: продолжаем с места, где остановились, без вопроса
             svc?.let { s -> if (s.resumeAsk > 0) { toast("Продолжено с ${fmt(s.resumeAsk)}"); s.resumeAsk = 0 } }
+            // переключили ролик — плеер YouTube (если был) ставим на паузу, пока наш плеер пробует новый
+            embed?.let { e -> if (e.videoId != svc?.current()?.uri?.let { YouTube.videoId(it) }) e.pause() }
             paintPlay(); refreshIfChanged()
         }
         override fun onError(msg: String) { spinner.visibility = View.GONE; showError(msg) }
@@ -123,14 +125,7 @@ class YtWatchActivity : AppCompatActivity() {
             startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", url).putExtra("stay", stay))
             finish()
         }
-        override fun onNeedYtSite(url: String) {
-            val s = svc; leaving = "web"
-            val items = s?.items?.toList().orEmpty(); val i = s?.index ?: 0
-            s?.close()
-            if (items.isEmpty()) YtSiteActivity.open(this@YtWatchActivity, listOf(url), listOf(""), 0, null)
-            else YtSiteActivity.open(this@YtWatchActivity, items.map { it.uri }, items.map { it.name }, i, listTitle)
-            finish()
-        }
+        override fun onNeedYtSite(url: String) { startEmbed(url) }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
         override fun onInfo(msg: String) { toast(msg) }
@@ -241,8 +236,11 @@ class YtWatchActivity : AppCompatActivity() {
         orient.enable(); armedLand = false
     }
 
+    override fun onDestroy() { stopEmbed(); super.onDestroy() }
+
     override fun onStop() {
         super.onStop()
+        embed?.let { if (isFinishing) stopEmbed() else it.pause() }
         orient.disable()
         ui.removeCallbacksAndMessages(null)
         countdown = null
@@ -330,7 +328,7 @@ class YtWatchActivity : AppCompatActivity() {
     /** Свайп вниз / «Назад» — мини-плеер внизу, можно листать Kino. */
     private fun minimize(animated: Boolean = true) {
         val s = svc
-        if (s == null || s.current() == null || !prefs().getBoolean("mini", true)) { finish(); return }
+        if (s == null || s.current() == null || embed != null || !prefs().getBoolean("mini", true)) { finish(); return }
         val playing = s.mp.isPlaying
         handOver("mini")
         MiniPlayer.minimize(playing)
@@ -399,7 +397,7 @@ class YtWatchActivity : AppCompatActivity() {
         controls.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         // в центре: ⏮ ⏯ ⏭ в кружках
         val mid = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        mid.addView(round(icon(R.drawable.ic_skip_prev, 48f) { svc?.let { s -> if (s.index > 0) s.playIndex(s.index - 1) else s.seekTo(0) } }), LinearLayout.LayoutParams(px(48f), px(48f)))
+        mid.addView(round(icon(R.drawable.ic_skip_prev, 48f) { svc?.let { s -> if (s.index > 0) s.playIndex(s.index - 1) else seekToMs(0) } }), LinearLayout.LayoutParams(px(48f), px(48f)))
         playBtn = round(icon(R.drawable.ic_pause, 64f) { togglePlay() }) as ImageButton
         mid.addView(playBtn, LinearLayout.LayoutParams(px(64f), px(64f)).apply { setMargins(px(32f), 0, px(32f), 0) })
         mid.addView(round(icon(R.drawable.ic_skip_next, 48f) { next() }), LinearLayout.LayoutParams(px(48f), px(48f)))
@@ -421,12 +419,12 @@ class YtWatchActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 0)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                    if (fromUser) svc?.let { s -> timeV.text = "${fmt(s.durationMs * p / 1000)} / ${fmt(s.durationMs)}" }
+                    if (fromUser) lenMs().let { l -> timeV.text = "${fmt(l * p / 1000)} / ${fmt(l)}" }
                 }
                 override fun onStartTrackingTouch(sb: SeekBar) { seeking = true; ui.removeCallbacks(hideCtl) }
                 override fun onStopTrackingTouch(sb: SeekBar) {
                     seeking = false
-                    svc?.let { s -> if (s.durationMs > 0) s.seekTo(s.durationMs * sb.progress / 1000) }
+                    lenMs().let { l -> if (l > 0) seekToMs(l * sb.progress / 1000) }
                     showControls()
                 }
             })
@@ -462,12 +460,38 @@ class YtWatchActivity : AppCompatActivity() {
         // в полном экране шкала не у самого края, а над рядом действий — отступ даёт fullActions
     }
 
+    // ---------- ролик, который YouTube не отдаёт нашему плееру: играет плеер YouTube, кнопки — наши ----------
+    private var embed: com.kino.app.player.YtEmbed? = null
+
+    private fun startEmbed(url: String) {
+        val id = YouTube.videoId(url) ?: run { listener.onNeedWeb(url, true); return }
+        spinner.visibility = View.GONE; hideError(); hideEnd()
+        val e = embed ?: com.kino.app.player.YtEmbed(this).also { embed = it; videoBox.addView(it.view, 1, FrameLayout.LayoutParams(-1, -1)) }
+        e.cb = object : com.kino.app.player.YtEmbed.Callback {
+            override fun onTick() { paintPlay(); tick() }
+            override fun onEnded() {
+                val s = svc
+                if (s != null && s.index < s.items.lastIndex && autoplay()) s.playIndex(s.index + 1) else ended()
+            }
+            override fun onFailed(code: Int) { toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true) }
+        }
+        e.load(id)
+        showControls()
+    }
+
+    private fun stopEmbed() { embed?.release(); embed = null }
+
+    private fun isPlaying() = embed?.playing ?: (svc?.mp?.isPlaying == true)
+    private fun posMs(): Long = embed?.timeMs ?: svc?.mp?.time ?: 0L
+    private fun lenMs(): Long = embed?.lenMs ?: svc?.let { s -> s.durationMs.takeIf { it > 0 } ?: s.mp.length } ?: 0L
+    private fun seekToMs(ms: Long) { embed?.seekTo(ms) ?: svc?.seekTo(ms) }
+
     private fun paintPlay() {
-        val p = svc?.mp?.isPlaying == true
+        val p = isPlaying()
         playBtn.setImageResource(if (p) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
-    private val hideCtl = Runnable { if (!seeking && svc?.mp?.isPlaying == true) controls.animate().alpha(0f).setDuration(200).withEndAction { controls.visibility = View.GONE }.start() }
+    private val hideCtl = Runnable { if (!seeking && isPlaying()) controls.animate().alpha(0f).setDuration(200).withEndAction { controls.visibility = View.GONE }.start() }
     private fun showControls() {
         controls.animate().cancel()
         controls.visibility = View.VISIBLE; controls.alpha = 1f; line.visibility = View.GONE
@@ -479,6 +503,7 @@ class YtWatchActivity : AppCompatActivity() {
     }
 
     private fun togglePlay() {
+        embed?.let { e -> e.toggle(); hideEnd(); paintPlay(); return }
         val s = svc ?: return
         if (s.mp.isPlaying) s.pause() else { hideEnd(); s.play() }
         paintPlay()
@@ -491,9 +516,9 @@ class YtWatchActivity : AppCompatActivity() {
     }
 
     private fun tick() {
-        val s = svc ?: return
-        val len = s.durationMs.takeIf { it > 0 } ?: s.mp.length
-        val t = s.mp.time
+        if (svc == null && embed == null) return
+        val len = lenMs()
+        val t = posMs()
         if (len > 0) { val p = (t * 1000 / len).toInt(); line.progress = p; if (!seeking) seek.progress = p }
         if (!seeking) timeV.text = "${fmt(t)} / ${if (len > 0) fmt(len) else "--:--"}"
         if (controls.visibility != View.VISIBLE) line.visibility = View.VISIBLE
@@ -505,9 +530,8 @@ class YtWatchActivity : AppCompatActivity() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { toggleControls(); return true }
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                val s = svc ?: return true
                 val left = e.x < videoBox.width / 2f
-                s.seekBy(if (left) -10_000 else 10_000)
+                embed?.seekBy(if (left) -10_000 else 10_000) ?: (svc ?: return true).seekBy(if (left) -10_000 else 10_000)
                 seekHint.text = if (left) "« 10 с" else "10 с »"
                 seekHint.translationX = videoBox.width * (if (left) -0.28f else 0.28f)
                 seekHint.animate().cancel(); seekHint.alpha = 1f
@@ -1095,8 +1119,10 @@ class YtWatchActivity : AppCompatActivity() {
         }
         items += YtSheet.Item(R.drawable.ic_skip_next, "Автовоспроизведение", if (autoplay()) "Вкл." else "Выкл.") {
             prefs().edit().putBoolean("yt_autoplay", !autoplay()).apply() }
-        items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if ((s.mp.spuTrack) < 0) "Выкл." else "Вкл.") { subs() }
-        if (s.mp.audioTracks?.count { it.id >= 0 } ?: 0 > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audio() }
+        val e = embed
+        if (e != null) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (e.captions) "Вкл." else "Выкл.") { e.setCaptions(!e.captions) }
+        else items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if ((s.mp.spuTrack) < 0) "Выкл." else "Вкл.") { subs() }
+        if (e == null && s.mp.audioTracks?.count { it.id >= 0 } ?: 0 > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audio() }
         YtSheet.menu(this, items)
     }
 
