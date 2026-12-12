@@ -271,7 +271,7 @@ class YtTvActivity : AppCompatActivity() {
     }
 
     private fun firstFocusable(v: View): View? {
-        if (v.isFocusable && v.visibility == View.VISIBLE && v !is RecyclerView) return v
+        if (v.isFocusable && v.visibility == View.VISIBLE && v !is RecyclerView && v.tag != "rowTitle") return v
         if (v is ViewGroup) for (i in 0 until v.childCount) firstFocusable(v.getChildAt(i))?.let { return it }
         return null
     }
@@ -984,7 +984,7 @@ class YtTvActivity : AppCompatActivity() {
             if (onAll == null) box.addView(tv(title, 21f, bold = true).apply { setPadding(padL, 0, 0, px(14f)) })
             else {
                 // заголовок ряда — кнопка «Все ›»: раздел целиком на полный экран
-                val t = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; nohl()
+                val t = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; nohl(); tag = "rowTitle"
                     setPadding(px(12f), px(4f), px(10f), px(4f)) }
                 val tt = tv(title, 21f, bold = true)
                 val arrow = tv("  Все ›", 15f, GRAY, medium = true)
