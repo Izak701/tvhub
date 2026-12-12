@@ -987,7 +987,6 @@ class YtTvActivity : AppCompatActivity() {
                 tile.background = if (f) focusBg(12f) else GradientDrawable().apply { setColor(CHIP); cornerRadius = px(12f).toFloat() }
                 halo(tile, f, 14f)
                 ic.setColorFilter(Color.WHITE); tt.setTextColor(WHITE); vv.setTextColor(if (f) 0xFFDDDDDD.toInt() else GRAY)
-                tile.animate().scaleX(if (f) 1.06f else 1f).scaleY(if (f) 1.06f else 1f).setDuration(120).start()
             }
             paint(false)
             tile.setOnFocusChangeListener { _, f -> paint(f) }
@@ -1012,6 +1011,7 @@ class YtTvActivity : AppCompatActivity() {
             knob.translationX = t * px(16f)
             if (android.os.Build.VERSION.SDK_INT >= 28) { track.outlineSpotShadowColor = accent; track.outlineAmbientShadowColor = accent }
             track.elevation = t * px(10f)
+            knob.elevation = track.elevation + px(1f)   // бегунок всегда поверх светящейся дорожки
             knob.alpha = 0.75f + 0.25f * t
         }
         apply(cur)
