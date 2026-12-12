@@ -650,7 +650,7 @@ class YtTvActivity : AppCompatActivity() {
     private fun focusFx(target: View, frame: View, round: Float) {
         target.setOnFocusChangeListener { _, f ->
             frame.animate().scaleX(if (f) 1.07f else 1f).scaleY(if (f) 1.07f else 1f).setDuration(120).start()
-            frame.foreground = if (f) GradientDrawable().apply { setStroke(px(3f), Color.WHITE); cornerRadius = px(round).toFloat() } else null
+            if (android.os.Build.VERSION.SDK_INT >= 23) frame.foreground = if (f) GradientDrawable().apply { setStroke(px(3f), Color.WHITE); cornerRadius = px(round).toFloat() } else null
             frame.elevation = if (f) px(8f).toFloat() else 0f
         }
     }
@@ -702,7 +702,7 @@ class YtTvActivity : AppCompatActivity() {
             if (c.sub.isNotBlank()) box.addView(tv(c.sub, 13f, GRAY).apply { gravity = Gravity.CENTER; maxLines = 1 }, LinearLayout.LayoutParams(w, -2))
             box.setOnFocusChangeListener { _, f ->
                 wrap.animate().scaleX(if (f) 1.1f else 1f).scaleY(if (f) 1.1f else 1f).setDuration(120).start()
-                wrap.foreground = if (f) GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(px(3f), Color.WHITE) } else null
+                if (android.os.Build.VERSION.SDK_INT >= 23) wrap.foreground = if (f) GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(px(3f), Color.WHITE) } else null
             }
             box.setOnClickListener { go(Page.Channel(c.url)) }
             box
