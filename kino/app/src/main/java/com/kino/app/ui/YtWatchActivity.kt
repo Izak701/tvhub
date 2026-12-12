@@ -973,6 +973,10 @@ class YtWatchActivity : AppCompatActivity() {
         v.setOnClickListener { _ -> playVid(it) }
         v.setOnLongClickListener { _ -> vidMenu(it); true }
         v.findViewWithTag<View>("more").setOnClickListener { _ -> vidMenu(it) }
+        // аватар и имя автора — на его канал
+        val toCh = it.channelUrl.takeIf { u -> u.isNotBlank() }?.let { u -> View.OnClickListener { openChannel(u) } }
+        av.setOnClickListener(toCh); av.isClickable = toCh != null
+        v.findViewWithTag<TextView>("sub").apply { setOnClickListener(toCh); isClickable = toCh != null }
     }
 
     // ---- полка Shorts ----
@@ -1059,7 +1063,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     private fun openChannel(ch: String) {
         handOver("mini"); MiniPlayer.minimize(svc?.mp?.isPlaying ?: true)
-        runCatching { startActivity(Intent(this, YouTubeActivity::class.java).putExtra("channel", ch)) }
+        YtChannelActivity.openAny(this, ch)
         finish()
     }
 
@@ -1232,6 +1236,7 @@ class YtWatchActivity : AppCompatActivity() {
             val av = ImageView(this).apply { clipToOutline = true; outlineProvider = YtSheet.circle(); scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x33FFFFFF) }
             if (v.avatar != null) ImageLoader.load(av, v.avatar)
             bar.addView(av, LinearLayout.LayoutParams(px(34f), px(34f)).apply { marginEnd = px(10f) })
+            if (v.channelUrl.isNotBlank()) av.setOnClickListener { hideMore(); openChannel(v.channelUrl) }
             val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             tx.addView(tv(v.title, 14f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             tx.addView(tv(listOf(v.channel, if (v.views > 0) Num.short(v.views) else "", v.dateText).filter { it.isNotBlank() }.joinToString("    "), 12.5f, 0xFFAAAAAA.toInt()).apply { maxLines = 1 })

@@ -51,6 +51,13 @@ class YtChannelActivity : AppCompatActivity() {
             ctx.startActivity(Intent(ctx, YtChannelActivity::class.java).putExtra("url", url)
                 .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
         }
+        /** Канал автора: телефон/планшет — этот экран, ТВ — прежний экран канала в YouTube. */
+        fun openAny(ctx: Context, url: String) {
+            if (url.isBlank()) return
+            if (isTv(ctx)) ctx.startActivity(Intent(ctx, YouTubeActivity::class.java).putExtra("channel", url)
+                .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            else open(ctx, url)
+        }
         /** нижнее меню канала → раздел YouTube (выполнит YouTubeActivity, когда вернёмся) */
         @JvmStatic var navTo: String? = null
     }
@@ -656,11 +663,22 @@ class YtChannelActivity : AppCompatActivity() {
                 }
             }
         }
-        p.images.firstOrNull()?.let { img ->
-            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; adjustViewBounds = true; clipToOutline = true; outlineProvider = round(px(12f).toFloat())
-                setBackgroundColor(0xFF272727.toInt()) }
-            ImageLoader.load(iv, img)
-            box.addView(iv, LinearLayout.LayoutParams(-1, resources.displayMetrics.widthPixels - px(32f)).apply { setMargins(0, px(12f), px(12f), 0) })
+        // картинки записи: одна — во всю ширину, несколько — лентой вбок; нажатие — на весь экран, удержание — «Сохранить»
+        if (p.images.isNotEmpty()) {
+            val full = resources.displayMetrics.widthPixels - px(32f)
+            val many = p.images.size > 1
+            val w = if (many) (full * 0.85f).toInt() else full
+            val strip = LinearLayout(this)
+            p.images.forEachIndexed { i, img ->
+                val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = round(px(12f).toFloat())
+                    setBackgroundColor(0xFF272727.toInt()); isClickable = true; isLongClickable = true
+                    setOnClickListener { ImageSave.viewer(this@YtChannelActivity, p.images, i) }
+                    setOnLongClickListener { ImageSave.menu(this@YtChannelActivity, img); true } }
+                ImageLoader.load(iv, img)
+                strip.addView(iv, LinearLayout.LayoutParams(w, w).apply { marginEnd = if (many) px(8f) else 0 })
+            }
+            box.addView(if (many) android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) } else strip,
+                LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(12f), px(12f), 0) })
         }
         if (p.videoUrl != null) box.addView(tv("▶ " + (p.videoTitle ?: "Видео"), 14f, 0xFF3EA6FF.toInt()).apply { setPadding(0, px(10f), 0, 0)
             setOnClickListener { PlayerActivity.open(this@YtChannelActivity, listOf(p.videoUrl), listOf(p.videoTitle ?: ""), 0) } })
@@ -730,7 +748,7 @@ class YtChannelActivity : AppCompatActivity() {
     }
 
     private fun openPlaylist(p: Item.Playlist) {
-        startActivity(Intent(this, YouTubeActivity::class.java).putExtra("channel", "https://www.youtube.com/playlist?list=${p.id}"))
+        YtPlaylistActivity.open(this, p.id)
     }
 
     private fun shareText(t: String) {

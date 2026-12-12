@@ -206,6 +206,11 @@ object YtAccount {
     /** Есть ли ролик в начале истории аккаунта — проверка, что запись действительно прошла. */
     fun inHistory(videoId: String): Boolean = historyPage(null).items.take(30).any { it.url.endsWith("v=$videoId") }
 
+    /** Сохранить чужой плейлист в библиотеку аккаунта (🔖 на странице плейлиста) или убрать. */
+    fun savePlaylist(id: String, save: Boolean) {
+        call(if (save) "like/like" else "like/removelike", JSONObject().put("target", JSONObject().put("playlistId", id)))
+    }
+
     /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */
     fun createPlaylist(title: String, videoId: String, privacy: String = "PRIVATE") {
         call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)
@@ -247,8 +252,10 @@ object YtAccount {
                     out[id] = YouTube.Vid("https://www.youtube.com/watch?v=$id", text(o.optJSONObject("title")), text(owner),
                         if (chId.startsWith("UC")) "https://www.youtube.com/channel/$chId" else "",
                         "https://i.ytimg.com/vi/$id/hqdefault.jpg", dur(text(o.optJSONObject("lengthText"))),
-                        -1, 0, listOf(text(o.optJSONObject("shortViewCountText")), text(o.optJSONObject("publishedTimeText")))
-                            .filter { it.isNotBlank() }.joinToString(" · "), avatar?.let { fix(it) }, pct)
+                        -1, 0, (listOf(text(o.optJSONObject("shortViewCountText")), text(o.optJSONObject("publishedTimeText")))
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                            // в плейлисте: «6,2 тыс. просмотров • 3 года назад»
+                            .ifBlank { text(o.optJSONObject("videoInfo")).replace(" • ", " · ") }), avatar?.let { fix(it) }, pct)
                 }
                 "lockupViewModel" -> {
                     if (o.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return@walk
