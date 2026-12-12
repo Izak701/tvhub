@@ -771,11 +771,16 @@ class YouTubeActivity : AppCompatActivity() {
     private var suggestPop: android.widget.ListPopupWindow? = null
     private val suggestRun = Runnable { fetchSuggest() }
     private fun setupSuggest() {
-        // пульт: ↓ из поля поиска уходит в список подсказок, OK выбирает, ↑ с первой — обратно в поле, «Назад» закрывает
+        // пульт: ↓ из поля поиска — фокус переходит в список подсказок (сам список ловит пульт), OK выбирает,
+        // ↑ с первой подсказки — обратно в поле, «Назад» закрывает. Раньше фокус «проваливался» под список,
+        // и OK нажимал то, что под ним (например, популярный запрос) — искалось не то.
         search.setOnKeyListener { _, k, e ->
             val pop = suggestPop?.takeIf { it.isShowing } ?: return@setOnKeyListener false
-            if (k == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) pop.dismiss(); return@setOnKeyListener true }
-            if (e.action == KeyEvent.ACTION_DOWN) pop.onKeyDown(k, e) else pop.onKeyUp(k, e)
+            when (k) {
+                KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) pop.dismiss(); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (e.action == KeyEvent.ACTION_DOWN) suggestFocus(pop, true); true }
+                else -> false
+            }
         }
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -786,20 +791,43 @@ class YouTubeActivity : AppCompatActivity() {
             }
         })
     }
+
+    /** true — фокус в список подсказок (модально), false — обратно в поле поиска, список остаётся видимым. */
+    private fun suggestFocus(pop: android.widget.ListPopupWindow, inList: Boolean) {
+        pop.dismiss()
+        pop.isModal = inList
+        pop.inputMethodMode = if (inList) android.widget.ListPopupWindow.INPUT_METHOD_NOT_NEEDED else android.widget.ListPopupWindow.INPUT_METHOD_NEEDED
+        runCatching { pop.show() }
+        if (inList) pop.listView?.let { lv ->
+            lv.isFocusable = true; lv.requestFocus(); lv.setSelection(0)
+            lv.setOnKeyListener { _, k, e ->
+                if (k == KeyEvent.KEYCODE_DPAD_UP && e.action == KeyEvent.ACTION_DOWN && lv.selectedItemPosition <= 0) {
+                    suggestFocus(pop, false); search.requestFocus(); true
+                } else false
+            }
+        } else search.requestFocus()
+    }
+
     private fun fetchSuggest() {
         val q = search.text.toString().trim()
-        if (q.length < 2 || YouTube.isYoutube(q)) return
+        // только что искали это (выбрали подсказку / нажали «Поиск») — список заново не показываем
+        if (q.length < 2 || YouTube.isYoutube(q) || q == query) return
         Thread {
             val l = YouTube.suggest(q)
             ui.post {
-                if (isFinishing || l.isEmpty() || search.text.toString().trim() != q) return@post
-                val pop = suggestPop ?: android.widget.ListPopupWindow(this).also { suggestPop = it }
+                if (isFinishing || l.isEmpty() || search.text.toString().trim() != q || q == query || !search.hasFocus()) return@post
+                val pop = suggestPop ?: android.widget.ListPopupWindow(this).also { p ->
+                    suggestPop = p
+                    p.setOnDismissListener { if (p.isModal) { p.isModal = false; search.requestFocus() } }
+                }
                 pop.anchorView = search
                 pop.setAdapter(android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, l))
                 pop.setOnItemClickListener { _, _, pos, _ ->
-                    search.setText(l[pos]); search.setSelection(l[pos].length); pop.dismiss(); doSearch()
+                    val t = l[pos]
+                    query = t   // до setText: чтобы подсказки не всплыли снова поверх результатов
+                    pop.dismiss(); search.setText(t); search.setSelection(t.length); doSearch()
                 }
-                pop.inputMethodMode = android.widget.ListPopupWindow.INPUT_METHOD_NEEDED
+                if (!pop.isShowing) { pop.isModal = false; pop.inputMethodMode = android.widget.ListPopupWindow.INPUT_METHOD_NEEDED }
                 runCatching { pop.show() }
             }
         }.start()

@@ -121,7 +121,7 @@ class YtWatchActivity : AppCompatActivity() {
         }
         override fun onError(msg: String) { spinner.visibility = View.GONE; showError(msg) }
         override fun onNeedWeb(url: String, stay: Boolean) {
-            leaving = "web"; svc?.close()
+            leaving = "web"; svc?.let { s -> if (s.listener === this) s.listener = null; s.close() }
             startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", url).putExtra("stay", stay))
             finish()
         }
