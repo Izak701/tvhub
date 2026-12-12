@@ -435,13 +435,20 @@ class PlaybackService : Service() {
         }
     }
 
+    private var historyWarned = false
+    private var historyOk = false
     private val markWatched = Runnable {
         val u = current()?.uri ?: return@Runnable
         if (!YouTube.isYoutube(u) || !prefs().getBoolean("yt_history", true)) return@Runnable
         val id = Repo.bare(u).removePrefix("youtube:").takeIf { it.length == 11 } ?: return@Runnable
         Thread {
-            if (!YtAccount.signedIn()) return@Thread
-            runCatching { YtAccount.markWatched(id) }.onFailure { e ->
+            if (!YtAccount.signedIn()) {   // без входа история в YouTube не пишется — сказать об этом один раз
+                if (!historyWarned) { historyWarned = true; handler.post { listener?.onInfo("История YouTube не сохраняется: войдите в аккаунт YouTube (⚙ → Аккаунт)") } }
+                return@Thread
+            }
+            runCatching { YtAccount.markWatched(id) }.onSuccess {
+                if (!historyOk) { historyOk = true; handler.post { listener?.onInfo("Записано в историю YouTube") } }
+            }.onFailure { e ->
                 android.util.Log.w("KinoYT", "history failed", e)
                 handler.post { listener?.onInfo("История YouTube: не записалось — ${e.message}") }
             }

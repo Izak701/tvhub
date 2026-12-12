@@ -90,17 +90,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             pending?.let { applyIntent(s, it) }
             pending = null
             if (s.items.isEmpty()) { finish(); return }
-            // телефон, играет YouTube (уведомление, «Продолжить на…» и т. п.) — везде один экран просмотра в стиле YouTube
-            val i = intent
-            if (i?.getBooleanExtra(EXTRA_FROM_SERVICE, false) == true && !i.getBooleanExtra(EXTRA_CLASSIC, false) &&
-                !i.getBooleanExtra(EXTRA_PIP, false) && !fromWatch && !shortsMode && !(android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode) &&
-                s.current()?.uri?.let { YtWatchActivity.wants(this@PlayerActivity, listOf(it), 0) } == true) {
-                val cast = i.getBooleanExtra(EXTRA_HANDOFF, false)
-                toMini = true   // уходим, не останавливая звук
-                startActivity(Intent(this@PlayerActivity, YtWatchActivity::class.java).putExtra("cast", cast))
-                finish(); @Suppress("DEPRECATION") overridePendingTransition(0, 0)
-                return
-            }
+            // телефон, играет YouTube/ВК (уведомление, «Продолжить на…», передача с другого устройства…) — только экран просмотра
+            if (intent?.getBooleanExtra(EXTRA_PIP, false) != true && toWatch(intent?.getBooleanExtra(EXTRA_HANDOFF, false) == true)) return
             MiniPlayer.active = false
             runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } // картинка могла быть в мини-плеере
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
@@ -183,7 +174,23 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         super.onPictureInPictureModeChanged(inPip, cfg)
         if (inPip) { setControls(false); skipChip?.visibility = View.GONE }
         // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
-        else videoLayout.postDelayed({ reattachVideo() }, 250)
+        else videoLayout.postDelayed({
+            // окно развернули (а не закрыли) и это YouTube на телефоне — в экран просмотра, а не в этот плеер
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) && !isFinishing && toWatch()) return@postDelayed
+            reattachVideo()
+        }, 250)
+    }
+
+    /** Телефон + ролик YouTube/ВК: этот плеер для них не показываем — уходим в экран просмотра, звук не прерывается. */
+    private fun toWatch(cast: Boolean = false): Boolean {
+        val s = svc ?: return false
+        if (shortsMode || isFinishing || (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode)) return false
+        val u = s.current()?.uri ?: return false
+        if (!YtWatchActivity.wants(this, listOf(u), 0)) return false
+        toMini = true
+        startActivity(Intent(this, YtWatchActivity::class.java).putExtra("cast", cast))
+        finish(); @Suppress("DEPRECATION") overridePendingTransition(0, 0)
+        return true
     }
 
     private fun reattachVideo() {
@@ -355,6 +362,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         val it = s.current() ?: return
         findViewById<TextView>(R.id.title).text = it.name
+        if (toWatch()) return   // следующий ролик в списке — YouTube: дальше в экране просмотра
         if (s.resumeAsk > 0) askResume(s, s.resumeAsk)
         if (!epsAuto && s.referer.startsWith("http")) handler.postDelayed({ autoLoadEpisodes() }, 800)
         if (shortsMode) { applyShortsLayout(); svc?.loopOne = true }
@@ -2554,8 +2562,6 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         const val EXTRA_FROM_WATCH = "fromWatch"
         /** значок «трансляция» в YouTube-разделе: сразу «Продолжить на…» (проектор/ТВ с Kino) */
         const val EXTRA_HANDOFF = "handoffNow"
-        /** Открыть именно этот плеер (не экран просмотра YouTube). */
-        const val EXTRA_CLASSIC = "classic"
 
         fun fmt(ms: Long): String {
             val s = ms / 1000

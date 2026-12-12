@@ -158,6 +158,15 @@ object YtStore {
         val n = if (on) listOf(v) + l else l.filter { Repo.bare(it.url) != Repo.bare(v.url) }
         val a = JSONArray(); n.take(300).forEach { a.put(toJson(it)) }
         sp(c).edit().putString("yt_later", a.toString()).apply()
+        // и в «Смотреть позже» аккаунта YouTube — отовсюду, где есть эта кнопка
+        com.kino.app.player.YouTube.videoId(v.url)?.takeIf { com.kino.app.player.YtAccount.signedIn() }?.let { id ->
+            val app = c.applicationContext
+            Thread { runCatching { com.kino.app.player.YtAccount.watchLater(id, on) }.onFailure { e ->
+                android.util.Log.w("KinoYT", "later failed", e)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(app, "«Смотреть позже» не сохранилось в YouTube: ${e.message}", android.widget.Toast.LENGTH_LONG).show() }
+            } }.start()
+        }
         return on
     }
 
