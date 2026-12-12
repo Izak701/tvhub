@@ -1442,11 +1442,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
             override fun onFailed(code: Int) { info("Плеер YouTube: ошибка $code — открываю сайт"); onNeedWeb(url, true) }
         }
-        e.load(id)
+        e.load(id); svc?.rate?.let { if (it != 1f) e.setRate(it) }
         setControls(true)
     }
 
     private fun stopEmbed() { embed?.release(); embed = null }
+    private val EMBED_QUALITY = "Этот ролик идёт через плеер YouTube: качество он выбирает сам по скорости интернета — выбрать вручную YouTube не даёт"
     private fun seekToMs(ms: Long) { embed?.seekTo(ms) ?: svc?.seekTo(ms) }
 
     override fun onNeedWeb(url: String, stay: Boolean) {
@@ -1935,7 +1936,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         val speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
         YtSheet.choice(this, "Скорость", speeds.map { if (it == 1f) "Обычная" else "${it}×" }, speeds.indexOf(s.rate)) { w ->
-            s.setSpeed(speeds[w]); findViewById<TextView>(R.id.speedBtn).text = "${speeds[w]}×"
+            s.setSpeed(speeds[w]); embed?.setRate(speeds[w]); findViewById<TextView>(R.id.speedBtn).text = "${speeds[w]}×"
         }
     }
 
@@ -2037,7 +2038,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         // как ⚙ в YouTube: значки, справа серым — текущее значение
         val items = ArrayList<YtSheet.Item>()
-        if (s.qualities.isNotEmpty()) items += YtSheet.Item(R.drawable.ic_layers, "Качество",
+        if (embed != null) items += YtSheet.Item(R.drawable.ic_layers, "Качество", "Авто") { info(EMBED_QUALITY) }
+        if (embed == null && s.qualities.isNotEmpty()) items += YtSheet.Item(R.drawable.ic_layers, "Качество",
             s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто") { qualityMenu() }
         items += YtSheet.Item(R.drawable.ic_speed, "Скорость", if (s.rate == 1f) "Обычная" else "${s.rate}×") { speedMenu() }
         embed?.let { e -> items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (e.captions) "Вкл." else "Выкл.") { e.setCaptions(!e.captions) } }
@@ -2366,7 +2368,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val bg = prefs().getBoolean("bg", true)
         val sections = ArrayList<Pair<String, List<MItem>>>()
         sections += "Видео" to buildList {
-            if (s.qualities.size > 1) add(MItem(R.drawable.ic_layers, "Качество", s.qualities[s.qualityIdx].label.substringBefore(" ·")) { qualityMenu() })
+            if (embed != null) add(MItem(R.drawable.ic_layers, "Качество", "Авто") { info(EMBED_QUALITY) })
+            if (embed == null && s.qualities.size > 1) add(MItem(R.drawable.ic_layers, "Качество", s.qualities[s.qualityIdx].label.substringBefore(" ·")) { qualityMenu() })
             add(MItem(R.drawable.ic_speed, "Аппаратное декодирование", toggle = s.hw) {
                 s.setHwDecoding(!s.hw); info(if (s.hw) "Аппаратное декодирование" else "Программное декодирование") })
             add(MItem(R.drawable.ic_play, "Играть в фоне", toggle = bg) {
