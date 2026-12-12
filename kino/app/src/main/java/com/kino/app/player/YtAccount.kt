@@ -273,9 +273,12 @@ object YtAccount {
                     }
                     val avatar = o.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")?.optJSONObject("image")
                         ?.let { im -> var u: String? = null; walk(im) { _, oo -> oo.optJSONArray("sources")?.optJSONObject(0)?.optString("url")?.let { if (u == null) u = it } }; u }
-                    out[id] = YouTube.Vid("https://www.youtube.com/watch?v=$id", title, texts.firstOrNull().orEmpty(),
+                    // на странице канала строк с именем канала нет — первая строка уже «264 тыс. просмотров · 4 часа назад»
+                    val statLike = Regex("просмотр|зрител|назад|трансляц|views?\\b|ago\\b|watching|Streamed|Premiere|Премьера", RegexOption.IGNORE_CASE)
+                    val noChannel = texts.firstOrNull()?.let { statLike.containsMatchIn(it) } == true
+                    out[id] = YouTube.Vid("https://www.youtube.com/watch?v=$id", title, if (noChannel) "" else texts.firstOrNull().orEmpty(),
                         if (chId.isNotEmpty()) "https://www.youtube.com/channel/$chId" else "",
-                        "https://i.ytimg.com/vi/$id/hqdefault.jpg", duration, -1, 0, texts.drop(1).joinToString(" · "), avatar?.let { fix(it) }, pct)
+                        "https://i.ytimg.com/vi/$id/hqdefault.jpg", duration, -1, 0, (if (noChannel) texts else texts.drop(1)).joinToString(" · "), avatar?.let { fix(it) }, pct)
                 }
             }
         }
