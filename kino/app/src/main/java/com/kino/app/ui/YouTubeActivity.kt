@@ -1517,7 +1517,7 @@ class YouTubeActivity : AppCompatActivity() {
         val sw = resources.displayMetrics.widthPixels
         val w = if (phoneOneCol) (sw * 0.86f).toInt() else minOf(px(380f), (sw * 0.45f).toInt())
         val rv = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@YouTubeActivity, RecyclerView.HORIZONTAL, false)
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this@YouTubeActivity, RecyclerView.HORIZONTAL, false)
             clipToPadding = false; setPadding(px(12f), 0, px(12f), 0); isNestedScrollingEnabled = false
             androidx.recyclerview.widget.PagerSnapHelper().attachToRecyclerView(this)
         }
