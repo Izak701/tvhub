@@ -351,6 +351,8 @@ class PlaybackService : Service() {
         handler.removeCallbacks(saver); handler.postDelayed(saver, 10_000)
         stallSince = 0L; lastTime = -1L
         handler.removeCallbacks(stallCheck); handler.postDelayed(stallCheck, 3000)
+        loopFar = startMs.coerceAtLeast(0); loopBacks = 0; loopLast = -1L; loopFirstAt = 0L
+        handler.removeCallbacks(loopCheck); handler.postDelayed(loopCheck, 4000)
         if (YouTube.isYoutube(it.uri)) youtubeExtras(it)
         updateSession()
         listener?.onStateChanged()
@@ -398,10 +400,45 @@ class PlaybackService : Service() {
     private var seekTarget = 0L
     private var seekAt = 0L
 
+    /**
+     * Сторож зацикливания: время само откатилось назад (без перемотки) — второй раз за минуту
+     * тихо открываем поток заново с самого дальнего места +1 с.
+     */
+    private var loopFar = 0L
+    private var loopLast = -1L
+    private var loopBacks = 0
+    private var loopFirstAt = 0L
+    private val loopCheck = object : Runnable {
+        override fun run() {
+            handler.postDelayed(this, 1000)
+            if (ext != null) return
+            val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+            val t = runCatching { mp.time }.getOrDefault(-1L)
+            if (!playing || t < 0 || durationMs <= 0) return
+            val now = System.currentTimeMillis()
+            if (now - seekAt < 4000) { loopFar = maxOf(t, seekTarget); loopLast = t; return }   // идёт наша перемотка
+            if (loopLast >= 0 && t < loopLast - 1500 && t < loopFar - 1500) {
+                if (now - loopFirstAt > 60_000) { loopFirstAt = now; loopBacks = 0 }
+                loopBacks++
+                android.util.Log.w("KinoYT", "loop: back to $t (far $loopFar), #$loopBacks")
+                if (loopBacks >= 2) {
+                    loopBacks = 0
+                    val to = (loopFar + 1000).coerceAtMost(durationMs - 1000)
+                    seekAt = now; seekTarget = to; loopLast = -1L
+                    playCurrent(to, keepQuality = true)
+                    return
+                }
+            }
+            loopLast = t
+            if (t > loopFar) loopFar = t
+        }
+    }
+
     fun seekTo(ms: Long) {
         ext?.let { e -> e.seekTo(ms.coerceIn(0, if (e.lenMs > 0) e.lenMs - 500 else Long.MAX_VALUE)); updateSession(); return }
         if (durationMs <= 0) return
         seekTarget = ms.coerceIn(0, durationMs - 500); seekAt = System.currentTimeMillis()
+        loopFar = seekTarget; loopBacks = 0; loopLast = -1L   // перемотали сами — это не цикл
         mp.setTime(seekTarget)
         updateSession()
     }
@@ -625,7 +662,7 @@ class PlaybackService : Service() {
 
     /** Остановить и убрать уведомление. */
     fun close() {
-        handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(stallCheck); handler.removeCallbacks(loopCheck)
         handler.removeCallbacks(sponsorCheck); handler.removeCallbacks(markWatched)
         savePos()
         handler.removeCallbacks(saver)

@@ -101,6 +101,96 @@ class YtWatchActivity : AppCompatActivity() {
     private val adapter = FeedAdapter()
     private var seeking = false
 
+    // ---------- масштаб (кнопка сверху) и «лупа» двумя пальцами ----------
+    private val scales = listOf(
+        MediaPlayer.ScaleType.SURFACE_BEST_FIT to "Вписать",
+        MediaPlayer.ScaleType.SURFACE_FIT_SCREEN to "По экрану",
+        MediaPlayer.ScaleType.SURFACE_FILL to "Растянуть",
+        MediaPlayer.ScaleType.SURFACE_16_9 to "16:9",
+        MediaPlayer.ScaleType.SURFACE_4_3 to "4:3",
+        MediaPlayer.ScaleType.SURFACE_ORIGINAL to "Оригинал")
+    private var scaleIdx: Int
+        get() = prefs().getInt("yt_scale", 0).coerceIn(0, 5)
+        set(v) { prefs().edit().putInt("yt_scale", v).apply() }
+
+    private fun applyScale() {
+        svc?.let { s -> runCatching { s.mp.videoScale = scales[scaleIdx].first } }
+        // плеер YouTube (встроенный сайт): «По экрану» — увеличиваем само окно, чтобы заполнить без полос
+        embed?.view?.let { w ->
+            val k = if (scaleIdx == 1 || scaleIdx == 2) coverFactor() else 1f
+            w.scaleX = k; w.scaleY = k
+        }
+    }
+    /** во сколько раз надо увеличить картинку 16:9, чтобы закрыть окно без полос */
+    private fun coverFactor(): Float {
+        val w = videoBox.width.toFloat(); val h = videoBox.height.toFloat()
+        if (w <= 0 || h <= 0) return 1f
+        val vw: Float; val vh: Float
+        if (w / h > 16f / 9f) { vh = h; vw = h * 16f / 9f } else { vw = w; vh = w * 9f / 16f }
+        return maxOf(w / vw, h / vh)
+    }
+    private fun nextScale() {
+        scaleIdx = (scaleIdx + 1) % scales.size
+        resetZoom(); applyScale()
+        seekHint.text = scales[scaleIdx].second
+        seekHint.translationX = 0f; seekHint.animate().cancel(); seekHint.alpha = 1f
+        seekHint.animate().alpha(0f).setStartDelay(700).setDuration(250).start()
+    }
+
+    private var zoom = 1f
+    private var lastZoomUri: String? = null
+    private fun zoomTarget(): View? = embed?.view ?: if (::video.isInitialized) video else null
+    private fun resetZoom() {
+        zoom = 1f
+        zoomTarget()?.let { it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f; it.translationX = 0f; it.translationY = 0f }
+        if (embed != null) applyScale()
+    }
+    /** лупа: плавно до 4×, увеличенное двигается пальцем; края не уходят внутрь окна */
+    private fun zoomBy(f: Float, fx: Float, fy: Float) {
+        val t = zoomTarget() ?: return
+        val base = if (embed != null && (scaleIdx == 1 || scaleIdx == 2)) coverFactor() else 1f
+        val nz = (zoom * f).coerceIn(1f, 4f)
+        val k = nz / zoom
+        val cx = videoBox.width / 2f; val cy = videoBox.height / 2f
+        t.translationX = (t.translationX - (fx - cx)) * k + (fx - cx)
+        t.translationY = (t.translationY - (fy - cy)) * k + (fy - cy)
+        zoom = nz
+        t.scaleX = base * zoom; t.scaleY = base * zoom
+        clampPan()
+    }
+    private fun panBy(dx: Float, dy: Float) {
+        val t = zoomTarget() ?: return
+        t.translationX += dx; t.translationY += dy; clampPan()
+    }
+    private fun clampPan() {
+        val t = zoomTarget() ?: return
+        val mx = videoBox.width * (t.scaleX - 1f) / 2f; val my = videoBox.height * (t.scaleY - 1f) / 2f
+        t.translationX = t.translationX.coerceIn(-mx.coerceAtLeast(0f), mx.coerceAtLeast(0f))
+        t.translationY = t.translationY.coerceIn(-my.coerceAtLeast(0f), my.coerceAtLeast(0f))
+    }
+
+    /**
+     * Картинка снова на этом экране: VLC привязывается к окну заново (после мини-плеера она могла
+     * остаться «ни у кого» — звук есть, изображения нет).
+     */
+    private fun reattach(s: PlaybackService) {
+        if (!::video.isInitialized) return
+        runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() }
+        runCatching { s.mp.attachViews(video, null, false, false) }
+        runCatching { s.mp.setVideoTrackEnabled(true) }
+        applyScale()
+        video.post { runCatching { s.mp.updateVideoSurfaces() } }
+    }
+    /** проверка после возврата: картинка не привязалась — привязать ещё раз */
+    private fun healVideo(delay: Long) {
+        ui.postDelayed({
+            val s = svc ?: return@postDelayed
+            if (isFinishing || leaving != null || embed != null) return@postDelayed
+            val attached = runCatching { s.mp.vlcVout.areViewsAttached() }.getOrDefault(true)
+            if (!attached) { android.util.Log.w("KinoYT", "video not attached — reattach"); reattach(s) }
+        }, delay)
+    }
+
     private val listener = object : PlaybackService.Listener {
         override fun onVlcEvent(ev: MediaPlayer.Event) {
             when (ev.type) {
@@ -108,7 +198,11 @@ class YtWatchActivity : AppCompatActivity() {
                 MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> paintPlay()
                 MediaPlayer.Event.Buffering -> spinner.visibility = if (ev.buffering < 100f) View.VISIBLE else View.GONE
                 MediaPlayer.Event.TimeChanged -> { if (ev.timeChanged > 0) spinner.visibility = View.GONE; tick() }
-                MediaPlayer.Event.Vout -> svc?.mp?.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+                MediaPlayer.Event.Vout -> {
+                    applyScale()
+                    // вывод пропал, а видео идёт и экран на виду — привязать картинку заново
+                    if (ev.voutCount == 0 && svc?.mp?.isPlaying == true && leaving == null && hasWindowFocus()) healVideo(300)
+                }
             }
         }
         override fun onStateChanged() {
@@ -117,6 +211,8 @@ class YtWatchActivity : AppCompatActivity() {
             svc?.let { s -> if (s.resumeAsk > 0) { toast("Продолжено с ${fmt(s.resumeAsk)}"); s.resumeAsk = 0 } }
             // переключили ролик — плеер YouTube (если был) ставим на паузу, пока наш плеер пробует новый
             embed?.let { e -> if (e.videoId != svc?.current()?.uri?.let { YouTube.videoId(it) }) e.pause() }
+            if (zoom > 1.01f && lastZoomUri != svc?.current()?.uri) resetZoom()
+            lastZoomUri = svc?.current()?.uri
             paintPlay(); refreshIfChanged()
         }
         override fun onError(msg: String) { spinner.visibility = View.GONE; showError(msg) }
@@ -137,11 +233,8 @@ class YtWatchActivity : AppCompatActivity() {
             svc = s
             s.listener = listener
             MiniPlayer.active = false
-            runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() }   // картинка могла быть в мини-плеере
-            s.mp.attachViews(video, null, false, false)
-            s.mp.setVideoTrackEnabled(true)
-            s.mp.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
-            video.post { runCatching { s.mp.updateVideoSurfaces() } }   // как в мини-плеере: размер по этому окну
+            reattach(s)   // картинка могла быть в мини-плеере
+            healVideo(700); healVideo(2000)
             applyPending(s)
             if (s.items.isEmpty()) { finish(); return }
             paintPlay(); tick(); refreshIfChanged()
@@ -238,6 +331,11 @@ class YtWatchActivity : AppCompatActivity() {
 
     override fun onDestroy() { stopEmbed(); super.onDestroy() }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) healVideo(300)   // вернулись (из мини-плеера, шторки, другого окна) — картинка на месте?
+    }
+
     override fun onStop() {
         super.onStop()
         // в фоне звук идёт дальше (как у нашего плеера), если не выключено «Воспроизведение в фоне»
@@ -299,7 +397,7 @@ class YtWatchActivity : AppCompatActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        paintFull(); showControls()
+        paintFull(); showControls(); resetZoom()
     }
 
     private fun exitFull() {
@@ -312,7 +410,7 @@ class YtWatchActivity : AppCompatActivity() {
         list.visibility = View.VISIBLE
         WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
         root.post { androidx.core.view.ViewCompat.requestApplyInsets(window.decorView) }   // иначе видео остаётся под строкой состояния
-        paintFull(); showControls()
+        paintFull(); showControls(); resetZoom()
     }
 
     private fun paintFull() {
@@ -394,6 +492,7 @@ class YtWatchActivity : AppCompatActivity() {
         top.addView(fullTitles, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(icon(R.drawable.ic_yt_cast, 44f) { cast() }, LinearLayout.LayoutParams(px(44f), px(44f)))
         top.addView(icon(R.drawable.ic_subtitles, 44f) { subs() }, LinearLayout.LayoutParams(px(44f), px(44f)))
+        top.addView(icon(R.drawable.ic_aspect_ratio, 44f) { nextScale() }.apply { contentDescription = "Масштаб" }, LinearLayout.LayoutParams(px(44f), px(44f)))
         top.addView(icon(R.drawable.ic_settings, 44f) { settings() }, LinearLayout.LayoutParams(px(44f), px(44f)))
         controls.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         // в центре: ⏮ ⏯ ⏭ в кружках
@@ -477,6 +576,7 @@ class YtWatchActivity : AppCompatActivity() {
             override fun onFailed(code: Int) { toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true) }
         }
         e.load(id); svc?.rate?.let { if (it != 1f) e.setRate(it) }
+        zoom = 1f; videoBox.post { applyScale() }
         svc?.attachExt(e)   // наушники, шторка, экран блокировки, история — через плеер YouTube
         showControls()
     }
@@ -548,16 +648,40 @@ class YtWatchActivity : AppCompatActivity() {
                 return true
             }
         })
+        // лупа: два пальца — увеличить/уменьшить (до 4×)
+        var pinching = false
+        val sg = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean { pinching = true; return true }
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean { zoomBy(d.scaleFactor, d.focusX, d.focusY); return true }
+        })
+        var panX = 0f; var panY = 0f
         // как в YouTube: тянуть видео вниз — экран уменьшается за пальцем в мини-плеер (видео не прерывается)
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         var downX = 0f; var downY = 0f; var drag = false
         var vt: android.view.VelocityTracker? = null
         videoBox.setOnTouchListener { _, e ->
+            sg.onTouchEvent(e)
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) { pinching = false; panX = e.x; panY = e.y }
+            // два пальца или увеличено — жесты лупы, остальное (сворачивание, нажатия) не трогаем
+            if (pinching || e.pointerCount > 1) {
+                if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) { panX = -1f }
+                MotionEvent.obtain(e).let { c -> c.action = MotionEvent.ACTION_CANCEL; gd.onTouchEvent(c); c.recycle() }
+                if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) pinching = false
+                return@setOnTouchListener true
+            }
+            if (zoom > 1.01f && e.actionMasked == MotionEvent.ACTION_MOVE) {
+                if (panX >= 0f) panBy(e.x - panX, e.y - panY)
+                panX = e.x; panY = e.y
+                if (kotlin.math.hypot((e.rawX - downX).toDouble(), (e.rawY - downY).toDouble()) > slop) {
+                    MotionEvent.obtain(e).let { c -> c.action = MotionEvent.ACTION_CANCEL; gd.onTouchEvent(c); c.recycle() }
+                    return@setOnTouchListener true
+                }
+            }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; drag = false; vt?.recycle(); vt = android.view.VelocityTracker.obtain() }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = e.rawY - downY
-                    if (!drag && !full && leaving == null && dy > slop * 2 && dy > kotlin.math.abs(e.rawX - downX) * 1.5f &&
+                    if (!drag && zoom <= 1.01f && !full && leaving == null && dy > slop * 2 && dy > kotlin.math.abs(e.rawX - downX) * 1.5f &&
                         prefs().getBoolean("mini", true) && svc?.current() != null) {
                         drag = true; downY = e.rawY; dragStart()
                         MotionEvent.obtain(e).let { c -> c.action = MotionEvent.ACTION_CANCEL; gd.onTouchEvent(c); c.recycle() }   // не считать это нажатием
