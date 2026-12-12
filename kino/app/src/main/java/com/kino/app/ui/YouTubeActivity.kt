@@ -112,6 +112,8 @@ class YouTubeActivity : AppCompatActivity() {
 
     /** Телефон: строка поиска вместо логотипа (как в YouTube) и обратно. */
     private fun openSearchBar(open: Boolean) {
+        // телефон/планшет: поиск — свой экран, как в приложении YouTube (история, подсказки, фильтры)
+        if (open && !tv && !vk) { YtSearchActivity.open(this); return }
         val h = searchHead ?: return
         h.visibility = if (open) View.VISIBLE else View.GONE
         logoRow?.visibility = if (open) View.GONE else View.VISIBLE

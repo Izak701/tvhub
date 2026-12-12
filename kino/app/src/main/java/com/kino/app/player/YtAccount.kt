@@ -313,7 +313,7 @@ object YtAccount {
     // ---------------- Shorts ----------------
 
     /** Шортсы из ответа YouTube (reelItemRenderer / shortsLockupViewModel). */
-    private fun shortsOf(root: JSONObject): List<YouTube.Vid> {
+    internal fun shortsOf(root: JSONObject): List<YouTube.Vid> {
         val out = LinkedHashMap<String, YouTube.Vid>()
         walk(root) { k, o ->
             when (k) {
