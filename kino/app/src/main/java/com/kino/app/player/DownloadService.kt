@@ -66,12 +66,13 @@ class DownloadService : Service() {
     private fun loop() {
         while (true) {
             val job = queue.poll() ?: break
-            cancelled = false
+            cancelled = false; lastSize = 0
             val res = runCatching { download(job) }
             val n = res.getOrNull()
             when {
                 cancelled -> done(job.name, "Загрузка отменена", null)
-                n != null -> { done(job.name, "Скачано: ${n.second}", n.first); toast("Скачано: ${n.second} — «Загрузки/Kino»") }
+                n != null -> { val sz = if (lastSize > 0) " · ${mb(lastSize)}" else ""
+                    done(job.name, "Скачано$sz", n.first); toast("Скачано: ${n.second}$sz — «Загрузки/Kino»") }
                 else -> {
                     val e = res.exceptionOrNull()
                     android.util.Log.e("KinoDL", "download failed ${job.url.take(120)}", e)
@@ -89,7 +90,9 @@ class DownloadService : Service() {
             }
         }
         worker = null
-        androidx.core.app.ServiceCompat.stopForeground(this, androidx.core.app.ServiceCompat.STOP_FOREGROUND_DETACH)
+        // полоску загрузки убираем совсем (с DETACH она оставалась висеть бесконечно рядом с «Скачано»)
+        androidx.core.app.ServiceCompat.stopForeground(this, androidx.core.app.ServiceCompat.STOP_FOREGROUND_REMOVE)
+        nm.cancel(NOTIF_ID)
         stopSelf()
     }
 
@@ -143,16 +146,13 @@ class DownloadService : Service() {
             .takeIf { it.length in 2..4 } ?: "mp4"
         val (uri, out) = createOutput(job.name, ext)
         var got = 0L
-        var lastN = 0L
+        startSpeed()
         try {
             c.inputStream.use { inp -> out.use { o -> copy(inp, o) { n ->
                 got += n
-                if (System.currentTimeMillis() - lastN > 700) {
-                    lastN = System.currentTimeMillis()
-                    val pct = if (total > 0) (got * 100 / total).toInt() else -1
-                    notify(progressNotif(job.name, pct, mb(got) + if (total > 0) " из ${mb(total)}" else ""))
-                }
+                tick(job, got, total)
             } } }
+            lastSize = got
         } catch (e: Exception) { delete(uri); throw e } finally { c.disconnect() }
         if (cancelled) { delete(uri); error("отменено") }
         return uri to "${job.name}.$ext"
@@ -223,7 +223,10 @@ class DownloadService : Service() {
                     val off = if (ext == "ts" && d.isNotEmpty() && d[0] != 0x47.toByte()) StreamProxy.disguise(d, minOf(d.size, 65536)) else 0
                     o.write(d, off, d.size - off)
                     got += d.size
-                    notify(progressNotif(job.name, (i + 1) * 100 / segs.size, "${i + 1} из ${segs.size} · ${mb(got)}"))
+                    lastSize = got
+                    speedAt(got)
+                    notify(progressNotif(job.name, (i + 1) * 100 / segs.size,
+                        "${(i + 1) * 100 / segs.size} % · часть ${i + 1} из ${segs.size} · ${mb(got)}" + speedText()))
                 }
             }
         } catch (e: Exception) { delete(uri); throw e }
@@ -249,6 +252,7 @@ class DownloadService : Service() {
             } else tmpV
             val (uri, out) = createOutput(name, "mp4")
             try { out.use { o -> src.inputStream().use { it.copyTo(o, 256 * 1024) } } } catch (e: Exception) { delete(uri); throw e }
+            lastSize = src.length()
             android.util.Log.i("KinoDL", "youtube ok ${hgt}p video=${sizeV}")
             return uri to "$name.mp4"
         } finally { tmpV.delete(); tmpA.delete(); tmpOut.delete() }
@@ -263,8 +267,9 @@ class DownloadService : Service() {
             cr?.substringAfter('/')?.trim()?.toLongOrNull() ?: error("не узнать размер файла")
         }
         val chunk = 10L * 1024 * 1024
-        var pos = 0L; var lastN = 0L
+        var pos = 0L
         val buf = ByteArray(64 * 1024)
+        startSpeed()
         FileOutputStream(to).use { o ->
             while (pos < total) {
                 if (cancelled) error("отменено")
@@ -284,10 +289,7 @@ class DownloadService : Service() {
                                 val n = inp.read(buf, 0, minOf(buf.size.toLong(), end - pos + 1).toInt())
                                 if (n < 0) break
                                 o.write(buf, 0, n); pos += n
-                                if (System.currentTimeMillis() - lastN > 700) {
-                                    lastN = System.currentTimeMillis()
-                                    notify(progressNotif(job.name, pctFrom + (pos * pctSpan / total).toInt(), mb(pos) + " из " + mb(total)))
-                                }
+                                tick(job, pos, total, pctFrom, pctSpan)
                             }
                         }
                         c.disconnect()
@@ -367,7 +369,35 @@ class DownloadService : Service() {
         return ByteArray(16) { i -> h.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
     }
 
-    private fun mb(b: Long) = "%.1f МБ".format(b / 1048576.0)
+    private fun mb(b: Long) = if (b >= 1L shl 30) "%.2f ГБ".format(b / 1073741824.0) else "%.1f МБ".format(b / 1048576.0)
+
+    // ---------- проценты, скорость, размер ----------
+    @Volatile private var lastSize = 0L
+    private var spT = 0L; private var spB = 0L; private var speed = 0.0; private var lastN = 0L
+
+    private fun startSpeed() { spT = System.currentTimeMillis(); spB = 0; speed = 0.0; lastN = 0 }
+
+    private fun speedAt(bytes: Long) {
+        val now = System.currentTimeMillis(); val dt = now - spT
+        if (dt < 500) return
+        val v = (bytes - spB) * 1000.0 / dt
+        speed = if (speed == 0.0) v else speed * 0.7 + v * 0.3   // сглаживаем, чтобы цифра не прыгала
+        spT = now; spB = bytes
+    }
+
+    private fun speedText() = if (speed > 0) " · " + mb(speed.toLong()) + "/с" else ""
+
+    /** Обновить полоску: «45 % · 120,3 из 260,0 МБ · 3,4 МБ/с · ещё 0:40». pctFrom/pctSpan — доля общей полоски. */
+    private fun tick(job: Job, got: Long, total: Long, pctFrom: Int = 0, pctSpan: Int = 100) {
+        speedAt(got)
+        if (System.currentTimeMillis() - lastN < 700) return
+        lastN = System.currentTimeMillis()
+        val pct = if (total > 0) pctFrom + (got * pctSpan / total).toInt() else -1
+        val left = if (total > 0 && speed > 0) ((total - got) / speed).toLong() else -1
+        notify(progressNotif(job.name, pct,
+            (if (pct >= 0) "$pct % · " else "") + mb(got) + (if (total > 0) " из ${mb(total)}" else "") + speedText() +
+                (if (left in 0..359999) " · ещё " + PlayerActivity.fmt(left * 1000) else "")))
+    }
 
     // ---------------- файл ----------------
 
