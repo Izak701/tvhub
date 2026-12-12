@@ -1284,6 +1284,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 d.release(); epDriver = null; updateEpButton(); return@load
             }
             d.alignActive(s.current()?.name)
+            d.nowPlaying(s.current()?.uri)
             updateEpButton()
             // запомнить сериал для уведомлений о новых сериях
             val maxNum = eps.mapNotNull { Regex("\\d+").find(it.label)?.value?.toIntOrNull() }.maxOrNull() ?: eps.size
