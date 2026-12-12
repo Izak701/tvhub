@@ -885,6 +885,12 @@ class YouTubeActivity : AppCompatActivity() {
 
     private fun openChannel(c: YouTube.Chan) {
         // телефон/планшет: канал — отдельный экран, как в приложении YouTube (ТВ — пока здесь)
+        // плейлист YouTube (не микс) — своя страница, как в YouTube
+        if (!tv && !vk && c.url.contains("list=") && !c.url.contains("list=RD") && c.url.contains("youtube.com", true)) {
+            YtPlaylistActivity.open(this, c.url)
+            if (cells.isEmpty() && intent.getStringExtra("channel") == c.url) finish()
+            return
+        }
         if (!tv && !vk && !isPl(c) && c.url.contains("youtube.com", true)) {
             YtChannelActivity.open(this, c.url)
             if (cells.isEmpty() && intent.getStringExtra("channel") == c.url) finish()   // открыли только ради канала
@@ -1414,11 +1420,19 @@ class YouTubeActivity : AppCompatActivity() {
                 }
             }
             root.setOnLongClickListener { if (p.channelUrl.isNotBlank()) openChannel(YouTube.Chan(p.channelUrl, p.channel, p.avatar)); true }
+            // картинка: нажатие — на весь экран, удержание — «Сохранить» (как в YouTube); аватар и имя — на канал
+            if (p.images.isNotEmpty() && !tv) {
+                img.setOnClickListener { ImageSave.viewer(this@YouTubeActivity, p.images, 0) }
+                img.setOnLongClickListener { ImageSave.menu(this@YouTubeActivity, p.images[0]); true }
+            } else { img.setOnClickListener(null); img.setOnLongClickListener(null); img.isClickable = false; img.isLongClickable = false }
+            val toCh = p.channelUrl.takeIf { it.isNotBlank() }?.let { u -> View.OnClickListener { openChannel(YouTube.Chan(u, p.channel, p.avatar)) } }
+            av.setOnClickListener(toCh); name.setOnClickListener(toCh)
         }
     }
 
     /** Картинки поста во весь экран, листаются. */
     private fun showImages(p: YtAccount.Post) {
+        if (!tv) { ImageSave.viewer(this, p.images, 0); return }
         var i = 0
         val iv = ImageView(this).apply { adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; isFocusable = true }
         fun showI() { ImageLoader.load(iv, p.images[i]) }
@@ -1548,6 +1562,10 @@ class YouTubeActivity : AppCompatActivity() {
             val avatar = v.avatar ?: avatarOf(v.channelUrl)
             av.visibility = if (avatar != null || v.channelUrl.isNotBlank()) View.VISIBLE else View.GONE
             if (avatar != null) ImageLoader.load(av, avatar) else av.setImageDrawable(null)
+            // как в YouTube: аватар и имя автора — на его канал (телефон, планшет)
+            val toChannel = v.channelUrl.takeIf { !tv && it.isNotBlank() && !vk }?.let { u -> View.OnClickListener { openChannel(YouTube.Chan(u, v.channel, avatar)) } }
+            av.setOnClickListener(toChannel); av.isClickable = toChannel != null
+            sub.setOnClickListener(toChannel); sub.isClickable = toChannel != null
             if (edge) {
                 sub.text = v.channel
                 val views = if (v.views > 0) count(v.views) else ""

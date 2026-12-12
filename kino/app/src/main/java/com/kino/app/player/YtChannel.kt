@@ -269,3 +269,65 @@ object YtChannel {
         return Page(list, chips(if (root is JSONObject) root as JSONObject else r), YtAccount.token(root))
     }
 }
+
+/** Плейлист изнутри — как в приложении YouTube: обложка, название, автор, «Плейлист • 34 видео • 25 877 просмотров», ролики. */
+object YtPlaylist {
+    data class Header(val id: String, val title: String, val owner: String, val ownerUrl: String, val ownerAvatar: String?,
+                      val stats: String, val cover: String?, val description: String)
+    data class Opened(val header: Header, val items: List<YouTube.Vid>, val next: String?)
+
+    private fun content(o: JSONObject?): String = o?.optString("content").orEmpty()
+
+    fun idOf(url: String): String = Regex("[?&]list=([\\w-]+)").find(url)?.groupValues?.get(1) ?: url.removePrefix("VL")
+
+    fun open(id: String): Opened {
+        val r = YtAccount.api("browse", JSONObject().put("browseId", "VL$id"))
+        val items = YtAccount.videos(r)
+        return Opened(header(id, r, items), items, YtAccount.token(r))
+    }
+
+    fun more(token: String): Pair<List<YouTube.Vid>, String?> {
+        val r = YtAccount.api("browse", JSONObject().put("continuation", token))
+        return YtAccount.videos(r) to YtAccount.token(r)
+    }
+
+    private fun header(id: String, r: JSONObject, items: List<YouTube.Vid>): Header {
+        val h = r.optJSONObject("header")
+        val vm = h?.optJSONObject("pageHeaderRenderer")?.optJSONObject("content")?.optJSONObject("pageHeaderViewModel")
+        var owner = ""; var ownerUrl = ""; var avatar: String? = null; var cover: String? = null
+        val stats = ArrayList<String>()
+        if (vm != null) {
+            val title = content(vm.optJSONObject("title")?.optJSONObject("dynamicTextViewModel")?.optJSONObject("text"))
+                .ifBlank { h.optJSONObject("pageHeaderRenderer")?.optString("pageTitle").orEmpty() }
+            vm.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")?.optJSONArray("metadataRows")?.let { rows ->
+                for (i in 0 until rows.length()) {
+                    val ps = rows.optJSONObject(i)?.optJSONArray("metadataParts") ?: continue
+                    for (j in 0 until ps.length()) {
+                        val part = ps.optJSONObject(j) ?: continue
+                        val t = content(part.optJSONObject("text"))
+                        var ch = ""
+                        YtAccount.walk(part) { _, x -> x.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("UC") }?.let { if (ch.isEmpty()) ch = it } }
+                        part.optJSONObject("avatarStack")?.let { av -> YtAccount.walk(av) { _, x ->
+                            x.optJSONArray("sources")?.optJSONObject(0)?.optString("url")?.let { if (avatar == null) avatar = YtAccount.fix(it) } } }
+                        when {
+                            ch.isNotEmpty() && owner.isEmpty() -> { owner = t.removePrefix("от ").removePrefix("by ").trim(); ownerUrl = "https://www.youtube.com/channel/$ch" }
+                            t.isNotBlank() -> stats += t
+                        }
+                    }
+                }
+            }
+            YtAccount.walk(vm.optJSONObject("heroImage") ?: JSONObject()) { _, x ->
+                x.optJSONArray("sources")?.let { a -> a.optJSONObject(a.length() - 1)?.optString("url")?.let { if (cover == null) cover = YtAccount.fix(it) } } }
+            val descr = content(vm.optJSONObject("description")?.optJSONObject("descriptionPreviewViewModel")?.optJSONObject("description"))
+            return Header(id, title, owner, ownerUrl, avatar, stats.joinToString(" • "), cover ?: items.firstOrNull()?.thumb, descr)
+        }
+        val ph = h?.optJSONObject("playlistHeaderRenderer") ?: JSONObject()
+        val ot = ph.optJSONObject("ownerText")
+        ot?.optJSONArray("runs")?.optJSONObject(0)?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")
+            ?.takeIf { it.startsWith("UC") }?.let { ownerUrl = "https://www.youtube.com/channel/$it" }
+        YtAccount.walk(ph.optJSONObject("playlistHeaderBanner") ?: JSONObject()) { k, x -> if (k == "thumbnail" && cover == null) cover = YtAccount.thumb(x)?.let { YtAccount.fix(it) } }
+        val st = listOf("Плейлист", YtAccount.text(ph.optJSONObject("numVideosText")), YtAccount.text(ph.optJSONObject("viewCountText"))).filter { it.isNotBlank() }
+        return Header(id, YtAccount.text(ph.optJSONObject("title")).ifBlank { ph.optString("title") }, YtAccount.text(ot), ownerUrl, null,
+            st.joinToString(" • "), cover ?: items.firstOrNull()?.thumb, YtAccount.text(ph.optJSONObject("descriptionText")))
+    }
+}
