@@ -286,9 +286,39 @@ class YtChannelActivity : AppCompatActivity() {
         if (lm.findFirstVisibleItemPosition() >= 1) lm.scrollToPositionWithOffset(1, 0)
     }
 
+    // вкладки — одни и те же два ряда (в списке и прилипший сверху), обновляются на месте: без «двоения» при пересборке списка
+    private var inlineTabs: TabsBar? = null
+    private var stickyTabs: TabsBar? = null
     private fun renderSticky() {
-        sticky.removeAllViews()
-        sticky.addView(tabsView(), FrameLayout.LayoutParams(-1, -2))
+        if (stickyTabs == null) { stickyTabs = TabsBar(); sticky.addView(stickyTabs!!.view, FrameLayout.LayoutParams(-1, -2)) }
+        stickyTabs?.update(); inlineTabs?.update()
+    }
+
+    private inner class TabsBar {
+        val scroll = HorizontalScrollView(this@YtChannelActivity).apply { isHorizontalScrollBarEnabled = false; setBackgroundColor(BG) }
+        private val row = LinearLayout(this@YtChannelActivity).apply { setPadding(px(4f), 0, px(4f), 0) }
+        val view: View get() = scroll
+        private var built = -1
+        init { scroll.addView(row) }
+        fun update() {
+            if (built != tabs.size) {
+                built = tabs.size; row.removeAllViews()
+                tabs.forEachIndexed { i, t ->
+                    val cell = FrameLayout(this@YtChannelActivity).apply { isClickable = true; isFocusable = true; setOnClickListener { selectTab(i) }; setPadding(px(12f), 0, px(12f), 0) }
+                    cell.addView(tv(t.title, 15f).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-2, -1, Gravity.CENTER))
+                    cell.addView(View(this@YtChannelActivity).apply { setBackgroundColor(WHITE) }, FrameLayout.LayoutParams(-1, px(2f), Gravity.BOTTOM))
+                    row.addView(cell, LinearLayout.LayoutParams(-2, px(48f)))
+                }
+            }
+            for (i in 0 until row.childCount) {
+                val c = row.getChildAt(i) as FrameLayout
+                val on = i == tab
+                (c.getChildAt(0) as TextView).apply { setTextColor(if (on) WHITE else GRAY); typeface = if (on) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT }
+                c.getChildAt(1).visibility = if (on) View.VISIBLE else View.INVISIBLE
+            }
+            // выбранная вкладка — на виду
+            scroll.post { row.getChildAt(tab)?.let { c -> if (c.right - scroll.scrollX > scroll.width || c.left < scroll.scrollX) scroll.smoothScrollTo((c.left - px(16f)).coerceAtLeast(0), 0) } }
+        }
     }
 
     // ---------------- шапка ----------------
@@ -453,25 +483,6 @@ class YtChannelActivity : AppCompatActivity() {
 
     // ---------------- вкладки и чипы ----------------
 
-    private fun tabsView(): View {
-        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; setBackgroundColor(BG) }
-        val l = LinearLayout(this).apply { setPadding(px(4f), 0, px(4f), 0) }
-        tabs.forEachIndexed { i, t ->
-            val on = i == tab
-            val cell = FrameLayout(this).apply { isClickable = true; isFocusable = true; setOnClickListener { selectTab(i) }; setPadding(px(12f), 0, px(12f), 0) }
-            val label = tv(t.title, 15f, if (on) WHITE else GRAY, medium = on).apply { gravity = Gravity.CENTER }
-            cell.addView(label, FrameLayout.LayoutParams(-2, -1, Gravity.CENTER))
-            if (on) cell.addView(View(this).apply { setBackgroundColor(WHITE) }, FrameLayout.LayoutParams(-1, px(2f), Gravity.BOTTOM))
-            l.addView(cell, LinearLayout.LayoutParams(-2, px(48f)))
-        }
-        scroll.addView(l)
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        wrap.addView(scroll, LinearLayout.LayoutParams(-1, px(48f)))
-        // выбранная вкладка — на виду (Плейлисты/Записи справа)
-        scroll.post { l.getChildAt(tab)?.let { c -> if (c.right > scroll.width) scroll.scrollTo(c.left - px(16f), 0) } }
-        return wrap
-    }
-
     private fun chipsView(): View {
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val l = LinearLayout(this).apply { setPadding(px(16f), px(12f), px(16f), px(8f)) }
@@ -504,6 +515,17 @@ class YtChannelActivity : AppCompatActivity() {
         scaleType = ImageView.ScaleType.CENTER; isClickable = true
         setOnClickListener { click() }
     }
+
+    /** «3 653 860 просмотров» → «3,6 млн» — как пишет YouTube */
+    private fun compactViews(s: String): String {
+        val n = s.filter { it.isDigit() }.toLongOrNull() ?: return compact(s)
+        if (s.isBlank() || !s.trim().first().isDigit() || s.contains("тыс") || s.contains("млн")) return compact(s)
+        fun f(v: Double) = (if (v >= 100 || v % 1.0 < 0.05) "%.0f" else "%.1f").format(v).replace('.', ',')
+        return when { n >= 1_000_000_000 -> f(n / 1e9) + " млрд"; n >= 1_000_000 -> f(n / 1e6) + " млн"; n >= 1_000 -> f(n / 1e3) + " тыс."; else -> n.toString() }
+    }
+    /** «1 год назад» → «1 г. назад», «3 месяца назад» → «3 мес. назад» */
+    private fun shortAgo(s: String) = " $s ".replace(Regex("\\s(год|года|лет)\\s"), " г. ").replace(Regex("\\sмесяц\\S*\\s"), " мес. ")
+        .replace(Regex("\\sнедел\\S*\\s"), " нед. ").replace(Regex("\\s(дня|дней|день)\\s"), " дн. ").trim()
 
     /** «1 млн просмотров · 2 дня назад» → «1 млн · 2 дня назад» — как в списке видео канала */
     private fun compact(s: String) = s.replace(Regex("\\s*просмотр\\w*"), "").replace(Regex("\\s*views?\\b"), "")
@@ -551,7 +573,8 @@ class YtChannelActivity : AppCompatActivity() {
         row.addView(av, LinearLayout.LayoutParams(px(36f), px(36f)).apply { marginEnd = px(12f) })
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(tv(f.v.title, 16f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-        col.addView(tv(listOf(header?.name.orEmpty(), f.views, f.when_).filter { it.isNotBlank() }.joinToString("  "), 12.5f, GRAY).apply { maxLines = 2 },
+        col.addView(tv(listOf(header?.name.orEmpty(), compactViews(f.views).let { if (it.isNotBlank()) "▷$it" else "" }, shortAgo(f.when_))
+            .filter { it.isNotBlank() }.joinToString("   "), 12.5f, GRAY).apply { maxLines = 2 },
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(4f) })
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(dots { videoMenu(f.v) }, LinearLayout.LayoutParams(px(36f), px(28f)))
@@ -595,7 +618,8 @@ class YtChannelActivity : AppCompatActivity() {
         row.addView(stack, LinearLayout.LayoutParams(w, w * 9 / 16 + px(4f)))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(14f), px(4f), 0, 0) }
         col.addView(tv(p.title, 15f, medium = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-        for (l in listOf(p.line1.ifBlank { header?.name.orEmpty() }, p.line2)) if (l.isNotBlank())
+        val first = p.line1.takeIf { it.isNotBlank() && !it.equals("Плейлист", true) && !it.equals("Playlist", true) } ?: header?.name.orEmpty()
+        for (l in listOf(first, p.line2)) if (l.isNotBlank())
             col.addView(tv(l, 12.5f, GRAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2f) })
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(dots { shareText("https://www.youtube.com/playlist?list=${p.id}") }, LinearLayout.LayoutParams(px(36f), px(28f)))
@@ -615,13 +639,22 @@ class YtChannelActivity : AppCompatActivity() {
         head.addView(dots(true) { shareText(p.text) }, LinearLayout.LayoutParams(px(40f), px(40f)))
         box.addView(head)
         if (p.text.isNotBlank()) {
-            val t = tv(p.text, 15f).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.1f) }
-            val more = tv("Читать дальше", 14f, GRAY, medium = true)
-            t.setOnClickListener { t.maxLines = Int.MAX_VALUE; more.visibility = View.GONE }
-            more.setOnClickListener { t.maxLines = Int.MAX_VALUE; more.visibility = View.GONE }
+            val t = tv(p.text, 15f).apply { setLineSpacing(0f, 1.1f) }
+            t.setOnClickListener { t.maxLines = Int.MAX_VALUE; t.text = p.text }
             box.addView(t, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(10f), px(12f), 0) })
-            box.addView(more, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(2f) })
-            t.post { if (t.layout != null && t.layout.getEllipsisCount(t.lineCount - 1) == 0 && t.lineCount <= 3) more.visibility = View.GONE }
+            // как в YouTube: две строки и «…Читать дальше» серым в конце
+            t.post {
+                val l = t.layout ?: return@post
+                if (l.lineCount <= 2) return@post
+                val more = "…Читать дальше"
+                val start = l.getLineStart(1); val end = l.getLineEnd(1)
+                val avail = t.width - t.totalPaddingLeft - t.totalPaddingRight - t.paint.measureText(more) - px(6f)
+                val second = TextUtils.ellipsize(p.text.substring(start, end).trimEnd('\n'), t.paint, avail, TextUtils.TruncateAt.END).toString().removeSuffix("…")
+                t.text = SpannableStringBuilder(p.text.substring(0, start)).append(second).append(more).apply {
+                    setSpan(ForegroundColorSpan(GRAY), length - more.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(StyleSpan(Typeface.BOLD), length - more.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
         }
         p.images.firstOrNull()?.let { img ->
             val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; adjustViewBounds = true; clipToOutline = true; outlineProvider = round(px(12f).toFloat())
@@ -727,7 +760,7 @@ class YtChannelActivity : AppCompatActivity() {
             val all = rows.mapNotNull { ((it as? Row.It)?.item as? Item.Video)?.v }
             val v: View = when (val r = rows[p]) {
                 Row.Header -> headerView()
-                Row.Tabs -> tabsView()
+                Row.Tabs -> (inlineTabs ?: TabsBar().also { inlineTabs = it }).let { b -> b.update(); (b.view.parent as? ViewGroup)?.removeView(b.view); b.view }
                 Row.Chips -> chipsView()
                 Row.Loading -> FrameLayout(this@YtChannelActivity).apply {
                     addView(ProgressBar(this@YtChannelActivity).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) },
