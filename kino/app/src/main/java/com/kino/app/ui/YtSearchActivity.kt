@@ -293,7 +293,7 @@ class YtSearchActivity : AppCompatActivity() {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(if (on) Color.BLACK else WHITE)
                 background = GradientDrawable().apply { setColor(if (on) Color.WHITE else CHIP); cornerRadius = px(8f).toFloat() }
-                isClickable = true; setOnClickListener { filters = d.f(filters); paintChips(); run(fresh = true) }
+                isClickable = true; setOnClickListener { this@YtSearchActivity.filters = d.f(this@YtSearchActivity.filters); paintChips(); run(fresh = true) }
             }, LinearLayout.LayoutParams(-2, px(34f)).apply { marginEnd = px(8f) })
         }
     }
@@ -331,7 +331,7 @@ class YtSearchActivity : AppCompatActivity() {
             setOnClickListener { f = YtSearch.Filters(); groups.forEach { it() } } })
         btns.addView(TextView(this).apply { text = "Применить"; setTextColor(Color.BLACK); textSize = 15f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setPadding(px(20f), px(10f), px(20f), px(10f)); background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = px(20f).toFloat() }
-            setOnClickListener { filters = f; d.dismiss(); paintChips(); run(fresh = true) } })
+            setOnClickListener { this@YtSearchActivity.filters = f; d.dismiss(); paintChips(); run(fresh = true) } })
         col.addView(btns)
         d.setContentView(android.widget.ScrollView(this).apply { addView(col) })
         d.show()
