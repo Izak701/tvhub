@@ -186,7 +186,7 @@ object YtChannel {
         }
         fun add(it: Item, key: String) { if (seen.add(key)) items += it }
         fun walkItems(o: Any?, into: (Item, String) -> Unit) {
-            YtAccount.walk(o) { k, x ->
+            YtAccount.walk(o) { k, x -> runCatching {   // один странный элемент не должен ломать всю страницу
                 when (k) {
                     "channelVideoPlayerRenderer" -> {
                         val id = x.optString("videoId").takeIf { it.length == 11 } ?: return@walk
@@ -205,7 +205,7 @@ object YtChannel {
                         val views = content(ov?.optJSONObject("secondaryText")).ifBlank { YtAccount.text(x.optJSONObject("viewCountText")) }
                             .ifBlank { x.optString("accessibilityText").substringAfterLast(", ", "").removeSuffix("\"").trim()
                                 .replace(Regex("тысяч[аи]?"), "тыс.").replace(Regex("миллион(а|ов)?"), "млн").replace(Regex("миллиард(а|ов)?"), "млрд") }
-                        if (!loggedShort) { loggedShort = true; android.util.Log.i("KinoYT", "short keys: " + x.keys().asSequence().toList() + " ov=" + ov.toString().take(400) + " th=" + x.optJSONObject("thumbnail").toString().take(300)) }
+                        if (!loggedShort) { loggedShort = true; android.util.Log.i("KinoYT", "short keys: " + x.keys().asSequence().toList() + " ov=" + ov?.toString()?.take(400) + " th=" + x.optJSONObject("thumbnail")?.toString()?.take(300)) }
                         // обложка — сама картинка Shorts (oar2), а не первый кадр из onTap
                         val th = x.optJSONObject("thumbnail")?.let { t -> src(JSONObject().put("t", t)) }
                         into(Item.Short(id, title, views, th ?: "https://i.ytimg.com/vi/$id/oar2.jpg"), "s$id")
@@ -241,8 +241,9 @@ object YtChannel {
                     "videoRenderer", "gridVideoRenderer", "compactVideoRenderer" -> {
                         YtAccount.videos(JSONObject().put("x", JSONObject().put(k, x))).firstOrNull()?.let { into(Item.Video(it), "v" + it.url) }
                     }
+                    else -> {}
                 }
-            }
+            }.onFailure { e -> android.util.Log.w("KinoYT", "channel item $k: $e") } }
         }
         if (kind == Kind.POSTS) {
             YtAccount.postsOf(if (root is JSONObject) root as JSONObject else r).forEach { items += Item.Post(it) }

@@ -13,7 +13,9 @@ import sys,re
 t=sys.argv[1]; x=open('/tmp/ui.xml',encoding='utf-8').read()
 for m in re.finditer(r'text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',x):
     if m.group(1)==t or ('content-desc="%s"'%t) in m.group(0):
-        a,b,c,d=map(int,m.groups()[1:]); print((a+c)//2,(b+d)//2); break
+        a,b,c,d=map(int,m.groups()[1:])
+        if t!="Вы" and (b+d)//2>2050: continue   # не нижнее меню
+        print((a+c)//2,(b+d)//2); break
 P
 )
   [ -n "$b" ] && { adb shell input tap $b; echo "tap '$1' $b"; } || echo "нет '$1' на экране"
@@ -52,7 +54,7 @@ tap "Вы"; shot you1 12
 adb shell input swipe 540 1900 540 800 400; shot you2 3
 key KEYCODE_BACK; adb shell am force-stop $PKG
 # экран просмотра (телефон): вертикально, кнопки, полный экран, «Другие видео»
-adb shell "am start -n $PKG/.ui.YtWatchActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny' --ei index 0"
+adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny' --ei index 0"
 shot w1_watch 30
 adb shell input tap 540 420; shot w2_watch_ctl 1
 adb shell input swipe 540 560 540 100 120; shot w3_full 12
