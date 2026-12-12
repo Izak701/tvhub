@@ -194,6 +194,15 @@ object YtAccount {
         }
     }
 
+    /** История просмотра аккаунта (как «Вы → История» на YouTube), постранично; у роликов — сколько досмотрено. */
+    fun historyPage(cont: String?): Page {
+        val r = call("browse", if (cont == null) JSONObject().put("browseId", "FEhistory") else JSONObject().put("continuation", cont))
+        return Page(videos(r), token(r))
+    }
+
+    /** Есть ли ролик в начале истории аккаунта — проверка, что запись действительно прошла. */
+    fun inHistory(videoId: String): Boolean = historyPage(null).items.take(30).any { it.url.endsWith("v=$videoId") }
+
     /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */
     fun createPlaylist(title: String, videoId: String, privacy: String = "PRIVATE") {
         call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)
@@ -228,11 +237,15 @@ object YtAccount {
                         ?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
                     val avatar = o.optJSONObject("channelThumbnailSupportedRenderers")?.optJSONObject("channelThumbnailWithLinkRenderer")
                         ?.optJSONObject("thumbnail")?.let { thumb(it) }
+                    var pct = -1
+                    walk(o.optJSONArray("thumbnailOverlays") ?: JSONArray()) { kk, oo ->
+                        if (kk == "thumbnailOverlayResumePlaybackRenderer") pct = oo.optInt("percentDurationWatched", -1)
+                    }
                     out[id] = YouTube.Vid("https://www.youtube.com/watch?v=$id", text(o.optJSONObject("title")), text(owner),
                         if (chId.startsWith("UC")) "https://www.youtube.com/channel/$chId" else "",
                         "https://i.ytimg.com/vi/$id/hqdefault.jpg", dur(text(o.optJSONObject("lengthText"))),
                         -1, 0, listOf(text(o.optJSONObject("shortViewCountText")), text(o.optJSONObject("publishedTimeText")))
-                            .filter { it.isNotBlank() }.joinToString(" · "), avatar?.let { fix(it) })
+                            .filter { it.isNotBlank() }.joinToString(" · "), avatar?.let { fix(it) }, pct)
                 }
                 "lockupViewModel" -> {
                     if (o.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return@walk
@@ -250,14 +263,16 @@ object YtAccount {
                         for (p in 0 until ps.length()) ps.optJSONObject(p)?.optJSONObject("text")?.optString("content")?.takeIf { it.isNotBlank() }?.let { texts += it }
                     }
                     var duration = -1L
+                    var pct = -1
                     walk(o.optJSONObject("contentImage") ?: JSONObject()) { kk, oo ->
                         if (kk == "thumbnailBadgeViewModel") dur(oo.optString("text")).takeIf { it > 0 }?.let { duration = it }
+                        if (kk == "thumbnailOverlayProgressBarViewModel") pct = oo.optInt("startPercent", -1)
                     }
                     val avatar = o.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")?.optJSONObject("image")
                         ?.let { im -> var u: String? = null; walk(im) { _, oo -> oo.optJSONArray("sources")?.optJSONObject(0)?.optString("url")?.let { if (u == null) u = it } }; u }
                     out[id] = YouTube.Vid("https://www.youtube.com/watch?v=$id", title, texts.firstOrNull().orEmpty(),
                         if (chId.isNotEmpty()) "https://www.youtube.com/channel/$chId" else "",
-                        "https://i.ytimg.com/vi/$id/hqdefault.jpg", duration, -1, 0, texts.drop(1).joinToString(" · "), avatar?.let { fix(it) })
+                        "https://i.ytimg.com/vi/$id/hqdefault.jpg", duration, -1, 0, texts.drop(1).joinToString(" · "), avatar?.let { fix(it) }, pct)
                 }
             }
         }

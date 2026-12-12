@@ -19,7 +19,7 @@ import org.json.JSONObject
  * обрезаны: окно плеера выше экрана на 80px сверху и снизу — видео 16:9 остаётся целиком, а полосы с надписями уходят за край.
  */
 @SuppressLint("SetJavaScriptEnabled")
-class YtEmbed(ctx: Context) {
+class YtEmbed(ctx: Context) : PlaybackService.Ext {
     interface Callback {
         fun onTick() {}
         fun onEnded() {}
@@ -31,15 +31,15 @@ class YtEmbed(ctx: Context) {
     val view: WebView = object : WebView(ctx) {
         override fun dispatchTouchEvent(e: android.view.MotionEvent) = false
     }
-    var timeMs = 0L; private set
-    var lenMs = 0L; private set
+    override var timeMs = 0L; private set
+    override var lenMs = 0L; private set
     /** 1 играет, 2 пауза, 3 буферизация, 0 конец, -1 ещё не началось */
     var state = -1; private set
     var captions = false; private set
     /** скорость: плеер YouTube умеет 0.25…2 */
     var rate = 1f; private set
     var videoId: String? = null; private set
-    val playing get() = state == 1
+    override val playing get() = state == 1
     /** не на паузе пользователем и не досмотрено: идёт или грузится — заставке нельзя */
     val busy get() = state == 1 || state == 3 || state == -1 || state == 5
 
@@ -84,15 +84,18 @@ function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0
     }
 
     private fun js(code: String) = view.evaluateJavascript("if(window.p&&ready){$code}", null)
-    fun play() { js("p.playVideo()"); state = 1 }
-    fun pause() { js("p.pauseVideo()"); state = 2 }
+    override fun play() { js("p.playVideo()"); state = 1 }
+    override fun pause() { js("p.pauseVideo()"); state = 2 }
     fun toggle() = if (playing) pause() else play()
-    fun seekTo(ms: Long) { val t = ms.coerceAtLeast(0); timeMs = t; js("p.seekTo(${t / 1000.0},true)") }
+    override fun seekTo(ms: Long) { val t = ms.coerceAtLeast(0); timeMs = t; js("p.seekTo(${t / 1000.0},true)") }
     fun seekBy(ms: Long) = seekTo((timeMs + ms).coerceIn(0, if (lenMs > 0) lenMs else Long.MAX_VALUE))
-    fun setRate(r: Float) { rate = r.coerceIn(0.25f, 2f); js("p.setPlaybackRate($rate)") }
+    override fun setRate(r: Float) { rate = r.coerceIn(0.25f, 2f); js("p.setPlaybackRate($rate)") }
     fun setCaptions(on: Boolean) { captions = on; view.evaluateJavascript("window.cap&&cap($on)", null) }
 
+    private fun svc() = PlaybackService.instance?.takeIf { it.ext === this }
+
     fun release() {
+        svc()?.attachExt(null)
         ui.removeCallbacksAndMessages(null)
         runCatching { view.loadUrl("about:blank"); (view.parent as? android.view.ViewGroup)?.removeView(view); view.destroy() }
     }
@@ -107,7 +110,7 @@ function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0
     }
 
     private inner class Bridge {
-        @JavascriptInterface fun state(s: Int) { ui.post { state = s; cb?.onTick(); if (s == 0) cb?.onEnded() } }
+        @JavascriptInterface fun state(s: Int) { ui.post { state = s; cb?.onTick(); svc()?.extChanged(); if (s == 0) cb?.onEnded() } }
         /** 101/150 — автор запретил встраивание; 2/5/100 — ролик не открылся */
         @JavascriptInterface fun error(code: Int) { ui.post { cb?.onFailed(code) } }
     }

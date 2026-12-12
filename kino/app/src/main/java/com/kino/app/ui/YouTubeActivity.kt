@@ -668,9 +668,16 @@ class YouTubeActivity : AppCompatActivity() {
                 set(YtStore.later(this).map { Cell.V(it) }, "Здесь будут ролики, отложенные на потом.\nДолгое нажатие на ролик → «Смотреть позже».")
                 YtStore.fillTitles(this) { ui.post { if (tab == Tab.LATER && channel == null && query == null) set(YtStore.later(this).map { Cell.V(it) }, "") } }
             }
-            Tab.HISTORY -> set(Repo.recent.filter { YouTube.isYoutube(it.uri) }.map { r ->
+            // вошли в аккаунт — настоящая история YouTube (та же, что в приложении YouTube и на сайте), постранично
+            Tab.HISTORY -> if (YtAccount.signedIn()) {
+                var hcont: String? = null
+                val page: () -> List<Cell> = { YtAccount.historyPage(hcont).let { p -> hcont = p.next; p.items.map { Cell.V(it) } } }
+                load(emptyText = "История YouTube пуста (или приостановлена в аккаунте)", more = { if (hcont == null) emptyList() else page() }) {
+                    hcont = null; page()
+                }
+            } else set(Repo.recent.filter { YouTube.isYoutube(it.uri) }.map { r ->
                 Cell.V(YouTube.Vid(r.uri, r.name, "", "", thumbOf(r.uri), -1, -1, r.time, ""))
-            }, "Здесь будет то, что вы смотрели на YouTube в Kino.")
+            }, "Войдите в аккаунт YouTube (⚙ → Аккаунт) — здесь будет ваша история YouTube. Пока — то, что смотрели в Kino.")
             Tab.PLAYLISTS -> load(emptyText = "Плейлистов пока нет — в меню ролика ⋮ «Сохранить в плейлист» → «Новый плейлист»") {
                 // свои плейлисты Kino + плейлисты аккаунта, как в «Вы → Плейлисты» в YouTube
                 // «Смотреть позже» — первым; все плейлисты — карточками 16:9, как в YouTube

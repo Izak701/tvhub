@@ -119,7 +119,7 @@ class PlaybackService : Service() {
             .setOnAudioFocusChangeListener { f ->
                 when (f) {
                     AudioManager.AUDIOFOCUS_LOSS -> pause()
-                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (mp.isPlaying) { resumeOnFocus = true; pause() }
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (isPlayingNow()) { resumeOnFocus = true; pause() }
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> mp.setVolume(30)
                     AudioManager.AUDIOFOCUS_GAIN -> { mp.setVolume(100); if (resumeOnFocus) { resumeOnFocus = false; play() } }
                 }
@@ -128,7 +128,7 @@ class PlaybackService : Service() {
 
     /** Выдернули наушники — пауза. */
     private val noisy = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { if (mp.isPlaying) pause() }
+        override fun onReceive(c: Context, i: Intent) { if (isPlayingNow()) pause() }
     }
 
     // ---------------- жизненный цикл ----------------
@@ -245,8 +245,8 @@ class PlaybackService : Service() {
     /** Кнопки наушников/колонки (и в фоне, и на экране плеера). */
     val keys by lazy { MediaKeys({ toggle() }, { play() }, { pause() }, { nextOrSkip() }, { prev() }, { seekBy(it) }) }
     fun prev() {
-        if (index > 0 && mp.time <= 5000) playIndex(index - 1)
-        else if (index == 0 && mp.time <= 5000 && episodeNav?.invoke(false) == true) Unit // предыдущая серия с сайта
+        if (index > 0 && posNow() <= 5000) playIndex(index - 1)
+        else if (index == 0 && posNow() <= 5000 && episodeNav?.invoke(false) == true) Unit // предыдущая серия с сайта
         else seekTo(0)
     }
 
@@ -255,6 +255,7 @@ class PlaybackService : Service() {
     /** @param startAtMs позиция старта (−1 — сохранённая), keepQuality — не сбрасывать выбор качества */
     fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
         val it = current() ?: return
+        ext?.pause()   // следующий ролик пробует наш плеер; плеер YouTube (если был) — на паузу
         val start = if (startAtMs >= 0) startAtMs else resumePos(it)
         resumeAsk = if (startAtMs < 0 && start > 0) start else 0L
         val token = ++loadToken
@@ -357,14 +358,48 @@ class PlaybackService : Service() {
 
     // ---------------- управление ----------------
 
-    fun play() { requestFocus(); mp.play(); updateSession() }
-    fun pause() { mp.pause(); savePos(); updateSession() }
-    fun toggle() { if (mp.isPlaying) pause() else play() }
+    // ---------- «чужой» плеер: ролик играет плеер YouTube (YtEmbed) на экране Kino ----------
+    // Тогда кнопки наушников/колонки, шторка, экран блокировки, пауза при отключении и история
+    // работают через него — так же, как с нашим плеером.
+    interface Ext {
+        val playing: Boolean
+        val timeMs: Long
+        val lenMs: Long
+        fun play()
+        fun pause()
+        fun seekTo(ms: Long)
+        fun setRate(r: Float)
+    }
+    var ext: Ext? = null; private set
+
+    fun attachExt(e: Ext?) {
+        if (ext === e) return
+        ext = e
+        if (e != null) {
+            runCatching { mp.pause() }
+            requestFocus()
+            handler.removeCallbacks(saver); handler.postDelayed(saver, 10_000)
+            // история YouTube: как и у нашего плеера — через 15 секунд просмотра
+            handler.removeCallbacks(markWatched); handler.postDelayed(markWatched, 15_000)
+        }
+        updateSession()
+    }
+    /** состояние «чужого» плеера изменилось (играет/пауза/время) — обновить шторку */
+    fun extChanged() { if (ext != null) updateSession() }
+
+    fun isPlayingNow(): Boolean = ext?.playing ?: runCatching { mp.isPlaying }.getOrDefault(false)
+    fun posNow(): Long = ext?.timeMs ?: runCatching { mp.time }.getOrDefault(0L)
+    private fun lenNow(): Long = ext?.lenMs ?: durationMs
+
+    fun play() { requestFocus(); ext?.let { it.play(); updateSession(); return }; mp.play(); updateSession() }
+    fun pause() { ext?.let { it.pause(); updateSession(); return }; mp.pause(); savePos(); updateSession() }
+    fun toggle() { if (isPlayingNow()) pause() else play() }
 
     private var seekTarget = 0L
     private var seekAt = 0L
 
     fun seekTo(ms: Long) {
+        ext?.let { e -> e.seekTo(ms.coerceIn(0, if (e.lenMs > 0) e.lenMs - 500 else Long.MAX_VALUE)); updateSession(); return }
         if (durationMs <= 0) return
         seekTarget = ms.coerceIn(0, durationMs - 500); seekAt = System.currentTimeMillis()
         mp.setTime(seekTarget)
@@ -373,6 +408,7 @@ class PlaybackService : Service() {
 
     /** Несколько нажатий подряд складываются: пока поток догружается, mp.time ещё старый. */
     fun seekBy(ms: Long) {
+        ext?.let { e -> seekTo(e.timeMs + ms); return }
         val base = if (System.currentTimeMillis() - seekAt < 2500) seekTarget else mp.time
         seekTo(base + ms)
     }
@@ -380,7 +416,7 @@ class PlaybackService : Service() {
     /** Куда перематываем сейчас (для полосы, пока поток догружается), или -1. */
     fun pendingSeek(): Long = if (System.currentTimeMillis() - seekAt < 2500) seekTarget else -1L
 
-    fun setSpeed(r: Float) { rate = r; mp.setRate(r); updateSession() }
+    fun setSpeed(r: Float) { rate = r; ext?.setRate(r); mp.setRate(r); updateSession() }
 
     fun setQuality(i: Int) {
         if (i !in qualities.indices) return
@@ -455,7 +491,16 @@ class PlaybackService : Service() {
                 return@Thread
             }
             runCatching { YtAccount.markWatched(id) }.onSuccess {
-                if (!historyOk) { historyOk = true; handler.post { listener?.onInfo("Записано в историю YouTube") } }
+                // проверяем по-настоящему: ролик появился в «Вы → История» аккаунта?
+                Thread.sleep(4000)
+                val there = runCatching { YtAccount.inHistory(id) }
+                android.util.Log.i("KinoYT", "history check $id → ${there.getOrNull()} ${there.exceptionOrNull()?.message.orEmpty()}")
+                when (there.getOrNull()) {
+                    true -> if (!historyOk) { historyOk = true; handler.post { listener?.onInfo("✓ Записано в историю YouTube") } }
+                    false -> handler.post { listener?.onInfo("История YouTube: запрос принят, но ролика в истории нет. Проверьте, не приостановлена ли история в аккаунте (YouTube → Вы → История)") }
+                    else -> if (!historyOk) { historyOk = true; handler.post { listener?.onInfo("Записано в историю YouTube") } }
+                }
+                com.kino.app.data.YtContinue.refreshSoon(applicationContext)
             }.onFailure { e ->
                 android.util.Log.w("KinoYT", "history failed", e)
                 handler.post { listener?.onInfo("История YouTube: не записалось — ${e.message}") }
@@ -604,7 +649,8 @@ class PlaybackService : Service() {
 
     private fun onEvent(ev: MediaPlayer.Event) {
         when (ev.type) {
-            MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> updateSession()
+            MediaPlayer.Event.Playing -> { ext = null; updateSession() }   // снова играет наш плеер — плеер YouTube отцепляем
+            MediaPlayer.Event.Paused -> updateSession()
             MediaPlayer.Event.LengthChanged -> { durationMs = ev.lengthChanged; updateSession() }
             MediaPlayer.Event.TimeChanged -> {
                 if (maxTime - startedAt < 3000 && ev.timeChanged - startedAt >= 3000) android.util.Log.i("KinoYT", "playing ok t=${ev.timeChanged} q=$qualityIdx/${qualities.size}")
@@ -736,9 +782,11 @@ class PlaybackService : Service() {
     fun savePos() {
         if (!::mp.isInitialized) return
         val it = current() ?: return
+        val e = ext
+        val durationMs = e?.lenMs ?: durationMs   // плеер YouTube (YtEmbed) — его время
         if (durationMs <= 0) return
-        if (pendingStart > 0 || System.currentTimeMillis() < noSaveUntil) return // ещё не перемотали на сохранённое место
-        val pos = mp.time
+        if (e == null && (pendingStart > 0 || System.currentTimeMillis() < noSaveUntil)) return // ещё не перемотали на сохранённое место
+        val pos = e?.timeMs ?: mp.time
         // 0 / −1 — плеер остановлен или ещё не начал: не затираем сохранённое место
         // («Сначала» сбрасывает позицию отдельно, в restartFromBeginning)
         if (pos <= 0) return
@@ -848,22 +896,22 @@ class PlaybackService : Service() {
 
     private fun updateSession() {
         val it = current() ?: return
-        val playing = mp.isPlaying
+        val playing = isPlayingNow()
         session.setMetadata(MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, it.name)
             .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, it.name)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, subtitleText().ifBlank { "Kino Player" })
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, lenNow())
             .build())
         var actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
             PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_STOP or
             PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
-        if (durationMs > 0) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
+        if (lenNow() > 0) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
         actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_NEXT // нет следующего — перемотка вперёд
         session.setPlaybackState(PlaybackStateCompat.Builder()
             .setActions(actions)
             .setState(if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
-                mp.time.coerceAtLeast(0), if (playing) rate else 0f)
+                posNow().coerceAtLeast(0), if (playing) rate else 0f)
             .build())
         showNotification(playing)
     }

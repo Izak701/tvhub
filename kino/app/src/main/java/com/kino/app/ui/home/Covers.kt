@@ -105,6 +105,7 @@ object Covers {
     }
 
     private fun findVideoCover(uri: String, page: String, name: String): String? {
+        com.kino.app.player.YouTube.videoId(uri)?.takeIf { com.kino.app.player.YouTube.isYoutube(uri) }?.let { return "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
         if (page.startsWith("http")) {
             prefs().getString("p:" + page.substringBefore('#'), null)?.let { return it }
             pageImage(page)?.let { return it }

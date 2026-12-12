@@ -125,7 +125,9 @@ object YouTube {
     /** Ролик в списке. date — мс (0 — неизвестно). */
     data class Vid(val url: String, val title: String, val channel: String, val channelUrl: String,
                    val thumb: String?, val duration: Long, val views: Long, val date: Long, val dateText: String,
-                   val avatar: String? = null)
+                   val avatar: String? = null,
+                   /** сколько уже посмотрено в аккаунте YouTube, % (−1 — неизвестно) */
+                   val progress: Int = -1)
 
     data class Chan(val url: String, val name: String, val avatar: String?, val subs: Long = -1)
 
