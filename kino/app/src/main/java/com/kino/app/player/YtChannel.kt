@@ -318,6 +318,10 @@ object YtPlaylist {
             }
             YtAccount.walk(vm.optJSONObject("heroImage") ?: JSONObject()) { _, x ->
                 x.optJSONArray("sources")?.let { a -> a.optJSONObject(a.length() - 1)?.optString("url")?.let { if (cover == null) cover = YtAccount.fix(it) } } }
+            if (owner.isEmpty()) android.util.Log.i("KinoYT", "playlist meta: " + vm.optJSONObject("metadata")?.toString()?.take(1500))
+            // автор не нашёлся в шапке — тот, чьих роликов в плейлисте больше всего
+            if (owner.isEmpty()) items.filter { it.channelUrl.isNotBlank() }.groupBy { it.channelUrl }.maxByOrNull { it.value.size }
+                ?.takeIf { it.value.size * 2 >= items.size }?.let { owner = it.value[0].channel; ownerUrl = it.key }
             val descr = content(vm.optJSONObject("description")?.optJSONObject("descriptionPreviewViewModel")?.optJSONObject("description"))
             return Header(id, title, owner, ownerUrl, avatar, stats.joinToString(" • "), cover ?: items.firstOrNull()?.thumb, descr)
         }

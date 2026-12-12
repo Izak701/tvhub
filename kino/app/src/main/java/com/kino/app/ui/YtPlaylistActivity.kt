@@ -120,7 +120,7 @@ class YtPlaylistActivity : AppCompatActivity() {
     private fun tintFrom(bm: Bitmap): Int {
         val p = Bitmap.createScaledBitmap(bm, 1, 1, true).getPixel(0, 0)
         val hsv = FloatArray(3); Color.colorToHSV(p, hsv)
-        hsv[1] = (hsv[1] * 0.8f).coerceAtMost(0.6f); hsv[2] = 0.32f
+        hsv[1] = (hsv[1] * 0.9f).coerceIn(0.25f, 0.7f); hsv[2] = 0.42f
         return Color.HSVToColor(hsv)
     }
 
