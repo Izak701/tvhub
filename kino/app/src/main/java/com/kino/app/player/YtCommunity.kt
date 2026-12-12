@@ -32,6 +32,7 @@ object YtCommunity {
             }.map { f -> runCatching { f.get(25, TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
         } finally { pool.shutdownNow() }
         val all = (YtAccount.homePosts + lists.flatten())
+        android.util.Log.i("KinoYT", "community subs=${subs.size} rec=${rec.size} home=${YtAccount.homePosts.size} posts=${lists.map { it.size }}")
         val seen = HashSet<String>()
         val out = all.filter { seen.add(it.channelUrl + "|" + it.text.take(60) + "|" + it.images.firstOrNull()) }
             .sortedBy { age(it.time) }

@@ -42,4 +42,4 @@ for i in 1 2 3 4 5; do adb shell input swipe 540 1900 540 700 300; sleep 1.5; ad
 shot c03_after 1
 tap "Все"; shot c04_community 30
 adb shell input swipe 540 1900 540 900 300; shot c05_community_scroll 3
-adb logcat -d | grep -E "KinoYT|FATAL|AndroidRuntime" | tail -40
+adb logcat -d | grep -E "KinoYT" | tail -60
