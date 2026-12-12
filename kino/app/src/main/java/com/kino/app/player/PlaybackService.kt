@@ -59,7 +59,7 @@ class PlaybackService : Service() {
         fun onClosed()
         /** ссылка — страница, видео достаётся только через браузер; stay — смотреть на сайте, не возвращаться в плеер */
         fun onNeedWeb(url: String, stay: Boolean = false) {}
-        /** ролик YouTube не отдаётся нашему плееру — играть его плеером YouTube с нашими кнопками (YtSiteActivity) */
+        /** ролик YouTube не отдаётся нашему плееру — играть его плеером YouTube (YtEmbed) прямо в экране Kino, с нашими кнопками */
         fun onNeedYtSite(url: String) { onNeedWeb(url, true) }
         /** режим «Спрашивать качество»: найдено несколько вариантов */
         fun onAskQuality() {}
