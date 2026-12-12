@@ -154,6 +154,8 @@ class LauncherAccessibilityService : AccessibilityService() {
 
     // ---------- заставка «Спектр» в любом приложении ----------
     @Volatile private var lastKey = SystemClock.uptimeMillis()
+    /** Kino: видео грузится или идёт (без звука ещё) — считаем, что экран занят */
+    fun keepAwake() { lastKey = SystemClock.uptimeMillis() }
     private var fgPkg = ""
     private var fgCls = ""
 

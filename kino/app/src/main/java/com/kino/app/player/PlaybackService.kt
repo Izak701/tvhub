@@ -59,7 +59,7 @@ class PlaybackService : Service() {
         fun onClosed()
         /** ссылка — страница, видео достаётся только через браузер; stay — смотреть на сайте, не возвращаться в плеер */
         fun onNeedWeb(url: String, stay: Boolean = false) {}
-        /** ролик YouTube не отдаётся нашему плееру — играть его плеером YouTube с нашими кнопками (YtSiteActivity) */
+        /** ролик YouTube не отдаётся нашему плееру — играть его плеером YouTube (YtEmbed) прямо в экране Kino, с нашими кнопками */
         fun onNeedYtSite(url: String) { onNeedWeb(url, true) }
         /** режим «Спрашивать качество»: найдено несколько вариантов */
         fun onAskQuality() {}
@@ -610,6 +610,7 @@ class PlaybackService : Service() {
                 if (maxTime - startedAt < 3000 && ev.timeChanged - startedAt >= 3000) android.util.Log.i("KinoYT", "playing ok t=${ev.timeChanged} q=$qualityIdx/${qualities.size}")
                 if (ev.timeChanged > maxTime) maxTime = ev.timeChanged; applyPendingStart()
             }
+            MediaPlayer.Event.Buffering -> Awake.ping(this)   // грузится — лаунчеру: заставку не включать
             MediaPlayer.Event.EndReached -> {
                 // «закончилось», так и не начав играть — это сбой загрузки, а не конец ролика
                 if (maxTime - startedAt < 3000 && (durationMs <= 0 || durationMs > 10_000)) {

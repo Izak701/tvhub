@@ -993,7 +993,20 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
         }
     }
 
+    /** видео на странице идёт или грузится (не на паузе) — лаунчеру: заставку не включать */
+    private val awake = object : Runnable {
+        override fun run() {
+            if (!::web.isInitialized) return
+            web.evaluateJavascript("(function(){function f(d){var v=d.querySelectorAll('video');for(var i=0;i<v.length;i++)if(!v[i].paused&&!v[i].ended)return 1;" +
+                "var fr=d.querySelectorAll('iframe');for(var j=0;j<fr.length;j++){try{if(f(fr[j].contentDocument))return 1}catch(e){}}return 0}return f(document)})()") { r ->
+                if (r == "1") com.kino.app.player.Awake.ping(this@WebPlayerActivity)
+            }
+            web.postDelayed(this, 15_000)
+        }
+    }
+
     override fun onPause() {
+        if (::web.isInitialized) web.removeCallbacks(awake)
         super.onPause(); AdBlock.flushStats(); if (::web.isInitialized) web.onPause()
         session?.isActive = false
     }
@@ -1001,6 +1014,7 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
         super.onResume()
         setupSession(); session?.isActive = true
         if (::web.isInitialized) { web.onResume(); web.postDelayed({ syncBackToSite() }, 600) }
+        if (::web.isInitialized) { web.removeCallbacks(awake); web.postDelayed(awake, 5_000) }
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
