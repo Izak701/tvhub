@@ -78,6 +78,14 @@ class MainActivity : AppCompatActivity() {
 
     private var navView: com.google.android.material.navigation.NavigationBarView? = null
 
+    /** 🏠 из браузера: на главную Kino (на ТВ — ТВ-меню). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (!intent.getBooleanExtra("goHome", false)) return
+        if (isTv(this)) openTvHome()
+        else if (navView?.selectedItemId != R.id.nav_main) navView?.selectedItemId = R.id.nav_main else show("main")
+    }
+
     /** «Назад» — на один шаг: из любой вкладки на главную (на ТВ — в ТВ-меню), и только потом выход. */
     private val backStep = object : androidx.activity.OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {

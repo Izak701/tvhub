@@ -18,6 +18,20 @@ class KinoApp : Application() {
         com.kino.app.data.Devices.init(this)
         com.kino.app.ui.DevicesUi.install()
         com.kino.app.data.Sync.init(this)
+        // браузер помнит, откуда в него зашли: кнопка 🏠 ведёт на главный экран того раздела
+        registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(a: android.app.Activity) {
+                if (a is com.kino.app.ui.WebPlayerActivity) return
+                com.kino.app.ui.WebPlayerActivity.prevScreen = a.javaClass.name
+                com.kino.app.ui.WebPlayerActivity.prevVk = a.intent?.getBooleanExtra("vk", false) == true
+            }
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityStarted(a: android.app.Activity) {}
+            override fun onActivityPaused(a: android.app.Activity) {}
+            override fun onActivityStopped(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
         // авто-копия в «Загрузки/Kino» раз в сутки (после загрузки данных, не мешая запуску)
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             Thread { runCatching { com.kino.app.data.Backup.autoIfDue(this) } }.apply { priority = Thread.MIN_PRIORITY }.start()

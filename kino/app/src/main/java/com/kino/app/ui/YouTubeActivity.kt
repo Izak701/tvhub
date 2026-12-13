@@ -694,6 +694,14 @@ class YouTubeActivity : AppCompatActivity() {
 
     /** «Главная» → чип темы YouTube: своя лента, как в приложении */
     private var homeChip: String? = null
+
+    /** 🏠 из браузера: на «Главную» YouTube, наверх. */
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (!intent.getBooleanExtra("goHome", false)) return
+        channel = null; query = null; homeChip = null
+        show(Tab.HOME)
+    }
     private fun chipFeed(c: com.kino.app.player.YtChannel.Chip) {
         if (homeChip == null) stash()   // настоящая «Главная» — в кэш, вернёмся к ней чипом «Главная»
         shownTab = null
