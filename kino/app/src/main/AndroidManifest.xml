@@ -63,6 +63,9 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ui.MultiSearchActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
         <!-- вместо «Очистить хранилище» в настройках Android: по умолчанию только кэш -->
         <activity android:name=".ui.ManageSpaceActivity" android:exported="true" android:label="Хранилище Kino" />
         <activity android:name=".ui.TogetherInviteActivity" android:theme="@style/Theme.Kino.Dialogish"
