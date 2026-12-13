@@ -373,6 +373,9 @@ object YtAccount {
             }
             if (out.size > 1) break
         }
+        val now = System.currentTimeMillis()
+        deleted.entries.removeIf { now - it.value > 15 * 60_000L }
+        deleted.keys.forEach { out.remove(it) }
         android.util.Log.i("KinoYT", "playlists: ${out.size}")
         return out.values.toList()
     }
@@ -470,8 +473,13 @@ object YtAccount {
     /** Удалить свой плейлист из аккаунта. */
     fun deletePlaylist(id: String) {
         val r = call("playlist/delete", JSONObject().put("playlistId", id))
+        android.util.Log.i("KinoYT", "playlist/delete → status=${r.optString("status")} keys=${r.keys().asSequence().toList()}")
         if (r.optString("status").let { it.isNotBlank() && it != "STATUS_SUCCEEDED" }) error("YouTube: ${r.optString("status")}")
+        deleted[id] = System.currentTimeMillis()
     }
+
+    /** Только что удалённые плейлисты: YouTube ещё несколько минут отдаёт их в библиотеке — не показываем. */
+    private val deleted = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Добавить ролик в плейлист аккаунта (WL — «Смотреть позже» YouTube). */
     fun addToPlaylist(playlistId: String, videoId: String) {

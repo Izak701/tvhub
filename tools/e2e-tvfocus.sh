@@ -20,6 +20,8 @@ adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/settin
 source tools/e2e-login.sh; yt_login
 adb shell wm size 1920x1080; adb shell wm density 320; sleep 2
 adb logcat -c
+# пульт: выйти из режима касаний, как на настоящем ТВ
+adb shell input keyevent KEYCODE_DPAD_DOWN; sleep 1
 adb shell am start -W -n $PKG/.ui.YtTvActivity >/dev/null
 shot t01_home 25
 key KEYCODE_DPAD_RIGHT; shot t02_right 2

@@ -53,7 +53,7 @@ if false; then sleep 2; adb shell input text "e2e_test"; sleep 1; tap "Созд�
 fi
 adb shell input swipe 540 1800 540 1000 400; sleep 2
 if true; then
-  if find_tap "Действия: e2e_test" 4; then sleep 2; shot f13a_menu 0; tap "Удалить плейлист"; sleep 2; tap "Удалить"; sleep 8; shot f13_pl_deleted 1; lg "playlists:" 1; fi
+  if find_tap "Действия: e2e_test" 4; then sleep 2; shot f13a_menu 0; tap "Удалить плейлист"; sleep 2; tap "Удалить"; sleep 8; shot f13_pl_deleted 1; lg "playlist|playlists:" 3; fi
 fi
 for f in $OUT/f*.png; do n=$(basename $f .png); ffmpeg -loglevel error -y -i $f -vf scale=540:-1 /tmp/$n.jpg; echo "IMG-BEGIN $n"; base64 -w0 /tmp/$n.jpg; echo; echo "IMG-END"; done
 adb shell pm clear $PKG >/dev/null
