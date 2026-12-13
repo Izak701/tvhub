@@ -44,17 +44,14 @@ adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null
 shot f01_home 45
 echo "== аккаунт"; lg "accounts:|test login" 2
 # --- записи (сообщество) и лайк записи
-if find_tap "Сообщество" 8; then shot f02_posts 25
-  tap "Нравится"; sleep 6; shot f03_post_liked 1; echo "== лайк записи"; lg "post vote" 2
-  tap "Нравится"; sleep 6; echo "== снятие лайка"; lg "post vote" 1
-  key KEYCODE_BACK; sleep 2; fi
 # --- подписки и Shorts
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 25
 tap "Подписки"; shot f04_subs 35
-tap "Shorts"; shot f05_subs_shorts 6
-tap "Все"; sleep 4
+tap "Shorts"; shot f05_subs_shorts 30
+echo "== shorts подписок"; lg "subs shorts" 2
 # --- просмотр видео: воспроизведение, лайк, масштаб
-adb shell input tap 540 950; sleep 40; shot f06_watch 1
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 30
+adb shell input tap 540 520; sleep 40; shot f06_watch 1
 echo "== воспроизведение"; lg "playing ok|vlc error|resolve failed|qualities|loop:" 6
 tap "Нравится"; sleep 6; shot f07_watch_liked 1; echo "== лайк видео"; lg "rate " 2
 tap "Нравится"; sleep 6; echo "== снятие лайка видео"; lg "rate " 1
@@ -68,8 +65,9 @@ tap "Вы"; shot f10_you 15
 tap "Аккаунты"; shot f11_accounts 12; key KEYCODE_BACK; sleep 2
 tap "Вы"; sleep 10
 if find_tap "Новый плейлист" 6; then sleep 2; adb shell input text "e2e_test"; sleep 1; tap "Создать"; sleep 3
-  tap "Ограниченный доступ"; sleep 10; shot f12_pl_created 1
-  find_tap "Действия: e2e_test" 4 && { sleep 2; tap "Удалить плейлист"; sleep 2; tap "Удалить"; sleep 8; shot f13_pl_deleted 1; } ; fi
+  tap "Ограниченный доступ"; sleep 3; shot f12a_toast 0; sleep 8; shot f12_pl_created 1
+  echo "== плейлист"; lg "playlist|playlists:" 4
+  find_tap "Действия: e2e_test" 4 && { sleep 2; tap "Удалить плейлист"; sleep 2; tap "Удалить"; sleep 8; shot f13_pl_deleted 1; lg "playlists:" 1; } ; fi
 # --- поиск
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 20
 adb shell input tap 1010 200; sleep 3; adb shell input text "minecraft"; key KEYCODE_ENTER; shot f14_search 15

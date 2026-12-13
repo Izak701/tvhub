@@ -240,7 +240,10 @@ class YtTvActivity : AppCompatActivity() {
     private fun focusContent(tries: Int = 15) {
         list.postDelayed({
             if (isFinishing) return@postDelayed
-            val f = (0 until list.childCount).firstNotNullOfOrNull { firstFocusable(list.getChildAt(it)) }
+            // как YouTube на ТВ: сначала первый ролик, а не строка чипов
+            val kids = (0 until list.childCount).map { list.getChildAt(it) }
+            val f = kids.filter { (it as? ViewGroup)?.getChildAt(0)?.tag != "chips" }.firstNotNullOfOrNull { firstFocusable(it) }
+                ?: kids.firstNotNullOfOrNull { firstFocusable(it) }
             if (f != null) f.requestFocus() else if (tries > 0) focusContent(tries - 1)
         }, 80)
     }
@@ -449,11 +452,14 @@ class YtTvActivity : AppCompatActivity() {
         val out = ArrayList<Row>()
         val page = if (chip == null) YtChannel.home() else YtChannel.homeMore(chip.token)
         if (chip == null) homeChips = page.chips
-        if (homeChips.isNotEmpty()) out += Row.Chips(homeChips.map { c ->
-            Chip(c.text, if (chip == null) c.selected || c === homeChips.first() else c.text == chip.text) {
+        // первый чип — «Все» (лента «Главной»); у аккаунта YouTube его в списке может не быть
+        val chips = if (homeChips.isEmpty() || homeChips.first().text in setOf("Все", "All")) homeChips
+            else listOf(YtChannel.Chip("Все", "", false)) + homeChips
+        if (chips.isNotEmpty()) out += Row.Chips(chips.map { c ->
+            Chip(c.text, if (chip == null) c === chips.first() else c.text == chip.text) {
                 val my = ++token; set(listOf(Row.Loading))
-                Thread { val r = runCatching { homeRows(if (c === homeChips.first()) null else c) }
-                    ui.post { if (my == token) r.onSuccess { set(it); focusChip(0, homeChips.indexOf(c)) } } }.start()
+                Thread { val r = runCatching { homeRows(if (c === chips.first()) null else c) }
+                    ui.post { if (my == token) r.onSuccess { set(it); focusChip(0, chips.indexOf(c)) } } }.start()
             }
         })
         if (chip == null) {
@@ -1157,7 +1163,7 @@ class YtTvActivity : AppCompatActivity() {
     }
 
     private fun chipsRow(chips: List<Chip>): View {
-        val sc = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipChildren = false; isFocusable = false }
+        val sc = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipChildren = false; isFocusable = false; tag = "chips" }
         val l = LinearLayout(this).apply { setPadding(px(24f), px(4f), px(24f), px(22f)); clipChildren = false }
         chips.forEach { c ->
             l.addView(tv(c.text, 16f, medium = true).apply {

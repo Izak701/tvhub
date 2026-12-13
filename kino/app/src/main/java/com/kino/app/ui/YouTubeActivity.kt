@@ -508,7 +508,7 @@ class YouTubeActivity : AppCompatActivity() {
 
     /** Сменили / добавили аккаунт или вышли — всё, что было от прежнего, загрузить заново. */
     private fun accountChanged() {
-        syncedAccount = false; saved.clear(); avatars = null
+        syncedAccount = false; saved.clear(); avatars = null; chanShorts = null
         signedIn = runCatching { YtAccount.signedIn() }.getOrDefault(false); renderAccount()
         channel = null; query = null; homeChip = null
         show(Tab.HOME, fresh = true)
@@ -744,7 +744,12 @@ class YouTubeActivity : AppCompatActivity() {
         val list: List<Cell> = when (sel) {
             "Сегодня" -> withShorts(all.filter { isToday(it) }.map { Cell.V(it) }, emptyList())
             "Видео" -> vids.filter { !isLive(it) }.map { Cell.V(it) }
-            "Shorts" -> if (shorts.isEmpty()) emptyList() else listOf(Cell.Sh(shorts))
+            "Shorts" -> {
+                // в ленте подписок Shorts бывает мало — добираем с вкладок «Shorts» самих каналов, как YouTube
+                val more = chanShorts ?: emptyList<YouTube.Vid>().also { loadChanShorts(strip) }
+                val all2 = (shorts + more).distinctBy { YouTube.videoId(it.url) ?: it.url }
+                if (all2.isEmpty()) (if (chanShorts == null) listOf(Cell.H("Загрузка Shorts…")) else emptyList()) else listOf(Cell.Sh(all2))
+            }
             "Трансляции" -> vids.filter { isLive(it) }.map { Cell.V(it) }
             "Продолжить просмотр" -> vids.filter { progressOf(it) in 3..95 }.map { Cell.V(it) }
             "Непросмотренные" -> vids.filter { progressOf(it) <= 0 }.map { Cell.V(it) }
@@ -754,6 +759,24 @@ class YouTubeActivity : AppCompatActivity() {
         if (strip.isNotEmpty()) head += Cell.S(strip)
         head += Cell.F(sel)
         return head + list.ifEmpty { listOf(Cell.H("Здесь пока ничего нет")) }
+    }
+
+    /** Shorts с каналов, на которые подписаны (null — ещё не загружали). */
+    @Volatile private var chanShorts: List<YouTube.Vid>? = null
+    private var chanShortsLoading = false
+
+    private fun loadChanShorts(strip: List<YouTube.Chan>) {
+        if (chanShortsLoading) return
+        chanShortsLoading = true
+        Thread {
+            val per = strip.take(12).map { c -> runCatching { YtAccount.channelId(c.url)?.let { YtAccount.channelShorts(it).take(8) } }.getOrNull().orEmpty() }
+            // по очереди с каждого канала — чтобы не шли подряд шорты одного
+            val out = ArrayList<YouTube.Vid>()
+            for (i in 0 until 8) per.forEach { l -> l.getOrNull(i)?.let { out += it } }
+            android.util.Log.i("KinoYT", "subs shorts from channels: ${out.size} (${strip.size} ch)")
+            ui.post { chanShorts = out; chanShortsLoading = false
+                if (tab == Tab.SUBS && channel == null && query == null && cells.any { it is Cell.F && it.sel == "Shorts" }) { cells = subsCells("Shorts"); adapter.notifyDataSetChanged() } }
+        }.start()
     }
 
     private fun subsChips(sel: String): View {

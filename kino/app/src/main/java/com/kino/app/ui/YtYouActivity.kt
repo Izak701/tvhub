@@ -309,6 +309,7 @@ class YtYouActivity : AppCompatActivity() {
                 YtSheet.choice(this, "Кто может смотреть", privs.map { it.second }, 0) { w ->
                     Thread {
                         val r = runCatching { YtAccount.createPlaylist(name, null, privs[w].first) }
+                        android.util.Log.i("KinoYT", "playlist create → ${r.exceptionOrNull()?.message ?: "ok"}")
                         ui.post { Toast.makeText(this, if (r.isSuccess) "Плейлист «$name» создан" else "YouTube не создал: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
                             if (r.isSuccess) loadLibrary() }
                     }.start()

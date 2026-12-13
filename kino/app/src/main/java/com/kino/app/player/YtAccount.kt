@@ -373,6 +373,7 @@ object YtAccount {
             }
             if (out.size > 1) break
         }
+        android.util.Log.i("KinoYT", "playlists: ${out.size}")
         return out.values.toList()
     }
 
@@ -457,9 +458,13 @@ object YtAccount {
     }
 
     /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */
-    fun createPlaylist(title: String, videoId: String?, privacy: String = "PRIVATE") {
-        call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)
-            .put("videoIds", JSONArray().apply { if (videoId != null) put(videoId) }))
+    fun createPlaylist(title: String, videoId: String?, privacy: String = "PRIVATE"): String {
+        val r = call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)
+            .apply { if (videoId != null) put("videoIds", JSONArray().put(videoId)) })
+        val id = r.optString("playlistId")
+        android.util.Log.i("KinoYT", "playlist/create → id=${id.isNotBlank()} keys=${r.keys().asSequence().toList()}")
+        if (id.isBlank()) error("YouTube не вернул плейлист")
+        return id
     }
 
     /** Удалить свой плейлист из аккаунта. */
