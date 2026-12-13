@@ -55,6 +55,8 @@ adb logcat -c
 adb shell "am start -n $PKG/.ui.MultiSearchActivity --es q 'Тестовый сериал'"
 shot s01_search 20
 shot s02_search 25
+echo "журнал:"; adb logcat -d | grep KinoSearch | sed 's/^.*KinoSearch: //' | head -20
+echo "сайты в настройках:"; adb shell "run-as $PKG cat shared_prefs/settings.xml" | grep -o "name=\"sites\"[^<]*" | head -2
 echo "запросы к сайту:"; grep -E " /(search|img)" $OUT/mock.log | head -8
 adb shell input keyevent KEYCODE_DPAD_DOWN; adb shell input keyevent KEYCODE_DPAD_DOWN; shot s03_focus 2
 adb logcat -d | grep -E "AndroidRuntime|FATAL" | head -5

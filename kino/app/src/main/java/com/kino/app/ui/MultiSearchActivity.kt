@@ -104,6 +104,7 @@ class MultiSearchActivity : AppCompatActivity() {
     private fun start(q: String) {
         gen++; clearWebs(); queue.clear(); running = 0; found = 0; sections.clear(); list.removeAllViews()
         val sites = SiteSearch.usedSites(this).map { Src(it.name, it.home, it.host) }
+        android.util.Log.i("KinoSearch", "sites=${sites.size} ${sites.joinToString { it.host }}")
         val yandex = Src("Яндекс", "https://yandex.ru/video/search?text=" + URLEncoder.encode(q, "UTF-8"), "yandex.ru", yandex = true)
         // места под сайты — сразу, по порядку (часто смотрите — выше); показываются, когда что-то нашлось
         (sites + yandex).forEach { s -> sections[s.host] = section(s, q).also { it.visibility = View.GONE; list.addView(it) } }
@@ -144,6 +145,7 @@ class MultiSearchActivity : AppCompatActivity() {
         var lastUrl = ""
         fun finish(items: List<Item>) {
             if (finished) return; finished = true
+            android.util.Log.i("KinoSearch", "${s.host}: ${items.size} (typed=$typed last=${lastUrl.take(80)})")
             ui.post { runCatching { w.stopLoading(); hidden.removeView(w); w.destroy() } }
             done(items)
         }
@@ -164,6 +166,7 @@ class MultiSearchActivity : AppCompatActivity() {
                 return sc != "http" && sc != "https"   // intent:// и прочее — не открываем
             }
             override fun onPageFinished(view: WebView, url: String?) {
+                android.util.Log.i("KinoSearch", "${s.host}: page ${url?.take(80)}")
                 if (finished || my != gen) return
                 val u = url.orEmpty()
                 if (u == lastUrl) return
