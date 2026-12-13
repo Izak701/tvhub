@@ -56,7 +56,7 @@ adb shell "am start -n $PKG/.ui.MultiSearchActivity --es q 'Тестовый с�
 shot s01_search 20
 shot s02_search 25
 # второй поиск: адрес выдачи уже известен — быстрый путь
-adb shell "am start -n $PKG/.ui.MultiSearchActivity --es q 'Тестовый фильм'"
+adb shell "am start --activity-clear-top -n $PKG/.ui.MultiSearchActivity --es q 'Тестовый фильм'"
 shot s04_fast 5
 echo "журнал:"; adb logcat -d -v time | grep KinoSearch | sed -E 's/^[0-9-]+ ([0-9:.]+).*KinoSearch: /\1 /' | head -24
 echo "сайты в настройках:"; adb shell "run-as $PKG cat shared_prefs/settings.xml" | grep -o "name=\"sites\"[^<]*" | head -2
