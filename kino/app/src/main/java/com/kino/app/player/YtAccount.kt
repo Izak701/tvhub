@@ -473,7 +473,7 @@ object YtAccount {
     /** Удалить свой плейлист из аккаунта. */
     fun deletePlaylist(id: String) {
         val r = call("playlist/delete", JSONObject().put("playlistId", id))
-        android.util.Log.i("KinoYT", "playlist/delete → status=${r.optString("status")} keys=${r.keys().asSequence().toList()}")
+        android.util.Log.i("KinoYT", "playlist/delete → status=${r.optString("status")} cmd=${r.optJSONObject("command")?.toString()?.take(400)}")
         if (r.optString("status").let { it.isNotBlank() && it != "STATUS_SUCCEEDED" }) error("YouTube: ${r.optString("status")}")
         deleted[id] = System.currentTimeMillis()
     }

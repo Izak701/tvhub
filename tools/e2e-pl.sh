@@ -54,6 +54,9 @@ fi
 adb shell input swipe 540 1800 540 1000 400; sleep 2
 if true; then
   if find_tap "Действия: e2e_test" 4; then sleep 2; shot f13a_menu 0; tap "Удалить плейлист"; sleep 2; tap "Удалить"; sleep 8; shot f13_pl_deleted 1; lg "playlist|playlists:" 3; fi
+  # перезапуск через минуту: плейлист должен пропасть и у самого YouTube
+  sleep 60; adb shell am force-stop $PKG; adb logcat -c; adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 20; tap "Вы"; sleep 12
+  adb shell input swipe 540 1800 540 1000 400; shot f14_after_restart 3; echo "== после перезапуска"; lg "playlists:" 1; has "Действия: e2e_test" && echo "ПЛЕЙЛИСТ ВСЁ ЕЩЁ ЕСТЬ" || echo "плейлиста нет"
 fi
 for f in $OUT/f*.png; do n=$(basename $f .png); ffmpeg -loglevel error -y -i $f -vf scale=540:-1 /tmp/$n.jpg; echo "IMG-BEGIN $n"; base64 -w0 /tmp/$n.jpg; echo; echo "IMG-END"; done
 adb shell pm clear $PKG >/dev/null
