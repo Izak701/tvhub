@@ -121,6 +121,38 @@ object DevicesUi {
 
     // ---------------- новое устройство: показываем код и ждём ----------------
 
+    /** Главного нет: если задан пароль восстановления — вернуть всё по нему, иначе начать заново. */
+    private fun lostMain(a: Activity, onDone: () -> Unit) {
+        Thread {
+            val has = Cloud.hasRecovery()
+            ui.post { if (has) askRecovery(a, onDone) else takeOver(a, onDone) }
+        }.start()
+    }
+
+    private fun askRecovery(a: Activity, onDone: () -> Unit) {
+        val et = EditText(a).apply { hint = "Пароль восстановления"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; setSingleLine() }
+        val box = LinearLayout(a).apply { setPadding(dp(a, 22), dp(a, 8), dp(a, 22), 0); addView(et, LinearLayout.LayoutParams(-1, -2)) }
+        MaterialAlertDialogBuilder(a).setTitle("Восстановить через GitHub")
+            .setMessage("Введите пароль восстановления, заданный на прежнем главном устройстве. Вернутся история, каталог и настройки, а это устройство станет главным.")
+            .setView(box)
+            .setNeutralButton("Забыл пароль") { _, _ -> takeOver(a, onDone) }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Восстановить") { _, _ ->
+                val pass = et.text.toString()
+                Toast.makeText(a, "Проверяю пароль…", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val r = runCatching { Cloud.recover(pass) }
+                    ui.post {
+                        when {
+                            r.isFailure -> Toast.makeText(a, "Не получилось: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                            r.getOrDefault(false) -> { Toast.makeText(a, "Данные восстановлены, это устройство — главное", Toast.LENGTH_LONG).show(); onDone() }
+                            else -> { Toast.makeText(a, "Неверный пароль", Toast.LENGTH_LONG).show(); askRecovery(a, onDone) }
+                        }
+                    }
+                }.start()
+            }.show()
+    }
+
     /** Старое главное сброшено или потеряно — сделать главным это устройство. */
     private fun takeOver(a: Activity, onDone: () -> Unit) {
         MaterialAlertDialogBuilder(a).setTitle("Сделать главным это устройство?")
@@ -152,7 +184,7 @@ object DevicesUi {
         val d: AlertDialog = MaterialAlertDialogBuilder(a).setTitle("Подтвердите на главном устройстве")
             .setMessage("В этом аккаунте уже есть главное устройство. Откройте на нём Kino — появится запрос; введите там этот код.")
             .setView(box).setNegativeButton("Свернуть", null)
-            .setNeutralButton("Главного больше нет") { _, _ -> takeOver(a, onDone) }.show()
+            .setNeutralButton("Главного больше нет") { _, _ -> lostMain(a, onDone) }.show()
         d.setOnDismissListener { alive = false }
         fun poll() {
             if (!alive) return

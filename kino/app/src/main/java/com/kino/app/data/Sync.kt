@@ -244,13 +244,19 @@ object Sync {
 
     // ---------------- обмен ----------------
 
-    private fun call(d: Device, req: JSONObject): JSONObject {
+    private fun call(d: Device, req: JSONObject, onSend: ((Float) -> Unit)? = null): JSONObject {
         Socket().use { s ->
             s.connect(InetSocketAddress(d.host, d.port), 2500)
             s.soTimeout = 15000
             val w = OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8)
             val plain = req.optString("op") == "pair" || req.optString("op") == "pairreq"
-            w.write((if (plain) req else JSONObject().put("enc", Vault.seal(app, req.toString()))).toString() + "\n"); w.flush()
+            val payload = (if (plain) req else JSONObject().put("enc", Vault.seal(app, req.toString()))).toString() + "\n"
+            if (onSend == null) w.write(payload) else {
+                // частями — чтобы показывать, сколько уже ушло
+                var i = 0
+                while (i < payload.length) { val e = minOf(payload.length, i + 16384); w.write(payload, i, e - i); w.flush(); i = e; onSend(i.toFloat() / payload.length) }
+            }
+            w.flush()
             val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine() ?: "{}"
             val r = JSONObject(line)
             if (r.has("enc")) return JSONObject(Vault.open(app, r.getString("enc")) ?: error("Другой ключ шифрования"))
@@ -263,6 +269,48 @@ object Sync {
     }
 
     /** Синхронизировать со всеми найденными. Вызывать не из главного потока. @return имена устройств */
+    /**
+     * «Синхронизировать сейчас» со шкалой: облако, поиск устройств, обмен с каждым (история; с главного — ещё каталог и настройки).
+     * [report] — проценты 0…100 и что сейчас идёт (из фонового потока). @return устройства, с которыми получилось, и первая ошибка.
+     */
+    fun syncNow(report: (Int, String) -> Unit): Pair<List<String>, String?> {
+        var err: String? = null
+        if (Cloud.signedIn()) {
+            report(3, "Облако GitHub…")
+            runCatching { Cloud.sync() }.onFailure { err = Cloud.lastError().ifBlank { it.message.orEmpty() } }
+        }
+        val done = mutableListOf<String>()
+        if (!Vault.has(app) || !enabled(app)) { report(100, "Готово"); return done to err }
+        report(15, "Поиск устройств по Wi‑Fi…")
+        val list = runCatching { discover() }.getOrDefault(emptyList())
+        if (list.isEmpty()) { report(100, "По Wi‑Fi устройств не найдено"); return done to err }
+        val amMain = isMain()
+        val per = 80f / list.size
+        list.forEachIndexed { i, d ->
+            val base = 20f + per * i
+            val histShare = if (amMain) 0.45f else 0.95f
+            runCatching {
+                report(base.toInt(), "${d.name}: история и прогресс…")
+                val st = onMain { state() }
+                val r = call(d, JSONObject().put("op", "sync").put("from", name()).put("state", st)) { f ->
+                    report((base + per * histShare * f).toInt(), "${d.name}: история и прогресс…") }
+                r.optJSONObject("state")?.let { o -> onMain { merge(o) } }
+                if (amMain) {
+                    report((base + per * 0.5f).toInt(), "${d.name}: каталог и настройки…")
+                    val bundle = onMain { fullBundle() }
+                    val r2 = call(d, JSONObject().put("op", "full").put("from", name()).put("bundle", bundle)) { f ->
+                        report((base + per * (0.5f + 0.45f * f)).toInt(), "${d.name}: каталог и настройки…") }
+                    if (!r2.optBoolean("ok")) error("не принял каталог")
+                }
+                done += d.name
+            }.onFailure { e -> if (err == null) err = "${d.name}: ${e.message}" }
+            report((base + per).toInt(), d.name + if (d.name in done) ": готово" else ": ошибка")
+        }
+        if (done.isNotEmpty()) main.post { onChanged?.invoke() }
+        report(100, "Готово")
+        return done to err
+    }
+
     fun syncAll(): List<String> {
         val done = mutableListOf<String>()
         if (!Vault.has(app)) return done // без сопряжения по сети ничего не передаём

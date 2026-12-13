@@ -71,6 +71,26 @@ object Vault {
     fun sealPin(pin: String, salt: String, plain: String) = seal(pinKey(pin, salt), plain)
     fun openPin(pin: String, salt: String, b64: String) = open(pinKey(pin, salt), b64)
 
+    // ---------- восстановление через GitHub: ключ, зашифрованный паролем восстановления ----------
+
+    private fun passKey(pass: String, salt: String, iter: Int): ByteArray {
+        val spec = PBEKeySpec(pass.toCharArray(), ("kino-recovery:" + salt).toByteArray(), iter, 256)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).encoded
+    }
+
+    /** Ключ этого устройства под паролем (для файла в Gist). Пароль нигде не хранится. */
+    fun sealRecovery(ctx: Context, pass: String): String {
+        val salt = randomId(16); val iter = 200_000
+        return org.json.JSONObject().put("v", 1).put("salt", salt).put("iter", iter)
+            .put("box", seal(passKey(pass, salt, iter), exportKey(ctx).ifBlank { error("Нет ключа") })).toString()
+    }
+
+    /** Ключ из файла восстановления или null — неверный пароль. */
+    fun openRecovery(json: String, pass: String): String? = runCatching {
+        val o = org.json.JSONObject(json)
+        open(passKey(pass, o.getString("salt"), o.optInt("iter", 200_000)), o.getString("box"))
+    }.getOrNull()
+
     fun newPin(): String = (100000 + rnd.nextInt(900000)).toString()
     fun randomId(bytes: Int = 16): String = ByteArray(bytes).also { rnd.nextBytes(it) }.joinToString("") { "%02x".format(it) }
 }
