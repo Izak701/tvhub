@@ -192,6 +192,39 @@ object YtAccount {
 
     // ---------- вход для автотестов (только тестовый аккаунт!) ----------
 
+    private val SNAP_SITES = listOf(ORIGIN, "https://accounts.google.com", "https://www.google.com", "https://accounts.youtube.com")
+
+    /** Сколько аккаунтов Google сейчас вошло в Kino (каналы одного аккаунта — один). */
+    fun googleCount(): Int = runCatching { accounts().map { it.authUser }.distinct().size }.getOrDefault(1).coerceAtLeast(1)
+
+    /** Отложить весь вход (все аккаунты) — чтобы потом вернуть его без паролей. */
+    fun saveSnapshot() {
+        val o = JSONObject().put("u", authUser).put("p", pageId ?: "")
+        val cm = CookieManager.getInstance()
+        for (s in SNAP_SITES) o.put(s, cm.getCookie(s).orEmpty())
+        store?.edit()?.putString("snapshot", o.toString())?.commit()
+    }
+
+    fun hasSnapshot() = store?.contains("snapshot") == true
+
+    /** Вернуть отложенный вход всех аккаунтов. */
+    fun restoreSnapshot() {
+        val o = runCatching { JSONObject(store?.getString("snapshot", null) ?: return) }.getOrNull() ?: return
+        clearSite(SNAP_SITES + listOf("https://m.youtube.com", "https://google.com"))
+        val cm = CookieManager.getInstance()
+        for (s in SNAP_SITES) {
+            val host = android.net.Uri.parse(s).host ?: continue
+            val root = "." + host.split('.').takeLast(2).joinToString(".")
+            o.optString(s).split(';').map { it.trim() }.filter { '=' in it }.forEach { kv ->
+                val n = kv.substringBefore('=')
+                cm.setCookie(s, if (n.startsWith("__Host-")) "$kv; Path=/; Secure; Max-Age=31536000" else "$kv; Domain=$root; Path=/; Secure; Max-Age=31536000")
+            }
+        }
+        cm.flush()
+        setActive(o.optString("u", "0").ifBlank { "0" }, o.optString("p").ifBlank { null })
+        store?.edit()?.remove("snapshot")?.commit()
+    }
+
     /** Строка входа YouTube (куки youtube.com) — для секрета GitHub, чтобы тесты на эмуляторе шли со входом. */
     fun exportLogin(): String {
         val c = cookies()

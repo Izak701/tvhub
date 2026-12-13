@@ -457,6 +457,7 @@ class YouTubeActivity : AppCompatActivity() {
                 n.startsWith("act:") -> action(n.removePrefix("act:"))
                 else -> { channel = null; query = null; show(Tab.HOME) }
             } }
+        if (!vk && (exportWait != null || YtAccount.hasSnapshot())) { finishExport(); return }
         if (!vk && YtAccountSheet.consume()) { accountChanged(); return }
         if (vk) {   // вернулись со входа в ВК — показать раздел заново
             if (vkWasIn != Vk.signedIn()) { vkWasIn = Vk.signedIn(); if (channel == null && query == null) show(tab, fresh = true) }
@@ -551,23 +552,65 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     /** Скопировать вход для секрета GitHub YT_TEST_COOKIES — тесты на эмуляторе пойдут с этим аккаунтом. */
+    /** Вход для автотестов — ТОЛЬКО текущего аккаунта, сколько бы их ни было в Kino.
+     *  Google хранит вход всех аккаунтов одним набором, поэтому при нескольких: откладываем весь вход,
+     *  вы входите только в текущий, копируем, и все аккаунты возвращаются. */
     private fun exportTestLogin() {
-        MaterialAlertDialogBuilder(this).setTitle("Вход для автотестов")
-            .setMessage("Только для ОТДЕЛЬНОГО тестового аккаунта!\n\nСкопируется строка, которая даёт доступ к аккаунту YouTube, вошедшему сейчас в Kino. " +
-                "Вставьте её в GitHub → репозиторий tvhub → Settings → Secrets and variables → Actions → New repository secret, имя YT_TEST_COOKIES. " +
-                "Никуда больше её не отправляйте. Скриншоты тестов публичные — на аккаунте не должно быть ничего личного.")
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Скопировать") { _, _ ->
-                val r = runCatching { YtAccount.exportLogin() }
-                r.onSuccess { s ->
-                    val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    val clip = android.content.ClipData.newPlainText("YT_TEST_COOKIES", s)
-                    // Android 13+: не показывать содержимое во всплывающем превью буфера
-                    if (android.os.Build.VERSION.SDK_INT >= 33) clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                    cm.setPrimaryClip(clip)
-                    Toast.makeText(this, "Скопировано. Вставьте в секрет YT_TEST_COOKIES и очистите буфер", Toast.LENGTH_LONG).show()
-                }.onFailure { Toast.makeText(this, it.message ?: "Не получилось", Toast.LENGTH_LONG).show() }
-            }.show()
+        Thread {
+            val cur = runCatching { YtAccount.accounts() }.getOrDefault(emptyList())
+                .let { l -> l.firstOrNull { it.selected } ?: l.firstOrNull { it.authUser == YtAccount.authUser && it.pageId == YtAccount.pageId } }
+            val many = YtAccount.googleCount() > 1
+            ui.post {
+                val name = cur?.name ?: "текущий аккаунт"
+                MaterialAlertDialogBuilder(this).setTitle("Вход для автотестов")
+                    .setMessage((if (many) "В Kino вошло несколько аккаунтов. Скопируется вход ТОЛЬКО «$name»:\n\n" +
+                        "1. Kino на минуту выйдет из всех аккаунтов.\n2. Войдите только в «$name» и нажмите «Назад».\n" +
+                        "3. Вход скопируется, а все аккаунты вернутся без паролей.\n\n"
+                        else "Скопируется вход «$name».\n\n") +
+                        "Вставьте его в GitHub → tvhub → Settings → Secrets and variables → Actions, секрет YT_TEST_COOKIES. " +
+                        "Никуда больше не отправляйте. Скриншоты тестов публичные — на аккаунте не должно быть ничего личного.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton(if (many) "Продолжить" else "Скопировать") { _, _ ->
+                        if (!many) { copyTestLogin(); return@setPositiveButton }
+                        YtAccount.saveSnapshot(); YtAccount.signOut()
+                        exportWait = cur?.name ?: ""
+                        openLogin(YtAccountSheet.LOGIN)
+                    }.show()
+            }
+        }.start()
+    }
+
+    /** Ждём входа в один аккаунт для автотестов (имя — какой просили). */
+    private var exportWait: String? = null
+
+    private fun copyTestLogin(): Boolean {
+        val r = runCatching { YtAccount.exportLogin() }
+        r.onSuccess { s ->
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val clip = android.content.ClipData.newPlainText("YT_TEST_COOKIES", s)
+            // Android 13+: не показывать содержимое во всплывающем превью буфера
+            if (android.os.Build.VERSION.SDK_INT >= 33) clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            cm.setPrimaryClip(clip)
+        }.onFailure { Toast.makeText(this, it.message ?: "Не получилось", Toast.LENGTH_LONG).show() }
+        if (r.isSuccess) Toast.makeText(this, "Скопировано. Вставьте в секрет YT_TEST_COOKIES и очистите буфер", Toast.LENGTH_LONG).show()
+        return r.isSuccess
+    }
+
+    /** Вернулись со входа для автотестов: копируем вход (только если вошёл ровно один аккаунт) и возвращаем все. */
+    private fun finishExport() {
+        exportWait = null
+        Thread {
+            val n = if (YtAccount.signedIn()) YtAccount.googleCount() else 0
+            ui.post {
+                when {
+                    n == 0 -> Toast.makeText(this, "Вход не выполнен — ничего не скопировано", Toast.LENGTH_LONG).show()
+                    n > 1 -> Toast.makeText(this, "Вошло несколько аккаунтов — ничего не скопировано, попробуйте снова", Toast.LENGTH_LONG).show()
+                    else -> copyTestLogin()
+                }
+                YtAccount.restoreSnapshot()
+                accountChanged()
+            }
+        }.start()
     }
 
     private fun sponsorCats() {
