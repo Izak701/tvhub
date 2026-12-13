@@ -149,3 +149,6 @@ adb shell "run-as $PKG cat files/crash.txt" > $OUT/crash.txt 2>&1
 adb shell "run-as $PKG cat files/crash_last.txt" > $OUT/crash_last.txt 2>&1
 echo done
 # прогон: 2026-12-08
+
+# проверка: серия у записи истории сайта
+echo "== история сайта:"; adb shell run-as com.kino.app sh -c "grep -rhoE \"\\\"e\\\":\\\"[^\\\"]+\\\"\" files shared_prefs 2>/dev/null | sort | uniq -c | head"
