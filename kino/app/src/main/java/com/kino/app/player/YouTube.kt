@@ -79,13 +79,15 @@ object YouTube {
     fun qualities(url: String): List<PlaybackService.Quality> {
         val i = info(url)
         val out = ArrayList<PlaybackService.Quality>()
-        val audio = i.audioStreams
+        val audios = i.audioStreams
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
             // основная дорожка (не дубляж), лучшая по битрейту; m4a надёжнее webm на старых ТВ
             .sortedWith(compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
                 runCatching { it.audioTrackType?.name == "ORIGINAL" }.getOrDefault(false)
             }.thenByDescending { (it.format?.suffix == "m4a") }.thenByDescending { it.averageBitrate })
-            .firstOrNull()?.content
+            .map { it.content }.distinct()
+        val audio = audios.firstOrNull()
+        val alts = audios.drop(1).take(3)
         val seen = HashSet<Int>()
         // видео без звука + отдельный звук: все качества до 4K
         if (audio != null) {
@@ -95,7 +97,7 @@ object YouTube {
                 .sortedWith(compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> { it.height }
                     .thenByDescending { it.format?.suffix == "mp4" })
                 .forEach { v ->
-                    if (seen.add(v.height)) out += PlaybackService.Quality(label(v.height, v.fps), v.content, v.height, audio = audio)
+                    if (seen.add(v.height)) out += PlaybackService.Quality(label(v.height, v.fps), v.content, v.height, audio = audio, audioAlts = alts)
                 }
         }
         // обычные потоки со звуком (обычно 360p) — запасной вариант

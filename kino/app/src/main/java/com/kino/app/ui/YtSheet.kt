@@ -42,7 +42,7 @@ object YtSheet {
      * [wrap] — высота по содержимому (меню ⋮), иначе — большая панель (комментарии, описание).
      * [title] = null — без заголовка, только «ручка» (как меню в YouTube).
      */
-    fun show(a: Activity, title: String?, body: View, wrap: Boolean = false): Dialog {
+    fun show(a: Activity, title: String?, body: View, wrap: Boolean = false, scroll: Boolean = true): Dialog {
         val tv = isTv(a)
         val d = Sheet(a)
         val box = LinearLayout(a).apply {
@@ -73,7 +73,9 @@ object YtSheet {
             box.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
         }
         if (!tv) dragToClose(a, handle, box, d)
-        box.addView(ScrollView(a).apply { addView(body); isFillViewport = !wrap; isVerticalScrollBarEnabled = false },
+        // scroll = false: тело прокручивается само (длинный список — RecyclerView)
+        if (!scroll) box.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        else box.addView(ScrollView(a).apply { addView(body); isFillViewport = !wrap; isVerticalScrollBarEnabled = false },
             if (wrap) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(-1, 0, 1f))
         if (wrap && !tv) box.addView(View(a), LinearLayout.LayoutParams(-1, dp(a, 12f)))
         val root = FrameLayout(a)

@@ -1323,6 +1323,7 @@ class YouTubeActivity : AppCompatActivity() {
         val pl = channel?.takeIf { isPl(it) }
         if (pl != null && "/shorts/" !in v.url) {
             val all = vids.take(300)
+            YtWatchActivity.setList(all, null)
             PlayerActivity.open(this, all.map { it.url }, all.map { it.title }, i.coerceAtMost(all.lastIndex), listTitle = pl.name.ifBlank { "Плейлист" }); return
         }
         // очередь — со следующими роликами списка
