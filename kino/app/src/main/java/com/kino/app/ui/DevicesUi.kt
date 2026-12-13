@@ -121,6 +121,25 @@ object DevicesUi {
 
     // ---------------- новое устройство: показываем код и ждём ----------------
 
+    /** Старое главное сброшено или потеряно — сделать главным это устройство. */
+    private fun takeOver(a: Activity, onDone: () -> Unit) {
+        MaterialAlertDialogBuilder(a).setTitle("Сделать главным это устройство?")
+            .setMessage("Если прежнее главное устройство сброшено или потеряно.\n\n" +
+                "• Старая копия в GitHub зашифрована ключом, которого больше нет, — прочитать её нельзя. Она не удаляется, а откладывается в тот же Gist под именем «old-…».\n" +
+                "• Это устройство получит новый ключ, и синхронизация начнётся заново с его данных.\n" +
+                "• Другие подключённые устройства (ТВ, проектор) отключатся — подключите их заново: «Добавить устройство».")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сделать главным") { _, _ ->
+                Thread {
+                    val r = runCatching { Cloud.takeOverMain() }
+                    ui.post {
+                        Toast.makeText(a, if (r.isSuccess) "Это устройство теперь главное" else "Не получилось: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                        onDone()
+                    }
+                }.start()
+            }.show()
+    }
+
     fun showWaiting(a: Activity, onDone: () -> Unit) {
         val code = Devices.waitingCode() ?: return
         val tv = TextView(a).apply {
@@ -132,7 +151,8 @@ object DevicesUi {
         var alive = true
         val d: AlertDialog = MaterialAlertDialogBuilder(a).setTitle("Подтвердите на главном устройстве")
             .setMessage("В этом аккаунте уже есть главное устройство. Откройте на нём Kino — появится запрос; введите там этот код.")
-            .setView(box).setNegativeButton("Свернуть", null).show()
+            .setView(box).setNegativeButton("Свернуть", null)
+            .setNeutralButton("Главного больше нет") { _, _ -> takeOver(a, onDone) }.show()
         d.setOnDismissListener { alive = false }
         fun poll() {
             if (!alive) return

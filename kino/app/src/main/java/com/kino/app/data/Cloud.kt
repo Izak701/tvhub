@@ -54,6 +54,27 @@ object Cloud {
         return login
     }
 
+    /**
+     * Главного устройства больше нет (сброшено, потеряно): это устройство становится главным.
+     * Прежняя копия зашифрована ключом, которого ни у кого не осталось, — её не удаляем, а откладываем
+     * (переименовываем в «old-…»). Остальные устройства отключаются: подключить их заново кодом с этого.
+     * Вызывать не из главного потока.
+     */
+    fun takeOverMain() {
+        val gid = findOrCreateGist()
+        val g = JSONObject(req("GET", "/gists/$gid", null))
+        val names = g.optJSONObject("files")?.keys()?.asSequence()?.toList().orEmpty()
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date())
+        val files = JSONObject()
+        for (n in listOf(STATE_ENC, FULL_ENC)) if (n in names) files.put(n, JSONObject().put("filename", "old-$stamp-$n"))
+        val o = Devices.takeOver(Devices.read { fileText(g, it) })
+        files.put(Devices.FILE, JSONObject().put("content", o))
+        req("PATCH", "/gists/$gid", JSONObject().put("files", files).toString())
+        Vault.ensure(app); Sync.setMain(true)
+        prefs().edit().remove("error").apply()
+        sync()
+    }
+
     /** Вход, присланный с другого устройства (главный поток). */
     fun adopt(token: String, gist: String) {
         prefs().edit().putString("token", token).putString("gist", gist).remove("error").apply()

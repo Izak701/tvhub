@@ -132,6 +132,18 @@ object Devices {
         return "ok" to o.toString()
     }
 
+    /** Это устройство — новое главное: остальных отключить (подключатся заново кодом), запрос на подключение снять. */
+    internal fun takeOver(o: JSONObject): String {
+        val a = o.optJSONArray("devices") ?: JSONArray().also { o.put("devices", it) }
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { if (it.optString("id") != Sync.id) it.put("role", "removed") }
+        val me = upsert(o, Sync.id).put("name", Sync.name()).put("model", model()).put("role", "main").put("seen", System.currentTimeMillis())
+        me.remove("pub"); me.remove("box"); me.remove("epub")
+        o.put("main", Sync.id)
+        cancelLocal()
+        prefs().edit().putString("list", o.toString()).apply()
+        return o.toString()
+    }
+
     private fun cancelLocal() = prefs().edit().remove("priv").remove("code").apply()
 
     private fun secret(epubB64: String): ByteArray {
