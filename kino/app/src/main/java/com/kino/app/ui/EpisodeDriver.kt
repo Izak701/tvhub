@@ -63,6 +63,14 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     private var jobStart = 0L
     var episodes: List<Ep> = emptyList(); private set
     var seasons: List<Season> = emptyList(); private set
+
+    /** Что сейчас на сайте: «2 сезон · 5 серия» и озвучка (пусто — не нашлось). */
+    fun nowLabels(): Pair<String, String> {
+        fun num(l: String, w: String) = l.trim().let { if (it.matches(Regex("\\d+"))) "$it $w" else it }
+        val s = seasons.firstOrNull { it.active }?.takeIf { seasons.size > 1 }?.let { num(it.label, "сезон") }
+        val e = episodes.firstOrNull { it.active }?.let { num(it.label, "серия") }
+        return listOfNotNull(s, e).joinToString(" · ") to voices.firstOrNull { it.active }?.label.orEmpty()
+    }
     private var nextHref = ""         // отдельная кнопка «Следующая серия», если списка нет
     private var prefetched: Pair<String, String>? = null // серия → ссылка на поток
     @Volatile var busy = false; private set

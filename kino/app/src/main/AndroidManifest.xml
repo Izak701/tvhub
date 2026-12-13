@@ -27,6 +27,12 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- «Открыть в Anixart / HDrezka»: видеть установленные приложения с ярлыком -->
+    <queries>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent>
+    </queries>
+
     <application
         android:name=".KinoApp"
         android:manageSpaceActivity=".ui.ManageSpaceActivity"

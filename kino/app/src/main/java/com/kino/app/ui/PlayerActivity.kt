@@ -404,6 +404,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private var epDriver: EpisodeDriver? = null
 
+    /** Серия и озвучка на сайте — в историю (для «Продолжить просмотр»); активная серия на странице обновляется не сразу. */
+    private fun noteSiteMeta(url: String) {
+        fun put() { epDriver?.nowLabels()?.let { (e, v) -> if (e.isNotBlank() || v.isNotBlank()) com.kino.app.data.Repo.recentMeta(url, e, v) } }
+        put(); window?.decorView?.postDelayed({ put() }, 4000)
+    }
+
     private fun driver(): EpisodeDriver? {
         val ref = svc?.referer?.takeIf { it.startsWith("http") } ?: return null
         return epDriver ?: EpisodeDriver(this, ref).also {
@@ -491,7 +497,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             val seasonLabel = epDriver?.seasons?.firstOrNull { it.index == ep.season }?.label
             val epLabel = if (seasonLabel != null && !ep.label.contains("сезон", true)) "$seasonLabel, ${ep.label}" else ep.label
             val name = if (base.isNotBlank() && !epLabel.contains(base, true)) "$base · $epLabel" else epLabel
-            com.kino.app.data.Repo.touchRecent(url, name, page)
+            com.kino.app.data.Repo.touchRecent(url, name, page); noteSiteMeta(url)
             siteFresh += url
             prefetchAsked = false
             s.setPlaylist(listOf(PlaybackService.Item(url, name)), 0, page, s.titleId, s.sourceId)
@@ -1410,7 +1416,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 return@fetchFresh
             }
             freshTried.add(url); siteFresh += url
-            com.kino.app.data.Repo.touchRecent(url, cur.name, page)
+            com.kino.app.data.Repo.touchRecent(url, cur.name, page); noteSiteMeta(url)
             s.setPlaylist(listOf(PlaybackService.Item(url, cur.name)), 0, page, s.titleId, s.sourceId, startAtMs = pos)
         }
         return true
@@ -1812,7 +1818,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     if (isFinishing) return@fetchFresh
                     if (url == null || url == cur.uri) { info("Сайт отдаёт только это качество"); return@fetchFresh }
                     freshTried.add(url)
-                    com.kino.app.data.Repo.touchRecent(url, cur.name, page)
+                    com.kino.app.data.Repo.touchRecent(url, cur.name, page); noteSiteMeta(url)
                     s.setPlaylist(listOf(PlaybackService.Item(url, cur.name)), 0, page, s.titleId, s.sourceId, startAtMs = pos)
                     handler.postDelayed({ if ((svc?.qualities?.size ?: 0) > 1) qualityMenu() else info("Сайт отдаёт только это качество") }, 4000)
                 }
@@ -1867,7 +1873,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         d.pickVoice(v) { url ->
             if (isFinishing) return@pickVoice
             if (url == null) { info("Сайт не отдал видео с этой озвучкой"); updateTrackButtons(); return@pickVoice }
-            com.kino.app.data.Repo.touchRecent(url, name, d.page)
+            com.kino.app.data.Repo.touchRecent(url, name, d.page); noteSiteMeta(url)
             addedSubs.clear()
             s.setPlaylist(listOf(PlaybackService.Item(url, name)), 0, d.page, s.titleId, s.sourceId, pos)
             info("🎙 ${v.label}")

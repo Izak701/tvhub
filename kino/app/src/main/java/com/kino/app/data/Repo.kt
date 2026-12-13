@@ -13,7 +13,15 @@ object Repo {
 
     /** История открытых файлов/ссылок (позиция — в progress). */
     /** page — страница сайта, с которой открыто видео (для «Открыть на сайте»). */
-    data class Recent(val uri: String, var name: String, var time: Long, var page: String = "")
+    /** [ep] — серия на сайте («2 сезон · 5 серия»), [voice] — озвучка; для «Продолжить просмотр». */
+    data class Recent(val uri: String, var name: String, var time: Long, var page: String = "", var ep: String = "", var voice: String = "")
+
+    /** Запомнить серию и озвучку у записи истории (сайты). */
+    fun recentMeta(uri: String, ep: String, voice: String) {
+        val r = recent.firstOrNull { it.uri == uri } ?: return
+        if (r.ep == ep && r.voice == voice) return
+        r.ep = ep; r.voice = voice; saveRecent()
+    }
     val recent = mutableListOf<Recent>()
 
     /**
@@ -117,7 +125,7 @@ object Repo {
     }
 
     fun saveRecent() = write("recent.json", JSONArray().apply {
-        recent.forEach { put(JSONObject().put("u", it.uri).put("n", it.name).put("t", it.time).put("p", it.page)) }
+        recent.forEach { put(JSONObject().put("u", it.uri).put("n", it.name).put("t", it.time).put("p", it.page).put("e", it.ep).put("v", it.voice)) }
     }.toString())
 
     fun init(ctx: Context) {
@@ -150,7 +158,7 @@ object Repo {
         runCatching {
             val f = file("recent.json")
             if (f.exists()) JSONArray(f.readText()).objects().forEach {
-                recent += Recent(it.optString("u"), it.optString("n"), it.optLong("t"), it.optString("p"))
+                recent += Recent(it.optString("u"), it.optString("n"), it.optLong("t"), it.optString("p"), it.optString("e"), it.optString("v"))
             }
             // старые повторы: оставляем самую свежую запись каждого видео
             val seen = HashSet<String>()
