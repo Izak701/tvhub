@@ -4,7 +4,7 @@ import http.server, socketserver, threading, os, sys, time
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOG = open(sys.argv[1] if len(sys.argv) > 1 else "/tmp/mock.log", "a", buffering=1)
 PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Тестовый сериал 1 сезон смотреть</title></head>
-<body style="background:#222;color:#eee"><h1>Тестовый сериал</h1>
+<body style="background:#222;color:#eee"><header><form action="/search"><input type=search name=story placeholder="Поиск"><button>Найти</button></form></header><h1>Тестовый сериал</h1>
 <iframe src="http://10.0.2.2:8001/player.html" width="640" height="420" allowfullscreen></iframe></body></html>"""
 PLAYER = """<!doctype html><html><head><meta charset=utf-8></head><body style="margin:0;background:#000">
 <video id=v width=640 height=360 playsinline></video>
@@ -28,6 +28,18 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p in ("/", "/series.html"): return self.send_text(PAGE)
         if p == "/player.html": return self.send_text(PLAYER)
+        if p == "/search":   # выдача поиска: карточки с обложками + боковое «Популярное» (не по запросу)
+            cards = "".join('<div class="short"><a href="/film%d.html"><img data-src="/img/%d.png" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a><div class="short-title"><a href="/film%d.html">%s</a></div></div>' % (i, i, i, t)
+                            for i, t in [(1, "Тестовый сериал (2024)"), (2, "Тестовый сериал 2 сезон"), (3, "Тестовый фильм")])
+            side = '<aside><a href="/pop.html"><img src="/img/9.png" alt="Совсем другой фильм"></a></aside>'
+            return self.send_text('<!doctype html><html><head><meta charset=utf-8></head><body><nav><a href="/"><img src="/img/0.png">Главная</a></nav><main>%s</main>%s</body></html>' % (cards, side))
+        if p.startswith("/img/"):
+            import zlib, struct
+            n = int(p[5:].split(".")[0] or 0); c = bytes([(n * 70) % 255, 80, 200 - n * 20 % 200])
+            raw = b"".join(b"\x00" + c * 40 for _ in range(60))
+            def ch(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+            png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", 40, 60, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+            self.send_response(200); self.send_header("Content-Type", "image/png"); self.send_header("Content-Length", str(len(png))); self.end_headers(); self.wfile.write(png); return
         if p.startswith("/v/"):
             f = os.path.join("/tmp/mockv", os.path.basename(p))
             if not os.path.exists(f): self.send_error(404); return

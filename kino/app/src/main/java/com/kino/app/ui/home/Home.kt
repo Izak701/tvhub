@@ -212,6 +212,12 @@ object HomeActions {
 
     /** Искать название на сайтах, где уже смотрели (Kino сам вписывает его в поиск сайта). */
     fun searchOnSites(a: Activity, title: String) {
+        // общий поиск: сразу на всех сайтах строками + Яндекс внизу
+        com.kino.app.ui.MultiSearchActivity.open(a, title)
+    }
+
+    /** Прежний выбор «где искать» (список сайтов). */
+    fun searchOnSitesList(a: Activity, title: String) {
         val sites = com.kino.app.data.SiteSearch.usedSites(a)
         val apps = com.kino.app.ui.ExtApps.installed(a)
         val yandex = { a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", com.kino.app.data.News.searchUrl(null, title))) }
