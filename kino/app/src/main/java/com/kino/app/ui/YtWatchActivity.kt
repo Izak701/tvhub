@@ -586,7 +586,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     private fun isPlaying() = embed?.playing ?: (svc?.mp?.isPlaying == true)
     private fun posMs(): Long = embed?.timeMs ?: svc?.vlcTime() ?: 0L
-    private fun lenMs(): Long = embed?.lenMs ?: svc?.let { s -> s.durationMs.takeIf { it > 0 } ?: s.lenNow() } ?: 0L
+    private fun lenMs(): Long = embed?.lenMs ?: svc?.let { s -> s.durationMs.takeIf { it > 0 } ?: s.vlcLen() } ?: 0L
     private fun seekToMs(ms: Long) { embed?.seekTo(ms) ?: svc?.seekTo(ms) }
 
     private fun paintPlay() {

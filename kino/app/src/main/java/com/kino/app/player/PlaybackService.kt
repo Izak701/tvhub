@@ -399,7 +399,7 @@ class PlaybackService : Service() {
     @Volatile private var lastVlcTime = 0L
     @Volatile private var lastVlcLen = 0L
     fun vlcTime(): Long = if (vlcBusy.get() > 0) lastVlcTime else runCatching { mp.time }.getOrDefault(lastVlcTime).also { lastVlcTime = it }
-    fun lenNow(): Long = if (vlcBusy.get() > 0) lastVlcLen else runCatching { mp.length }.getOrDefault(lastVlcLen).also { lastVlcLen = it }
+    fun vlcLen(): Long = if (vlcBusy.get() > 0) lastVlcLen else runCatching { mp.length }.getOrDefault(lastVlcLen).also { lastVlcLen = it }
 
     /** Тяжёлое для VLC (смена потока, остановка) — в фоновой очереди; экран тем временем его не ждёт. */
     private fun vlcBg(block: () -> Unit) {
