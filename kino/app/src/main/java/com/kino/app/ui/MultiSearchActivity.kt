@@ -321,9 +321,13 @@ class MultiSearchActivity : AppCompatActivity() {
     private fun parse(r: String?, q: String, any: Boolean): List<Item> {
         val txt = runCatching { org.json.JSONTokener(r ?: return emptyList()).nextValue() as? String }.getOrNull() ?: return emptyList()
         val a = runCatching { JSONArray(txt) }.getOrNull() ?: return emptyList()
-        val words = norm(q).split(' ').filter { it.length >= 2 }
+        // «фильм», «сериал», «смотреть»… есть почти в любом названии — по ним не судим
+        val stop = setOf("фильм", "сериал", "смотреть", "онлайн", "бесплатно", "сезон", "серия", "в", "на", "и", "the", "hd")
+        val words = norm(q).split(' ').filter { it.length >= 2 && it !in stop }.ifEmpty { norm(q).split(' ').filter { it.length >= 2 } }
         val all = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Item(it.optString("u"), it.optString("t"), it.optString("i")) }
-        val hits = all.filter { it -> val t = norm(it.title); words.isEmpty() || words.count { w -> t.contains(w) } * 2 >= words.size.coerceAtLeast(1) }
+        // одно-два слова — нужны все; длинный запрос — хотя бы 60 %
+        val need = if (words.size <= 2) words.size else (words.size * 0.6).toInt().coerceAtLeast(2)
+        val hits = all.filter { it -> val t = norm(it.title); words.isEmpty() || words.count { w -> t.contains(w) } >= need }
         return hits.distinctBy { norm(it.title) + it.img }.take(if (any) 10 else 12)
     }
 
