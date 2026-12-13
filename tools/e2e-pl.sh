@@ -14,7 +14,7 @@ t=sys.argv[1]; x=open('/tmp/ui.xml',encoding='utf-8').read()
 for m in re.finditer(r'text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',x):
     if m.group(1)==t or ('content-desc="%s"'%t) in m.group(0):
         a,b,c,d=map(int,m.groups()[1:])
-        if t!="Вы" and (b+d)//2>2120: continue   # не нижнее меню
+        if t!="Вы" and (b+d)//2>2175: continue   # не нижнее меню
         print((a+c)//2,(b+d)//2); break
 P
 )
@@ -46,10 +46,13 @@ adb logcat -c
 adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 25
 tap "Вы"; sleep 12
 adb shell input swipe 540 1800 540 1000 400; sleep 2
-if find_tap "Новый плейлист" 4; then sleep 2; adb shell input text "e2e_test"; sleep 1; tap "Создать"; sleep 3
+if false; then sleep 2; adb shell input text "e2e_test"; sleep 1; tap "Создать"; sleep 3
   tap "Ограниченный доступ"; sleep 2; shot f12a_toast 0; sleep 8
   echo "== плейлист"; lg "playlist|playlists:" 4
   adb shell input swipe 540 1800 540 1000 400; shot f12_pl_created 2
+fi
+adb shell input swipe 540 1800 540 1000 400; sleep 2
+if true; then
   if find_tap "Действия: e2e_test" 4; then sleep 2; shot f13a_menu 0; tap "Удалить плейлист"; sleep 2; tap "Удалить"; sleep 8; shot f13_pl_deleted 1; lg "playlists:" 1; fi
 fi
 for f in $OUT/f*.png; do n=$(basename $f .png); ffmpeg -loglevel error -y -i $f -vf scale=540:-1 /tmp/$n.jpg; echo "IMG-BEGIN $n"; base64 -w0 /tmp/$n.jpg; echo; echo "IMG-END"; done

@@ -244,8 +244,17 @@ class YtTvActivity : AppCompatActivity() {
             val kids = (0 until list.childCount).map { list.getChildAt(it) }
             val f = kids.filter { (it as? ViewGroup)?.getChildAt(0)?.tag != "chips" }.firstNotNullOfOrNull { firstFocusable(it) }
                 ?: if (tries == 0) kids.firstNotNullOfOrNull { firstFocusable(it) } else null   // ролики ещё не разложены — ждём их
-            if (f != null) f.requestFocus() else if (tries > 0) focusContent(tries - 1)
+            if (f != null) { f.requestFocus(); keepFocus(8) } else if (tries > 0) focusContent(tries - 1)
         }, 80)
+    }
+
+    /** Ряды ниже ещё догружаются и перерисовываются — если фокус при этом потерялся, вернуть на первый ролик. */
+    private fun keepFocus(n: Int) {
+        if (n <= 0) return
+        list.postDelayed({
+            if (isFinishing) return@postDelayed
+            if (currentFocus == null || currentFocus === list) focusContent(10) else keepFocus(n - 1)
+        }, 500)
     }
 
     /** после смены вкладки/чипа фокус остаётся на нём */
