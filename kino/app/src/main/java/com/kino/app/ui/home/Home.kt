@@ -348,7 +348,7 @@ object HomeActions {
 
     /** «Добавить сайт»: сначала — сайты, где вы уже смотрели, но не закрепили (одним касанием на главную и ТВ). */
     private fun pinOrAdd(a: Activity, refresh: () -> Unit) {
-        val pinned = Sites.all(a).map { host(it.url) }.toSet()
+        val pinned = Sites.all(a).map { HomeData.host(it.url) }.toSet()
         val used = com.kino.app.data.SiteSearch.usedSites(a).filter { it.uses > 0 && it.host !in pinned }.take(8)
         if (used.isEmpty()) { siteDialog(a, null, refresh); return }
         val names = used.map { "📌  ${it.name}  ·  смотрели ${it.uses}" } + "＋  Другой адрес…"
