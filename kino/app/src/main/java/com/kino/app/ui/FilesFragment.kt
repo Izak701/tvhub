@@ -54,7 +54,7 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
         empty = view.findViewById(R.id.empty)
         view.findViewById<RecyclerView>(R.id.list).apply { setupGrid(); adapter = this@FilesFragment.adapter }
         view.findViewById<ImageButton>(R.id.upBtn).setOnClickListener { up() }
-        view.findViewById<ImageButton>(R.id.openFileBtn).setOnClickListener { picker.launch(arrayOf("video/*", "audio/*", "application/*")) }
+        view.findViewById<ImageButton>(R.id.openFileBtn).setOnClickListener { runCatching { picker.launch(arrayOf("video/*", "audio/*", "application/*")) }.onFailure { android.widget.Toast.makeText(requireContext(), "На этом устройстве нет окна выбора файла", android.widget.Toast.LENGTH_LONG).show() } }
         view.findViewById<ImageButton>(R.id.openUrlBtn).setOnClickListener { openUrlDialog(requireContext()) }
         view.findViewById<MaterialButton>(R.id.permBtn).setOnClickListener { requestAccess() }
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)

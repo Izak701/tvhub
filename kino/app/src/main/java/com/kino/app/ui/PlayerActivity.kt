@@ -2392,7 +2392,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }
         sections += "Субтитры" to listOf(
             MItem(R.drawable.ic_subtitles, "Сдвиг по времени") { subDelayMenu() },
-            MItem(R.drawable.ic_file_open, "Субтитры из файла…") { subPicker.launch(arrayOf("*/*")) }
+            MItem(R.drawable.ic_file_open, "Субтитры из файла…") { runCatching { subPicker.launch(arrayOf("*/*")) }.onFailure { android.widget.Toast.makeText(this, "На этом устройстве нет окна выбора файла", android.widget.Toast.LENGTH_LONG).show() } }
         )
         sections += "Серии и список" to buildList {
             if (s.referer.startsWith("http")) {
