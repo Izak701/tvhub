@@ -26,7 +26,7 @@ class ManageSpaceActivity : AppCompatActivity() {
 
     private fun caches(): List<File> = listOfNotNull(cacheDir, codeCacheDir, externalCacheDir)
     private fun cacheSize() = caches().sumOf { size(it) }
-    private fun dataSize() = (size(dataDir) - size(cacheDir) - size(codeCacheDir)).coerceAtLeast(0)
+    private fun dataSize() = (size(File(applicationInfo.dataDir)) - size(cacheDir) - size(codeCacheDir)).coerceAtLeast(0)
 
     private lateinit var info: TextView
 
