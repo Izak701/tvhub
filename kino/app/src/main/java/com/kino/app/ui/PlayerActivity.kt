@@ -193,6 +193,21 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return true
     }
 
+    private var lastHeal = 0L
+    private var voutNow = 0
+    private fun healVideo() {
+        handler.postDelayed({
+            val s = svc ?: return@postDelayed
+            if (isFinishing || toMini || !s.mp.isPlaying || s.mp.videoTracksCount <= 0 || android.os.SystemClock.uptimeMillis() - lastHeal < 3000) return@postDelayed
+            if (runCatching { s.mp.vlcVout.areViewsAttached() && s.mp.videoTrack != -1 }.getOrDefault(false) && voutNow > 0) return@postDelayed
+            lastHeal = android.os.SystemClock.uptimeMillis()
+            android.util.Log.w("KinoPlay", "видео пропало — возвращаю")
+            runCatching { s.mp.setVideoTrackEnabled(false) }
+            reattachVideo()
+            runCatching { s.mp.setVideoTrackEnabled(true) }
+        }, 500)
+    }
+
     private fun reattachVideo() {
         val s = svc ?: return
         runCatching { s.mp.detachViews(); s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this)) }
@@ -338,7 +353,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 // под конец серии заранее готовим следующую — переключение будет без паузы
                 if (!prefetchAsked && duration > 0 && t > duration * 0.85) { prefetchAsked = true; epDriver?.prefetchNext() }
             }
-            MediaPlayer.Event.Vout -> if (ev.voutCount > 0) findViewById<View>(R.id.audioArt).visibility = View.GONE
+            MediaPlayer.Event.Vout -> {
+                voutNow = ev.voutCount
+                if (ev.voutCount > 0) findViewById<View>(R.id.audioArt).visibility = View.GONE
+                // картинка пропала, а звук идёт (видео отняли/сбросили) — вернуть её
+                else if (svc?.mp?.isPlaying == true && !isFinishing && !toMini && hasWindowFocus()) healVideo()
+            }
         }
     }
 

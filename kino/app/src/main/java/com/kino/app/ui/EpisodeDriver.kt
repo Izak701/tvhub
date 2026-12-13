@@ -401,7 +401,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         episodes = episodes.map { it.copy(active = it.index == ep.index && it.href == ep.href && it.season == ep.season) }
         if (ep.season >= 0) seasons = seasons.map { it.copy(active = it.index == ep.season) }
         // на странице новой серии список мог измениться — перечитаем тихо
-        if (ep.href.isNotBlank()) h.postDelayed({ if (!busy) open(page) { scan { } } }, 800)
+        if (ep.href.isNotBlank()) h.postDelayed({ if (!busy) open(page) { scan { stopPage() } } }, 800)
     }
 
     /** Только получить ссылку на поток серии (для скачивания сезона), не переключая текущую. */
@@ -598,11 +598,15 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
             "try{Object.defineProperty(P,'muted',{get:function(){return true},set:function(){},configurable:true});}catch(e){}" +
             "try{var vd=Object.getOwnPropertyDescriptor(P,'volume');Object.defineProperty(P,'volume',{get:function(){return 0},set:function(v){vd&&vd.set&&vd.set.call(this,0)},configurable:true});}catch(e){}" +
             "document.addEventListener('playing',function(e){var t=e.target;if(t&&t.volume!==undefined){try{t.volume=0;}catch(x){}}},true);" +
+            // невидимая страница не должна декодировать видео: её плеер отнимал аппаратный декодер у нашего — картинка пропадала, звук шёл
+            "document.addEventListener('playing',function(e){var t=e.target;if(t&&t.tagName==='VIDEO'){setTimeout(function(){try{t.pause();}catch(x){}},400);}},true);" +
             "if(window.AudioContext){var AC=window.AudioContext;window.AudioContext=function(){var c=new AC();try{c.suspend();}catch(e){}return c};}" +
             "}catch(e){}})()"
 
         const val MUTE_JS = "(function(){try{var p=HTMLMediaElement.prototype;if(!p.__k){p.__k=1;var o=p.play;p.play=function(){this.muted=true;return o.apply(this,arguments)};}" +
-            "document.querySelectorAll('video,audio').forEach(function(v){v.muted=true;});}catch(e){}})()"
+            "document.querySelectorAll('video,audio').forEach(function(v){v.muted=true;});" +
+            "if(!window.__kp){window.__kp=1;document.addEventListener('playing',function(e){var t=e.target;if(t&&t.tagName==='VIDEO')setTimeout(function(){try{t.pause();}catch(x){}},400);},true);}" +
+            "document.querySelectorAll('video').forEach(function(v){if(!v.paused)setTimeout(function(){try{v.pause();}catch(x){}},400);});}catch(e){}})()"
 
         /** Центр самого большого плеера на странице (iframe / video / блок «player»). */
         const val PLAYER_RECT_JS = """
