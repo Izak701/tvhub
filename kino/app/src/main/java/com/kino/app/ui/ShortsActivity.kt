@@ -192,7 +192,10 @@ class ShortsActivity : AppCompatActivity() {
 
         fun release() {
             token++
-            mp?.let { m -> runCatching { m.setEventListener(null); m.stop(); m.detachViews(); m.release() } }
+            // картинку — сразу, остановку и освобождение — в фоне: stop() у сетевого потока ждёт секунды
+            mp?.let { m -> runCatching { m.setEventListener(null); m.volume = 0 }
+                com.kino.app.player.PlaybackService.detachNow(m)
+                com.kino.app.player.PlaybackService.vlcStopper.execute { runCatching { m.stop() }; runCatching { m.release() } } }
             mp = null; uri = null; ready = false
         }
     }
@@ -677,7 +680,8 @@ class ShortsActivity : AppCompatActivity() {
         if (::cur.isInitialized) { cur.release(); spare.release() }
         // вернулись из Shorts — продолжить видео, которое играло до них
         if (pausedOther) { pausedOther = false; ui.postDelayed({ runCatching { PlaybackService.instance?.let { if (it.current() != null && !it.isPlayingNow()) it.play() } } }, 350) }
-        runCatching { lib?.release() }; lib = null
+        // после фоновой остановки плееров (та же очередь) — иначе освободим VLC раньше них
+        lib?.let { l -> com.kino.app.player.PlaybackService.vlcStopper.execute { runCatching { l.release() } } }; lib = null
         super.onDestroy()
     }
 

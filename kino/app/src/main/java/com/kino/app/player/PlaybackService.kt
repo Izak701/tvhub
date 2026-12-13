@@ -202,6 +202,7 @@ class PlaybackService : Service() {
         mp.setEventListener(null)
         // stop/release у LibVLC может ждать сеть несколько секунд — не на главном потоке (было «зависание»)
         val m = mp; val lib = libVlc; val p = pfd; pfd = null
+        detachNow(m)
         vlcStopper.execute { runCatching { m.stop() }; runCatching { m.release() }; runCatching { lib.release() }; runCatching { p?.close() } }
         super.onDestroy()
     }
@@ -671,6 +672,7 @@ class PlaybackService : Service() {
         val m = mp
         val med = runCatching { m.media }.getOrNull()
         runCatching { m.pause() }
+        detachNow(m)
         // в фоне; если за это время включили другое видео — его не трогаем
         vlcStopper.execute { runCatching { if (m.media === med) m.stop() } }
         AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
@@ -989,7 +991,13 @@ class PlaybackService : Service() {
 
     companion object {
         /** Остановка плеера в фоне, по порядку (stop → release). */
-        private val vlcStopper = java.util.concurrent.Executors.newSingleThreadExecutor()
+        internal val vlcStopper = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+        /** Отвязать картинку ДО остановки в фоне. Иначе экран, закрываясь, сам отвязывает её через VLC,
+         *  а тот ждёт, пока фоновая остановка отпустит плеер (сеть — секунды): «зависание» на главном потоке. */
+        fun detachNow(m: org.videolan.libvlc.MediaPlayer) {
+            runCatching { if (m.vlcVout.areViewsAttached()) { m.setVideoTrackEnabled(false); m.vlcVout.detachViews() } }
+        }
 
         /** Запущенная служба (для мини-плеера: играет ли что-то сейчас). */
         @Volatile var instance: PlaybackService? = null
