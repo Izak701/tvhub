@@ -33,6 +33,7 @@ cat > /tmp/settings.xml <<'X'
 X
 adb push /tmp/settings.xml /data/local/tmp/settings.xml
 adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
+source tools/e2e-login.sh; yt_login
 adb shell wm size 1080x2400; adb shell wm density 440; sleep 2
 adb logcat -c
 CH=${CH:-https://www.youtube.com/@MrLololoshka}
