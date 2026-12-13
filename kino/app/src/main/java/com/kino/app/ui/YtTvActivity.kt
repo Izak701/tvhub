@@ -237,13 +237,13 @@ class YtTvActivity : AppCompatActivity() {
         (railItems.firstOrNull { sameSection(it.first, cur) }?.second ?: railItems.first().second).requestFocus()
     }
 
-    private fun focusContent(tries: Int = 15) {
+    private fun focusContent(tries: Int = 30) {
         list.postDelayed({
             if (isFinishing) return@postDelayed
             // как YouTube на ТВ: сначала первый ролик, а не строка чипов
             val kids = (0 until list.childCount).map { list.getChildAt(it) }
             val f = kids.filter { (it as? ViewGroup)?.getChildAt(0)?.tag != "chips" }.firstNotNullOfOrNull { firstFocusable(it) }
-                ?: kids.firstNotNullOfOrNull { firstFocusable(it) }
+                ?: if (tries == 0) kids.firstNotNullOfOrNull { firstFocusable(it) } else null   // ролики ещё не разложены — ждём их
             if (f != null) f.requestFocus() else if (tries > 0) focusContent(tries - 1)
         }, 80)
     }
