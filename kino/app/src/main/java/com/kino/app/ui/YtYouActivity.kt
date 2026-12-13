@@ -263,7 +263,7 @@ class YtYouActivity : AppCompatActivity() {
             c.addView(tv(x.title, 17f, medium = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
             c.addView(tv(x.sub, 14f, GRAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4f) })
             row.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(dots { libMenu(x) }, LinearLayout.LayoutParams(px(36f), px(36f)))
+            row.addView(dots { libMenu(x) }.apply { contentDescription = "Действия: ${x.title}" }, LinearLayout.LayoutParams(px(36f), px(36f)))
             row.setOnLongClickListener { libMenu(x); true }
             libList.addView(row)
         }
@@ -309,6 +309,7 @@ class YtYouActivity : AppCompatActivity() {
                 YtSheet.choice(this, "Кто может смотреть", privs.map { it.second }, 0) { w ->
                     Thread {
                         val r = runCatching { YtAccount.createPlaylist(name, null, privs[w].first) }
+                        android.util.Log.i("KinoYT", "playlist create → ${r.exceptionOrNull()?.message ?: "ok"}")
                         ui.post { Toast.makeText(this, if (r.isSuccess) "Плейлист «$name» создан" else "YouTube не создал: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
                             if (r.isSuccess) loadLibrary() }
                     }.start()

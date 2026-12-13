@@ -373,6 +373,10 @@ object YtAccount {
             }
             if (out.size > 1) break
         }
+        val now = System.currentTimeMillis()
+        deleted.entries.removeIf { now - it.value > 15 * 60_000L }
+        deleted.keys.forEach { out.remove(it) }
+        android.util.Log.i("KinoYT", "playlists: ${out.size}")
         return out.values.toList()
     }
 
@@ -457,16 +461,25 @@ object YtAccount {
     }
 
     /** Новый плейлист в аккаунте (сразу с роликом), как «Создать плейлист» в YouTube. */
-    fun createPlaylist(title: String, videoId: String?, privacy: String = "PRIVATE") {
-        call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)
-            .put("videoIds", JSONArray().apply { if (videoId != null) put(videoId) }))
+    fun createPlaylist(title: String, videoId: String?, privacy: String = "PRIVATE"): String {
+        val r = call("playlist/create", JSONObject().put("title", title).put("privacyStatus", privacy)
+            .apply { if (videoId != null) put("videoIds", JSONArray().put(videoId)) })
+        val id = r.optString("playlistId")
+        android.util.Log.i("KinoYT", "playlist/create → id=${id.isNotBlank()} keys=${r.keys().asSequence().toList()}")
+        if (id.isBlank()) error("YouTube не вернул плейлист")
+        return id
     }
 
     /** Удалить свой плейлист из аккаунта. */
     fun deletePlaylist(id: String) {
         val r = call("playlist/delete", JSONObject().put("playlistId", id))
+        android.util.Log.i("KinoYT", "playlist/delete → status=${r.optString("status")} cmd=${r.optJSONObject("command")?.toString()?.take(400)}")
         if (r.optString("status").let { it.isNotBlank() && it != "STATUS_SUCCEEDED" }) error("YouTube: ${r.optString("status")}")
+        deleted[id] = System.currentTimeMillis()
     }
+
+    /** Только что удалённые плейлисты: YouTube ещё несколько минут отдаёт их в библиотеке — не показываем. */
+    private val deleted = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Добавить ролик в плейлист аккаунта (WL — «Смотреть позже» YouTube). */
     fun addToPlaylist(playlistId: String, videoId: String) {
