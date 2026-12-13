@@ -392,6 +392,32 @@ object YtAccount {
         return when (st) { "LIKE" -> 1; "DISLIKE" -> -1; "INDIFFERENT" -> 0; else -> null }
     }
 
+    // ---------- свой комментарий под видео ----------
+
+    /** Ключ «написать комментарий» для видео (из ленты комментариев). null — комментарии отключены. */
+    fun commentParams(videoId: String): String? {
+        val r = call("next", JSONObject().put("videoId", videoId))
+        var token: String? = null
+        walk(r) { k, o ->
+            if (token == null && k == "itemSectionRenderer" && o.optString("sectionIdentifier") == "comment-item-section")
+                walk(o) { k2, o2 -> if (token == null && k2 == "continuationCommand") token = o2.optString("token").takeIf { it.isNotBlank() } }
+        }
+        val t = token ?: return null
+        val c = call("next", JSONObject().put("continuation", t))
+        var params: String? = null
+        walk(c) { k, o -> if (params == null && k == "createCommentEndpoint") params = o.optString("createCommentParams").takeIf { it.isNotBlank() } }
+        android.util.Log.i("KinoYT", "comment params: ${params != null}")
+        return params
+    }
+
+    /** Опубликовать комментарий от имени аккаунта (виден всем). */
+    fun postComment(params: String, text: String) {
+        val r = call("comment/create_comment", JSONObject().put("createCommentParams", params).put("commentText", text))
+        val st = r.optJSONObject("actionResult")?.optString("status").orEmpty()
+        android.util.Log.i("KinoYT", "comment create → $st")
+        if (st.isNotBlank() && st != "STATUS_SUCCEEDED") error("YouTube не принял комментарий")
+    }
+
     fun rate(videoId: String, kind: String) {
         val r = call("like/$kind", JSONObject().put("target", JSONObject().put("videoId", videoId)))
         android.util.Log.i("KinoYT", "rate $kind $videoId → " + r.toString().take(200))

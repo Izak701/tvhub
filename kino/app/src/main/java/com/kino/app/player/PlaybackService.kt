@@ -227,6 +227,47 @@ class PlaybackService : Service() {
 
     fun next() = playIndex(index + 1)
 
+    // ---------------- очередь («Добавить в очередь», как в YouTube) ----------------
+
+    /** Последний добавленный в очередь: новые встают после него — по порядку добавления. */
+    private var queueEnd = -1
+
+    /** Поставить видео в очередь после текущего. @return false — сейчас ничего не играет (включите его как обычно). */
+    fun enqueue(uri: String, name: String): Boolean {
+        if (current() == null) return false
+        if (queueEnd < index) queueEnd = index
+        val at = (queueEnd + 1).coerceAtMost(items.size)
+        items.add(at, Item(uri, name)); queueEnd = at
+        updateSession()
+        return true
+    }
+
+    /** Есть ли в очереди что-то после текущего (играет и без автовоспроизведения). */
+    fun hasQueued() = queueEnd > index && index < items.lastIndex
+
+    // ---------------- таймер сна ----------------
+
+    @Volatile var sleepLabel: String? = null; private set
+    @Volatile var sleepAtEnd = false; private set
+    /** Таймер сработал в конце видео — экрану: не включать следующее. */
+    @Volatile var sleptAtEnd = false
+    private var fadeVol = 100
+    private val sleepFade = object : Runnable {
+        override fun run() {
+            fadeVol -= 5
+            if (fadeVol <= 0) { pause(); runCatching { mp.volume = 100 }; sleepLabel = null; listener?.onStateChanged(); return }
+            runCatching { mp.volume = fadeVol }; handler.postDelayed(this, 1000)
+        }
+    }
+    private val sleepStart = Runnable { fadeVol = 100; handler.post(sleepFade) }
+
+    /** Таймер сна: через [minutes] минут (звук плавно стихает 20 с) или [atEnd] — в конце видео; null и false — выключить. */
+    fun setSleep(minutes: Int?, atEnd: Boolean, label: String?) {
+        handler.removeCallbacks(sleepStart); handler.removeCallbacks(sleepFade); runCatching { mp.volume = 100 }
+        sleepAtEnd = atEnd; sleepLabel = label; sleptAtEnd = false
+        if (minutes != null) handler.postDelayed(sleepStart, (minutes * 60_000L - 20_000L).coerceAtLeast(1000L))
+    }
+
     /** Включить выбранный ролик сразу после текущего (из панели «Дальше»). */
     fun playNextInserted(uri: String, name: String) {
         val at = (index + 1).coerceAtMost(items.size)
@@ -731,8 +772,14 @@ class PlaybackService : Service() {
                     listener?.onVlcEvent(ev); return
                 }
                 markWatched(index)
-                // YouTube без автоперехода: не листаем очередь сами — показываем «Дальше», выбор за вами
-                val ytStop = current()?.uri?.let { u -> YouTube.isYoutube(u) } == true && !prefs().getBoolean("yt_autoplay", true)
+                // таймер сна «в конце видео»: дальше ничего не включаем
+                if (sleepAtEnd) {
+                    sleepAtEnd = false; sleepLabel = null; sleptAtEnd = true
+                    handler.post { if (current()?.uri?.let { u -> YouTube.isYoutube(u) } == true) listener?.onYoutubeEnded() ?: close() else listener?.onClosed() ?: close() }
+                    listener?.onVlcEvent(ev); return
+                }
+                // YouTube без автоперехода: не листаем очередь сами — показываем «Дальше», выбор за вами (очередь — играет)
+                val ytStop = current()?.uri?.let { u -> YouTube.isYoutube(u) } == true && !prefs().getBoolean("yt_autoplay", true) && !hasQueued()
                 if (ytStop) handler.post { listener?.onYoutubeEnded() ?: close() }
                 else if (index < items.lastIndex) handler.post { index++; playCurrent() }
                 else handler.post {

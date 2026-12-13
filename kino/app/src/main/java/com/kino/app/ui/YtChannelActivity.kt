@@ -722,6 +722,7 @@ class YtChannelActivity : AppCompatActivity() {
     private fun videoMenu(v: YouTube.Vid) {
         val later = YtStore.isLater(this, v.url)
         YtSheet.menu(this, listOf(
+            YtSheet.Item(R.drawable.ic_queue, "Добавить в очередь") { YtQueue.add(this, v) },
             YtSheet.Item(R.drawable.ic_yt_save, if (later) "Убрать из «Смотреть позже»" else "Сохранить в «Смотреть позже»") {
                 val on = YtStore.toggleLater(this, v)
                 Toast.makeText(this, if (on) "Добавлено в «Смотреть позже»" else "Убрано из «Смотреть позже»", Toast.LENGTH_SHORT).show() },

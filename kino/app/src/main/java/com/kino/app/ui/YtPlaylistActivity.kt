@@ -275,6 +275,7 @@ class YtPlaylistActivity : AppCompatActivity() {
         val items = arrayListOf<YtSheet.Item>()
         if (editable) items += YtSheet.Item(R.drawable.ic_delete, "Удалить из «${header?.title ?: "плейлиста"}»") { remove(v) }
         items += listOf(
+            YtSheet.Item(R.drawable.ic_queue, "Добавить в очередь") { YtQueue.add(this, v) },
             YtSheet.Item(R.drawable.ic_yt_save, if (later) "Убрать из «Смотреть позже»" else "Сохранить в «Смотреть позже»") {
                 Toast.makeText(this, if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show() },
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },

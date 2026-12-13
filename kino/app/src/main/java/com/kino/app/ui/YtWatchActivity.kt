@@ -224,6 +224,7 @@ class YtWatchActivity : AppCompatActivity() {
         override fun onNeedYtSite(url: String) { startEmbed(url) }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
+        override fun onSegments() { ui.post { drawSegments() } }
         override fun onInfo(msg: String) { toast(msg) }
     }
 
@@ -506,6 +507,7 @@ class YtWatchActivity : AppCompatActivity() {
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val row1 = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12f), 0, px(8f), px(2f)) }
         timeV = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12.5f; setPadding(px(10f), px(3f), px(10f), px(3f))
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = (resources.displayMetrics.widthPixels * 0.72f).toInt(); setOnClickListener { if (chapters.isNotEmpty()) chaptersSheet() }
             background = GradientDrawable().apply { setColor(0x4D000000); cornerRadius = px(14f).toFloat() } }
         row1.addView(timeV)
         row1.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -571,7 +573,8 @@ class YtWatchActivity : AppCompatActivity() {
             override fun onTick() { paintPlay(); tick() }
             override fun onEnded() {
                 val s = svc ?: PlaybackService.instance   // в фоне экран отвязан — очередь у службы
-                if (s != null && s.index < s.items.lastIndex && autoplay()) s.playIndex(s.index + 1) else ended()
+                if (s != null && s.sleepAtEnd) { s.setSleep(null, false, null); s.sleptAtEnd = true; s.pause(); ended() }
+                else if (s != null && s.index < s.items.lastIndex && (autoplay() || s.hasQueued())) s.playIndex(s.index + 1) else ended()
             }
             override fun onFailed(code: Int) { toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true) }
         }
@@ -623,8 +626,65 @@ class YtWatchActivity : AppCompatActivity() {
         val len = lenMs()
         val t = posMs()
         if (len > 0) { val p = (t * 1000 / len).toInt(); line.progress = p; if (!seeking) seek.progress = p }
-        if (!seeking) timeV.text = "${fmt(t)} / ${if (len > 0) fmt(len) else "--:--"}"
+        if (!seeking) timeV.text = "${fmt(t)} / ${if (len > 0) fmt(len) else "--:--"}" + (chapterAt(t)?.let { "  ·  $it ›" } ?: "")
         if (controls.visibility != View.VISIBLE) line.visibility = View.VISIBLE
+        if (len > 0 && segLen != len) drawSegments()
+    }
+
+    // ---------------- главы и отрезки SponsorBlock на шкале, как в YouTube ----------------
+    private var chapters: List<YouTube.Chapter> = emptyList()
+    private var segOverlay: android.graphics.drawable.Drawable? = null
+    private var segLen = -1L
+
+    private fun chapterAt(t: Long): String? = chapters.lastOrNull { it.startMs <= t }?.title?.takeIf { it.isNotBlank() }
+
+    private fun drawSegments() {
+        if (!::seek.isInitialized) return
+        val len = lenMs(); segLen = len
+        segOverlay?.let { seek.overlay.remove(it) }; segOverlay = null
+        val ctx = this
+        val segs = (svc?.sponsor ?: emptyList()).filter { com.kino.app.player.Segments.mode(ctx, it.third) != com.kino.app.player.Segments.OFF }
+        val ticks = chapters.drop(1).map { it.startMs }
+        if ((segs.isEmpty() && ticks.isEmpty()) || len <= 0) return
+        val d = resources.displayMetrics.density
+        val dr = object : android.graphics.drawable.Drawable() {
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun draw(c: android.graphics.Canvas) {
+                val l = seek.paddingLeft.toFloat(); val r = (seek.width - seek.paddingRight).toFloat()
+                val cy = seek.height / 2f; val hh = 2f * d
+                for ((a, b, cat) in segs) {
+                    p.color = com.kino.app.player.Segments.color(cat)
+                    val x0 = l + (r - l) * a / len; val x1 = l + (r - l) * b.coerceAtMost(len) / len
+                    c.drawRect(x0, cy - hh, maxOf(x1, x0 + 2 * d), cy + hh, p)
+                }
+                // главы — разрывы шкалы, как в YouTube
+                p.color = 0xFF000000.toInt()
+                for (t in ticks) { val x = l + (r - l) * t / len; c.drawRect(x - d, cy - hh - d, x + d, cy + hh + d, p) }
+            }
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+            @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        }
+        dr.setBounds(0, 0, seek.width, seek.height)
+        seek.overlay.add(dr); segOverlay = dr
+    }
+
+    /** Список глав: нажали — перемотать. */
+    private fun chaptersSheet() {
+        if (chapters.isEmpty()) return
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, px(16f)) }
+        val d = YtSheet.show(this, "Главы", body)
+        val now = posMs()
+        chapters.forEachIndexed { k, c ->
+            val on = now >= c.startMs && (k == chapters.lastIndex || now < chapters[k + 1].startMs)
+            body.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; isClickable = true; isFocusable = true; setPadding(px(16f), px(12f), px(16f), px(12f))
+                if (on) setBackgroundColor(0x1FFFFFFF)
+                addView(tv(fmt(c.startMs), 13.5f, 0xFF3EA6FF.toInt(), bold = true), LinearLayout.LayoutParams(px(64f), -2))
+                addView(tv(c.title, 14.5f, bold = on), LinearLayout.LayoutParams(0, -2, 1f))
+                setOnClickListener { d.dismiss(); seekToMs(c.startMs) }
+            })
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -802,7 +862,9 @@ class YtWatchActivity : AppCompatActivity() {
         controls.visibility = View.GONE
         endCard.visibility = View.VISIBLE
         val nxt = related.firstOrNull()
-        if (!autoplay() || nxt == null) { endBox.visibility = View.GONE; replay.visibility = View.VISIBLE; return }
+        val slept = svc?.sleptAtEnd == true || PlaybackService.instance?.sleptAtEnd == true
+        if (slept) { svc?.sleptAtEnd = false; PlaybackService.instance?.sleptAtEnd = false; toast("Таймер сна: видео закончилось") }
+        if (!autoplay() || nxt == null || slept) { endBox.visibility = View.GONE; replay.visibility = View.VISIBLE; return }
         replay.visibility = View.GONE; endBox.visibility = View.VISIBLE
         endTitle.text = nxt.title
         ImageLoader.load(endThumb, nxt.thumb)
@@ -846,13 +908,15 @@ class YtWatchActivity : AppCompatActivity() {
         shownFor = c.uri
         hideEnd()
         val my = ++gen
-        info = null; related.clear(); relCont = null; topComment = null; authorVids = null
+        info = null; related.clear(); relCont = null; topComment = null; authorVids = null; chapters = emptyList(); drawSegments()
         adapter.notifyDataSetChanged(); list.scrollToPosition(0)
         val u = c.uri
         val vid = YouTube.videoId(u)
         Thread {
             val i = runCatching { YouTube.info(u) }.getOrNull()
-            ui.post { if (my == gen) { info = i; adapter.notifyItemChanged(0); if (full) paintFull() } }
+            ui.post { if (my == gen) { info = i
+                chapters = i?.streamSegments.orEmpty().map { YouTube.Chapter(it.startTimeSeconds * 1000L, it.title.orEmpty()) }.sortedBy { it.startMs }
+                drawSegments(); adapter.notifyItemChanged(0); if (full) paintFull() } }
         }.start()
         Thread {
             var cont: String? = null
@@ -1001,28 +1065,60 @@ class YtWatchActivity : AppCompatActivity() {
         metaRow.addView(tv("  ещё", 13f, bold = true))
         tbox.addView(metaRow)
         box.addView(tbox)
-        // аватар + «Подписаться» / «Вы подписаны» слева, справа значки 👍 👎 ↗ 🔖 ⋯
+        // канал, как в YouTube: аватар · название и подписчики … «Подписаться»
         val ch = i?.uploaderUrl.orEmpty()
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16f), 0, px(8f), px(6f)) }
-        val av = ImageView(this).apply { clipToOutline = true; outlineProvider = YtSheet.circle(); scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x33FFFFFF)
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16f), px(4f), px(16f), px(10f))
             isClickable = true; setOnClickListener { if (ch.isNotBlank()) openChannel(ch) } }
+        val av = ImageView(this).apply { clipToOutline = true; outlineProvider = YtSheet.circle(); scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x33FFFFFF) }
         i?.uploaderAvatars?.maxByOrNull { it.height }?.url?.let { ImageLoader.load(av, it) }
-        row.addView(av, LinearLayout.LayoutParams(px(40f), px(40f)).apply { marginEnd = px(10f) })
-        if (ch.isNotBlank()) row.addView(subPill(ch, i?.uploaderName.orEmpty()), LinearLayout.LayoutParams(-2, px(38f)))
-        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        fun act(ic: Int, d: String, flip: Boolean = false, click: () -> Unit) = ImageButton(this).apply {
-            setImageResource(ic); setColorFilter(Color.WHITE); background = null; contentDescription = d; scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(px(10f), px(10f), px(10f), px(10f)); if (flip) { rotation = 180f; scaleX = -1f }; setOnClickListener { click() } }
-        val lk = act(R.drawable.ic_yt_like, "Нравится") {}
-        val dl = act(R.drawable.ic_yt_like, "Не нравится", true) {}
-        val sv = act(R.drawable.ic_yt_save, "Сохранить") {}
-        row.addView(lk, LinearLayout.LayoutParams(px(46f), px(46f)))
-        row.addView(dl, LinearLayout.LayoutParams(px(46f), px(46f)))
-        row.addView(act(R.drawable.ic_yt_share, "Поделиться") { share() }, LinearLayout.LayoutParams(px(46f), px(46f)))
-        row.addView(sv, LinearLayout.LayoutParams(px(46f), px(46f)))
-        curVid()?.let { v -> YtActions(this, v).bind(lk, dl, sv) }   // нажатые — красные, с анимацией
-        row.addView(act(R.drawable.ic_yt_more_h, "Ещё") { menu() }, LinearLayout.LayoutParams(px(46f), px(46f)))
+        row.addView(av, LinearLayout.LayoutParams(px(36f), px(36f)).apply { marginEnd = px(12f) })
+        val nameCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        nameCol.addView(tv(i?.uploaderName.orEmpty(), 14.5f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        i?.uploaderSubscriberCount?.takeIf { it >= 0 }?.let { nameCol.addView(tv(Num.short(it) + " подписчиков", 12f, 0xFFAAAAAA.toInt())) }
+        row.addView(nameCol, LinearLayout.LayoutParams(0, -2, 1f))
+        if (ch.isNotBlank()) row.addView(subPill(ch, i?.uploaderName.orEmpty()), LinearLayout.LayoutParams(-2, px(36f)).apply { marginStart = px(8f) })
         box.addView(row)
+        // ряд «таблеток», как в YouTube: [👍 N | 👎 N] [Поделиться] [Скачать] [Сохранить] [⋯]
+        val pills = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12f), 0, px(12f), px(4f)) }
+        fun pillBg() = GradientDrawable().apply { setColor(0x1FFFFFFF); cornerRadius = px(18f).toFloat() }
+        fun icon(ic: Int, flip: Boolean = false) = ImageView(this).apply { setImageResource(ic); setColorFilter(Color.WHITE)
+            if (flip) { rotation = 180f; scaleX = -1f } }
+        fun pill(ic: Int, label: String?, click: () -> Unit): Pair<LinearLayout, ImageView> {
+            val img = icon(ic)
+            val p = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = pillBg(); isClickable = true; isFocusable = true
+                setPadding(px(12f), 0, px(if (label == null) 12f else 14f), 0); setOnClickListener { click() }; contentDescription = label ?: "Ещё" }
+            p.addView(img, LinearLayout.LayoutParams(px(20f), px(20f)))
+            if (label != null) p.addView(tv(label, 13.5f, bold = true).apply { setPadding(px(6f), 0, 0, 0) })
+            pills.addView(p, LinearLayout.LayoutParams(-2, px(36f)).apply { marginEnd = px(8f) })
+            return p to img
+        }
+        // 👍 | 👎 — одна таблетка с чертой посередине; дизлайки — из Return YouTube Dislike
+        val likeBox = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = pillBg() }
+        val lk = icon(R.drawable.ic_yt_like).apply { contentDescription = "Нравится" }
+        val likeTxt = tv(i?.likeCount?.takeIf { it >= 0 }?.let { Num.short(it) } ?: "", 13.5f, bold = true)
+        val lkPart = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12f), 0, px(10f), 0)
+            addView(lk, LinearLayout.LayoutParams(px(20f), px(20f))); addView(likeTxt.apply { setPadding(px(6f), 0, 0, 0) }) }
+        val dl = icon(R.drawable.ic_yt_like, flip = true).apply { contentDescription = "Не нравится" }
+        val dislikeTxt = tv("", 13.5f, bold = true)
+        val dlPart = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(10f), 0, px(12f), 0)
+            addView(dl, LinearLayout.LayoutParams(px(20f), px(20f))); addView(dislikeTxt.apply { setPadding(px(6f), 0, 0, 0) }) }
+        likeBox.addView(lkPart, LinearLayout.LayoutParams(-2, -1))
+        likeBox.addView(View(this).apply { setBackgroundColor(0x40FFFFFF) }, LinearLayout.LayoutParams(px(1f), px(22f)))
+        likeBox.addView(dlPart, LinearLayout.LayoutParams(-2, -1))
+        pills.addView(likeBox, LinearLayout.LayoutParams(-2, px(36f)).apply { marginEnd = px(8f) })
+        pill(R.drawable.ic_yt_share, "Поделиться") { share() }
+        pill(R.drawable.ic_download, "Скачать") { download() }
+        val (_, sv) = pill(R.drawable.ic_yt_save, "Сохранить") {}
+        pill(R.drawable.ic_yt_more_h, null) { menu() }
+        curVid()?.let { v -> YtActions(this, v).bind(lk, dl, sv).also { lkPart.setOnClickListener { lk.performClick() }; dlPart.setOnClickListener { dl.performClick() }
+            (sv.parent as View).setOnClickListener { sv.performClick() } } }   // нажатые — красные, с анимацией
+        // дизлайки: только id видео уходит на returnyoutubedislikeapi.com
+        YouTube.videoId(cur()?.uri.orEmpty())?.takeIf { prefs().getBoolean("ryd", true) }?.let { id ->
+            Thread { val v = com.kino.app.player.Ryd.votes(id)
+                ui.post { v?.let { if (it.dislikes >= 0) dislikeTxt.text = Num.short(it.dislikes)
+                    if (likeTxt.text.isBlank() && it.likes >= 0) likeTxt.text = Num.short(it.likes) } } }.start()
+        }
+        box.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(pills) }, LinearLayout.LayoutParams(-1, -2))
         playlistCard()?.let { box.addView(it, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12f), px(8f), px(12f), 0) }) }
         // карточка комментариев
         val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), px(10f), px(12f), px(12f))
@@ -1208,14 +1304,40 @@ class YtWatchActivity : AppCompatActivity() {
             date?.year?.toString() ?: ""), LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(stats)
         val desc = i.description?.content.orEmpty()
-        val text: CharSequence = if (i.description?.type?.name == "HTML")
+        val raw: CharSequence = if (i.description?.type?.name == "HTML")
             androidx.core.text.HtmlCompat.fromHtml(desc, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT) else desc
+        var sheet: android.app.Dialog? = null
+        // метки времени «1:23» / «1:02:03» — нажимаются, как в YouTube: перемотка
+        val text = android.text.SpannableStringBuilder(raw)
+        Regex("""(?<![\d:])(\d{1,2}:)?\d{1,2}:\d{2}(?![\d:])""").findAll(raw).forEach { m ->
+            val ms = m.value.split(':').map { it.toLong() }.fold(0L) { acc, p -> acc * 60 + p } * 1000
+            if (text.getSpans(m.range.first, m.range.last + 1, android.text.style.URLSpan::class.java).isEmpty())
+                text.setSpan(object : android.text.style.ClickableSpan() {
+                    override fun onClick(w: View) { sheet?.dismiss(); seekToMs(ms) }
+                    override fun updateDrawState(ds: android.text.TextPaint) { ds.color = 0xFF3EA6FF.toInt(); ds.isUnderlineText = false }
+                }, m.range.first, m.range.last + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
         if (text.isNotBlank()) body.addView(FrameLayout(a).apply {
             background = GradientDrawable().apply { setColor(0x1AFFFFFF); cornerRadius = px(12f).toFloat() }
             setPadding(px(12f), px(12f), px(12f), px(12f))
-            addView(tv(text, 14f).apply { setTextIsSelectable(true); movementMethod = android.text.method.LinkMovementMethod.getInstance() })
+            addView(tv(text, 14f).apply { movementMethod = android.text.method.LinkMovementMethod.getInstance() })
         })
-        YtSheet.show(this, "Описание", body)
+        // главы — лентой карточек, как в YouTube
+        if (chapters.isNotEmpty()) {
+            body.addView(tv("Главы", 16f, bold = true).apply { setPadding(0, px(18f), 0, px(8f)) })
+            val strip = LinearLayout(a)
+            chapters.forEach { c ->
+                strip.addView(LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL; isClickable = true; isFocusable = true; setPadding(px(10f), px(10f), px(10f), px(10f))
+                    background = GradientDrawable().apply { setColor(0x1AFFFFFF); cornerRadius = px(10f).toFloat() }
+                    addView(tv(c.title, 13.5f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                    addView(tv(fmt(c.startMs), 12.5f, 0xFF3EA6FF.toInt()))
+                    setOnClickListener { sheet?.dismiss(); seekToMs(c.startMs) }
+                }, LinearLayout.LayoutParams(px(150f), -2).apply { marginEnd = px(8f) })
+            }
+            body.addView(android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
+        }
+        sheet = YtSheet.show(this, "Описание", body)
     }
 
     private fun comments() {
@@ -1225,16 +1347,48 @@ class YtWatchActivity : AppCompatActivity() {
         val wait = tv("Загружаю…", 15f, 0xFFAAAAAA.toInt()).apply { setPadding(px(16f), px(16f), 0, 0) }
         body.addView(wait)
         val d = YtSheet.show(this, "Комментарии", body)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         Thread {
             val r = runCatching { YouTube.comments(u) }
             ui.post {
                 if (!d.isShowing) return@post
                 val l = r.getOrNull()
-                if (l.isNullOrEmpty()) { wait.text = if (r.isFailure) "Не удалось загрузить комментарии" else "Комментариев нет"; return@post }
                 body.removeAllViews()
-                l.forEach { c -> body.addView(YtSheet.comment(a, c.author, c.date, c.text, c.likes, c.avatar)) }
+                if (YtAccount.signedIn()) body.addView(addCommentRow(u, list))
+                body.addView(list)
+                if (l.isNullOrEmpty()) { list.addView(wait.apply { text = if (r.isFailure) "Не удалось загрузить комментарии" else "Комментариев пока нет" }); return@post }
+                l.forEach { c -> list.addView(YtSheet.comment(a, c.author, c.date, c.text, c.likes, c.avatar)) }
             }
         }.start()
+    }
+
+    /** «Добавьте комментарий…» — как в YouTube; публикуется от вашего аккаунта, виден всем. */
+    private fun addCommentRow(u: String, list: LinearLayout): View = TextView(this).apply {
+        text = "Добавьте комментарий…"; textSize = 14f; setTextColor(0xFFAAAAAA.toInt()); isFocusable = true
+        setPadding(px(16f), px(12f), px(16f), px(12f))
+        background = GradientDrawable().apply { setColor(0x1FFFFFFF); cornerRadius = px(20f).toFloat() }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12f), px(8f), px(12f), px(8f)) }
+        setOnClickListener {
+            val id = YouTube.videoId(u) ?: return@setOnClickListener
+            val et = android.widget.EditText(this@YtWatchActivity).apply { hint = "Комментарий"; minLines = 2; maxLines = 6 }
+            val box = FrameLayout(this@YtWatchActivity).apply { setPadding(px(20f), px(8f), px(20f), 0); addView(et) }
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this@YtWatchActivity).setTitle("Новый комментарий")
+                .setMessage("Опубликуется от вашего аккаунта YouTube — его увидят все.").setView(box)
+                .setNegativeButton("Отмена", null).setPositiveButton("Отправить") { _, _ ->
+                    val txt = et.text.toString().trim().ifBlank { return@setPositiveButton }
+                    Thread {
+                        val r = runCatching {
+                            val p = YtAccount.commentParams(id) ?: error("Комментарии к этому видео отключены")
+                            YtAccount.postComment(p, txt)
+                        }
+                        ui.post {
+                            if (r.isSuccess) { toast("Комментарий опубликован")
+                                list.addView(YtSheet.comment(this@YtWatchActivity, "Вы", "только что", txt, 0, null), 0) }
+                            else toast("Не получилось: ${r.exceptionOrNull()?.message}")
+                        }
+                    }.start()
+                }.show()
+        }
     }
 
     /** ⚙ — качество и скорость прямо здесь; остальное — в полном экране. */
@@ -1250,12 +1404,24 @@ class YtWatchActivity : AppCompatActivity() {
         items += YtSheet.Item(R.drawable.ic_speed, "Скорость", if (s.rate == 1f) "Обычная" else "${s.rate}×") {
             YtSheet.choice(this, "Скорость", speeds.map { if (it == 1f) "Обычная" else "${it}×" }, speeds.indexOf(s.rate)) { w -> s.setSpeed(speeds[w]); embed?.setRate(speeds[w]) }
         }
+        items += YtSheet.Item(R.drawable.ic_timer, "Таймер сна", s.sleepLabel ?: "Выкл.") { sleepMenu(s) }
         items += YtSheet.Item(R.drawable.ic_skip_next, "Автовоспроизведение", if (autoplay()) "Вкл." else "Выкл.") {
             prefs().edit().putBoolean("yt_autoplay", !autoplay()).apply() }
         if (e != null) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (e.captions) "Вкл." else "Выкл.") { e.setCaptions(!e.captions) }
         else items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if ((s.mp.spuTrack) < 0) "Выкл." else "Вкл.") { subs() }
         if (e == null && s.mp.audioTracks?.count { it.id >= 0 } ?: 0 > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audio() }
         YtSheet.menu(this, items)
+    }
+
+    /** Таймер сна, как в YouTube: работает и в фоне, звук стихает плавно. */
+    private fun sleepMenu(s: PlaybackService) {
+        val opts = listOf("Выкл.", "10 минут", "15 минут", "20 минут", "30 минут", "45 минут", "1 час", "В конце видео")
+        val mins = listOf(null, 10, 15, 20, 30, 45, 60, null)
+        val cur = when { s.sleepAtEnd -> 7; s.sleepLabel != null -> opts.indexOf(s.sleepLabel).coerceAtLeast(0); else -> 0 }
+        YtSheet.choice(this, "Таймер сна", opts, cur) { w ->
+            s.setSleep(mins[w], w == 7, if (w == 0) null else opts[w])
+            toast(when (w) { 0 -> "Таймер сна выключен"; 7 -> "Остановлю в конце видео"; else -> "Остановлю через ${opts[w]}" })
+        }
     }
 
     /** CC — субтитры, которые YouTube отдал вместе с видео. */
@@ -1390,7 +1556,7 @@ class YtWatchActivity : AppCompatActivity() {
             YtSheet.Item(R.drawable.ic_play, "Смотреть") { playVid(v) },
             YtSheet.Item(R.drawable.ic_skip_next, "Воспроизвести следующим") {
                 s?.let { it.items.add((it.index + 1).coerceAtMost(it.items.size), PlaybackService.Item(v.url, v.title)); toast("Будет следующим") } },
-            YtSheet.Item(R.drawable.ic_list, "Добавить в очередь") { s?.let { it.items.add(PlaybackService.Item(v.url, v.title)); toast("Добавлено в очередь") } },
+            YtSheet.Item(R.drawable.ic_queue, "Добавить в очередь") { if (s?.enqueue(v.url, v.title) == true) toast("Добавлено в очередь") else playVid(v) },
             YtSheet.Item(R.drawable.ic_bookmark, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Смотреть позже") {
                 toast(if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано") },
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },

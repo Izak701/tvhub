@@ -1,0 +1,54 @@
+name: nightly
+# Ночная проверка YouTube в Kino со входом тестового аккаунта (секрет YT_TEST_COOKIES).
+# Если YouTube поменял ответы и какой-то раздел опустел — проверка красная, GitHub пришлёт письмо.
+# В журнале только «раздел ✅/❌ (число)»: без снимков экрана, названий видео и имён.
+on:
+  schedule:
+    - cron: '47 1 * * *'
+  workflow_dispatch:
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/sync-common.sh
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - id: g
+        run: echo "v=$(grep -oP 'gradle-\K[0-9.]+(?=-(bin|all)\.zip)' kino/gradle/wrapper/gradle-wrapper.properties)" >> $GITHUB_OUTPUT
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: "${{ steps.g.outputs.v }}" }
+      - name: Отладочная сборка Kino (x86_64)
+        run: |
+          sed -i 's#packaging { jniLibs { excludes += listOf("lib/x86/\*\*", "lib/x86_64/\*\*") } }##' kino/app/build.gradle.kts
+          sed -i 's/isEnable = true/isEnable = false/' kino/app/build.gradle.kts
+          gradle -p kino :app:assembleDebug
+      - name: ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          YT_COOKIES: ${{ secrets.YT_TEST_COOKIES }}
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_c
+          ram-size: 3072M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash tools/e2e-nightly.sh
+      - name: Итог
+        if: always()
+        run: |
+          echo "### Ночная проверка YouTube в Kino" >> $GITHUB_STEP_SUMMARY
+          sed 's/^/- /' e2e-out/nightly.txt >> $GITHUB_STEP_SUMMARY 2>/dev/null || echo "- нет итогов" >> $GITHUB_STEP_SUMMARY
+          cat e2e-out/nightly.txt 2>/dev/null
+          if grep -q "❌" e2e-out/nightly.txt 2>/dev/null || [ ! -s e2e-out/nightly.txt ]; then echo "::error::Что-то из YouTube в Kino перестало работать — см. итог"; exit 1; fi

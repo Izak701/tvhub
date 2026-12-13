@@ -537,6 +537,7 @@ class YouTubeActivity : AppCompatActivity() {
         }
         items += YtSheet.Item(R.drawable.ic_skip_next, "Пропуск рекламных вставок", if (on("sponsorblock")) "Вкл." else "Выкл.") { flip("sponsorblock") }
         items += YtSheet.Item(R.drawable.ic_edit, "Что пропускать") { sponsorCats() }
+        items += YtSheet.Item(R.drawable.ic_yt_like, "Счётчик дизлайков", if (on("ryd")) "Вкл. · Return YouTube Dislike" else "Выкл.") { flip("ryd") }
         items += YtSheet.Item(R.drawable.ic_link, "Ссылки YouTube из «Поделиться»", if (on("yt_player")) "В Kino" else "Как сайт") { flip("yt_player") }
         items += YtSheet.Item(R.drawable.ic_history, "История в аккаунте YouTube", if (on("yt_history")) "Вкл." else "Выкл.") { flip("yt_history") }
         if (signedIn && !tv) items += YtSheet.Item(R.drawable.ic_key, "Вход для автотестов", "только тестовый аккаунт") { exportTestLogin() }
@@ -1249,6 +1250,8 @@ class YouTubeActivity : AppCompatActivity() {
         loading.visibility = View.GONE
         if (::swipe.isInitialized) swipe.isRefreshing = false
         cells = noShorts(list); adapter.notifyDataSetChanged()
+        // для ночной проверки: только раздел и число карточек — без названий
+        android.util.Log.i("KinoYT", "feed tab=$tab chip=${homeChip != null} ch=${channel != null} q=${query != null} n=${list.size} signed=$signedIn")
         empty.text = emptyText; empty.visibility = if (cells.isEmpty() && emptyText.isNotEmpty()) View.VISIBLE else View.GONE
         // на ТВ — фокус на первый ролик, но только если вы не листаете список и не в меню слева
         // (иначе тихое обновление ленты выдёргивало бы фокус наверх)
@@ -1323,6 +1326,7 @@ class YouTubeActivity : AppCompatActivity() {
     private fun videoMenu(v: YouTube.Vid) {
         val later = YtStore.isLater(this, v.url)
         val items = ArrayList<Pair<String, () -> Unit>>()
+        items += "Добавить в очередь" to { YtQueue.add(this, v) }
         items += (if (later) "Убрать из «Смотреть позже»" else "Смотреть позже") to {
             val on = YtStore.toggleLater(this, v)
             Toast.makeText(this, if (on) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show()
