@@ -263,7 +263,7 @@ class YtYouActivity : AppCompatActivity() {
             c.addView(tv(x.title, 17f, medium = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
             c.addView(tv(x.sub, 14f, GRAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4f) })
             row.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(dots { libMenu(x) }, LinearLayout.LayoutParams(px(36f), px(36f)))
+            row.addView(dots { libMenu(x) }.apply { contentDescription = "Действия: ${x.title}" }, LinearLayout.LayoutParams(px(36f), px(36f)))
             row.setOnLongClickListener { libMenu(x); true }
             libList.addView(row)
         }

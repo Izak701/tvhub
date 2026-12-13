@@ -163,8 +163,8 @@ object PostView {
         // 👍/👎 — как в аккаунте YouTube: нажатая — залитая; нажатие отправляется на YouTube
         val st = votes.getOrPut(p.postId.ifBlank { p.text.take(40) }) { intArrayOf(if (p.liked) 1 else if (p.disliked) -1 else 0) }
         val base = p.likes.trim().toIntOrNull()?.let { it - (if (p.liked) 1 else 0) }
-        val likeIc = icon(R.drawable.ic_yt_like) {}
-        val dislikeIc = icon(R.drawable.ic_yt_like, flip = true) {}
+        val likeIc = icon(R.drawable.ic_yt_like) {}.apply { contentDescription = "Нравится" }
+        val dislikeIc = icon(R.drawable.ic_yt_like, flip = true) {}.apply { contentDescription = "Не нравится" }
         val likeN = tv(p.likes, 15f)
         fun paint() {
             likeIc.setImageResource(if (st[0] == 1) R.drawable.ic_thumb_up else R.drawable.ic_yt_like)
