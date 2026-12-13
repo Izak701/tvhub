@@ -39,6 +39,10 @@ class KinoApp : Application() {
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
             override fun onActivityDestroyed(a: android.app.Activity) {}
         })
+        // обновление поставилось — его копия в «Загрузки/Kino» больше не нужна (старые версии там не копим)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            Thread { com.kino.app.data.Updater.cleanupDownloads(this, keepNewer = true) }.start()
+        }, 15_000)
         // авто-копия в «Загрузки/Kino» раз в сутки (после загрузки данных, не мешая запуску)
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             Thread { runCatching { com.kino.app.data.Backup.autoIfDue(this) } }.apply { priority = Thread.MIN_PRIORITY }.start()
