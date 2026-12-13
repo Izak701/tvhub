@@ -537,6 +537,7 @@ class YouTubeActivity : AppCompatActivity() {
         }
         items += YtSheet.Item(R.drawable.ic_skip_next, "Пропуск рекламных вставок", if (on("sponsorblock")) "Вкл." else "Выкл.") { flip("sponsorblock") }
         items += YtSheet.Item(R.drawable.ic_edit, "Что пропускать") { sponsorCats() }
+        items += YtSheet.Item(R.drawable.ic_yt_like, "Счётчик дизлайков", if (on("ryd")) "Вкл. · Return YouTube Dislike" else "Выкл.") { flip("ryd") }
         items += YtSheet.Item(R.drawable.ic_link, "Ссылки YouTube из «Поделиться»", if (on("yt_player")) "В Kino" else "Как сайт") { flip("yt_player") }
         items += YtSheet.Item(R.drawable.ic_history, "История в аккаунте YouTube", if (on("yt_history")) "Вкл." else "Выкл.") { flip("yt_history") }
         if (signedIn && !tv) items += YtSheet.Item(R.drawable.ic_key, "Вход для автотестов", "только тестовый аккаунт") { exportTestLogin() }
