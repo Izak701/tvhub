@@ -557,7 +557,7 @@ object Sync {
         val prog = JSONObject()
         Repo.progress.forEach { (k, v) -> prog.put(k, v.toJson()) }
         val rec = JSONArray()
-        Repo.recent.forEach { rec.put(JSONObject().put("u", it.uri).put("n", it.name).put("t", it.time).put("p", it.page)) }
+        Repo.recent.forEach { rec.put(JSONObject().put("u", it.uri).put("n", it.name).put("t", it.time).put("p", it.page).put("e", it.ep).put("v", it.voice)) }
         val titles = JSONArray()
         Repo.titles.filter { it.lastWatchedAt > 0 || it.favorite || it.status != ListStatus.NONE }
             .forEach { titles.put(it.toJson()) }
@@ -588,8 +588,9 @@ object Sync {
             val p = it.optString("p")
             if (Repo.isDeleted(u, p, t)) return@forEach
             val cur = Repo.recent.firstOrNull { r -> r.uri == u || Repo.recentKey(r.uri, r.page) == Repo.recentKey(u, p) }
-            if (cur == null) { Repo.recent += Repo.Recent(u, it.optString("n"), t, it.optString("p")); rec = true }
-            else if (t > cur.time) { cur.time = t; cur.name = it.optString("n", cur.name); rec = true }
+            if (cur == null) { Repo.recent += Repo.Recent(u, it.optString("n"), t, it.optString("p"), it.optString("e"), it.optString("v")); rec = true }
+            else if (t > cur.time) { cur.time = t; cur.name = it.optString("n", cur.name)
+                it.optString("e").takeIf { e -> e.isNotBlank() }?.let { e -> cur.ep = e }; it.optString("v").takeIf { v -> v.isNotBlank() }?.let { v -> cur.voice = v }; rec = true }
         }
         if (rec) {
             Repo.recent.sortByDescending { it.time }

@@ -145,7 +145,7 @@ object HomeData {
         else if (p?.watched == true) "Просмотрено" else ""
         if (com.kino.app.player.YouTube.isYoutube(r.uri)) return listOf("YouTube", pos).filter { it.isNotBlank() }.joinToString("  ·  ")
         val src = if (r.page.startsWith("http")) host(r.page) else if (r.uri.startsWith("/") || r.uri.startsWith("content:")) "Файл" else host(r.uri)
-        return listOf(src, pos, com.kino.app.ui.Ago.ru(r.time)).filter { it.isNotBlank() }.joinToString("  ·  ")
+        return listOf(src, r.ep, r.voice, pos, com.kino.app.ui.Ago.ru(r.time)).filter { it.isNotBlank() }.joinToString("  ·  ")
     }
 
     fun continueText(t: Title): String {
@@ -267,7 +267,7 @@ object HomeActions {
         when (id) {
             "url" -> com.kino.app.ui.openUrlDialog(a)
             "clip" -> com.kino.app.ui.openClipboard(a)
-            "add_site" -> siteDialog(a, null, refresh)
+            "add_site" -> pinOrAdd(a, refresh)
             "add" -> a.startActivity(Intent(a, com.kino.app.ui.EditTitleActivity::class.java))
             "search" -> searchDialog(a)
             "youtube" -> a.startActivity(Intent(a, com.kino.app.ui.YouTubeActivity::class.java))
@@ -319,6 +319,7 @@ object HomeActions {
             opts += "⟲  Смотреть сначала" to { play(0) }
         } else opts += "▶  Смотреть" to { play(0) }
         if (site) opts += "🌐  Перейти к источнику (${HomeData.host(r.page)})" to { source() }
+        if (site) opts += com.kino.app.ui.ExtApps.menuItems(a, Covers.cleanTitle(r.name))
         MaterialAlertDialogBuilder(a).setTitle(Covers.cleanTitle(r.name))
             .setItems(opts.map { it.first }.toTypedArray()) { _, w -> opts[w].second() }
             .show()
@@ -343,6 +344,22 @@ object HomeActions {
         if (isVkVideoHome(s.url)) { a.startActivity(Intent(a, com.kino.app.ui.YouTubeActivity::class.java).putExtra("vk", true)); return }
         if (s.web) a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", s.url))
         else a.startActivity(Intent(a, SiteActivity::class.java).putExtra("url", s.url).putExtra("name", s.name))
+    }
+
+    /** «Добавить сайт»: сначала — сайты, где вы уже смотрели, но не закрепили (одним касанием на главную и ТВ). */
+    private fun pinOrAdd(a: Activity, refresh: () -> Unit) {
+        val pinned = Sites.all(a).map { HomeData.host(it.url) }.toSet()
+        val used = com.kino.app.data.SiteSearch.usedSites(a).filter { it.uses > 0 && it.host !in pinned }.take(8)
+        if (used.isEmpty()) { siteDialog(a, null, refresh); return }
+        val names = used.map { "📌  ${it.name}  ·  смотрели ${it.uses}" } + "＋  Другой адрес…"
+        MaterialAlertDialogBuilder(a).setTitle("Закрепить сайт")
+            .setItems(names.toTypedArray()) { _, w ->
+                val s = used.getOrNull(w) ?: return@setItems siteDialog(a, null, refresh)
+                val nice = s.host.substringBeforeLast('.').substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                Sites.put(a, Sites.Site(if (s.name == s.host) nice else s.name, s.home, web = true))
+                android.widget.Toast.makeText(a, "«${if (s.name == s.host) nice else s.name}» — на главной", android.widget.Toast.LENGTH_SHORT).show()
+                refresh()
+            }.show()
     }
 
     fun siteDialog(a: Activity, old: Sites.Site?, refresh: () -> Unit) {

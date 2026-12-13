@@ -59,6 +59,13 @@ class TitleActivity : AppCompatActivity() {
             t.favorite = !t.favorite; Repo.save(); bindHeader()
         }
         findViewById<MaterialButton>(R.id.statusBtn).setOnClickListener { chooseStatus() }
+        // долгое нажатие «Смотреть» — открыть в Anixart / HDrezka, если установлены
+        findViewById<MaterialButton>(R.id.watchBtn).setOnLongClickListener {
+            val items = ExtApps.menuItems(this, t.name)
+            if (items.isEmpty()) { Toast.makeText(this, "Anixart или HDrezka не установлены", Toast.LENGTH_SHORT).show(); return@setOnLongClickListener true }
+            MaterialAlertDialogBuilder(this).setTitle(t.name).setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }.show()
+            true
+        }
         findViewById<MaterialButton>(R.id.watchBtn).setOnClickListener {
             val s = t.sources.getOrNull(srcIdx) ?: return@setOnClickListener
             Play.start(this, t, s, nextIndex(s))
