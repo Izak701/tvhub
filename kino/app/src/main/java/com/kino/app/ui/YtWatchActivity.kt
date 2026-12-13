@@ -208,7 +208,7 @@ class YtWatchActivity : AppCompatActivity() {
         override fun onStateChanged() {
             hideError()
             // как YouTube: продолжаем с места, где остановились, без вопроса
-            svc?.let { s -> if (s.resumeAsk > 0) { toast("Продолжено с ${fmt(s.resumeAsk)}"); s.resumeAsk = 0 } }
+            svc?.let { s -> if (s.resumeAsk > 0) { hint("с ${fmt(s.resumeAsk)}", "Продолжено с ${fmt(s.resumeAsk)}"); s.resumeAsk = 0 } }
             // переключили ролик — плеер YouTube (если был) ставим на паузу, пока наш плеер пробует новый
             embed?.let { e -> if (e.videoId != svc?.current()?.uri?.let { YouTube.videoId(it) }) e.pause() }
             if (zoom > 1.01f && lastZoomUri != svc?.current()?.uri) resetZoom()
@@ -225,7 +225,7 @@ class YtWatchActivity : AppCompatActivity() {
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
         override fun onSegments() { ui.post { drawSegments() } }
-        override fun onInfo(msg: String) { toast(msg) }
+        override fun onInfo(msg: String) { hint(msg.substringAfterLast(" — ").take(40), msg) }
     }
 
     private val conn = object : ServiceConnection {
@@ -250,6 +250,9 @@ class YtWatchActivity : AppCompatActivity() {
                 pendingIntent = null
                 val uris = i.getStringArrayListExtra("uris").orEmpty()
                 val names = i.getStringArrayListExtra("names").orEmpty()
+                // этот же ролик уже играет (открыли снова из истории, плейлиста, «Продолжить») — не перезапускаем
+                val same = uris.getOrNull(i.getIntExtra("index", 0))?.let { YouTube.videoId(it) }?.let { it == s.current()?.uri?.let { c -> YouTube.videoId(c) } } == true
+                if (same && i.getLongExtra("startAt", -1L) < 0) { paintPlay(); tick(); return@let }
                 if (uris.isNotEmpty()) {
                     spinner.visibility = View.VISIBLE
                     s.loopOne = false
@@ -1573,6 +1576,20 @@ class YtWatchActivity : AppCompatActivity() {
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+    /** Тихая подсказка: на телефоне — маленькой надписью в углу видео (без всплывающего окна), на ТВ — как раньше. */
+    private var hintV: TextView? = null
+    private fun hint(short: String, full: String) {
+        if (isTv(this)) { toast(full); return }
+        val v = hintV ?: TextView(this).apply {
+            textSize = 11f; setTextColor(0xCCFFFFFF.toInt()); setPadding(px(8f), px(3f), px(8f), px(3f))
+            background = GradientDrawable().apply { setColor(0x66000000); cornerRadius = px(10f).toFloat() }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO   // не зачитывать вслух
+            videoBox.addView(this, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(px(8f), px(8f), 0, 0) })
+        }.also { hintV = it }
+        v.text = short; v.animate().cancel(); v.alpha = 1f; v.visibility = View.VISIBLE
+        v.animate().alpha(0f).setStartDelay(2500).setDuration(400).withEndAction { v.visibility = View.GONE }.start()
+    }
 }
 
 /** Рамка 16:9 по ширине (размер экрана в onCreate может быть ещё «до поворота»). */
