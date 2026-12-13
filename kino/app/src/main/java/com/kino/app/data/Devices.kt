@@ -136,8 +136,8 @@ object Devices {
     internal fun takeOver(o: JSONObject): String {
         val a = o.optJSONArray("devices") ?: JSONArray().also { o.put("devices", it) }
         for (i in 0 until a.length()) a.optJSONObject(i)?.let { if (it.optString("id") != Sync.id) it.put("role", "removed") }
-        upsert(o, Sync.id).put("name", Sync.name()).put("model", model()).put("role", "main").put("seen", System.currentTimeMillis())
-            .remove("pub").remove("box").remove("epub")
+        val me = upsert(o, Sync.id).put("name", Sync.name()).put("model", model()).put("role", "main").put("seen", System.currentTimeMillis())
+        me.remove("pub"); me.remove("box"); me.remove("epub")
         o.put("main", Sync.id)
         cancelLocal()
         prefs().edit().putString("list", o.toString()).apply()
