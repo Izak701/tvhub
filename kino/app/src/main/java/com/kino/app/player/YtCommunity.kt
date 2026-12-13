@@ -42,6 +42,7 @@ object YtCommunity {
         val byCh = out.groupBy { it.channelUrl }.values.map { ArrayDeque(it) }
         while (byCh.any { it.isNotEmpty() }) byCh.forEach { q -> q.removeFirstOrNull()?.let { mixed += it } }
         if (mixed.isNotEmpty()) { cache = mixed; at = System.currentTimeMillis() }
+        android.util.Log.i("KinoYT", "community n=${mixed.size}")
         return mixed
     }
 

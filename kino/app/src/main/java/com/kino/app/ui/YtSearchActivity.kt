@@ -240,6 +240,7 @@ class YtSearchActivity : AppCompatActivity() {
             ui.post {
                 if (my != token || isFinishing) return@post
                 spinner.visibility = View.GONE
+                android.util.Log.i("KinoYT", "search n=${r.getOrNull()?.items?.size ?: -1}")
                 r.onSuccess { p -> items = p.items; next = p.next; adapter.notifyDataSetChanged(); results.scrollToPosition(0)
                     if (p.items.isEmpty()) Toast.makeText(this, "Ничего не нашлось — попробуйте другие фильтры", Toast.LENGTH_SHORT).show() }
                     .onFailure { e -> Toast.makeText(this, "YouTube не ответил: ${e.message}", Toast.LENGTH_LONG).show() }
@@ -524,6 +525,7 @@ class YtSearchActivity : AppCompatActivity() {
 
     private fun menu(v: YouTube.Vid) {
         val items = arrayListOf(
+            YtSheet.Item(R.drawable.ic_queue, "Добавить в очередь") { YtQueue.add(this, v) },
             YtSheet.Item(R.drawable.ic_yt_save, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Сохранить в «Смотреть позже»") {
                 Toast.makeText(this, if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show() },
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },

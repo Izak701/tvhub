@@ -571,7 +571,8 @@ class YtWatchActivity : AppCompatActivity() {
             override fun onTick() { paintPlay(); tick() }
             override fun onEnded() {
                 val s = svc ?: PlaybackService.instance   // в фоне экран отвязан — очередь у службы
-                if (s != null && s.index < s.items.lastIndex && autoplay()) s.playIndex(s.index + 1) else ended()
+                if (s != null && s.sleepAtEnd) { s.setSleep(null, false, null); s.sleptAtEnd = true; s.pause(); ended() }
+                else if (s != null && s.index < s.items.lastIndex && (autoplay() || s.hasQueued())) s.playIndex(s.index + 1) else ended()
             }
             override fun onFailed(code: Int) { toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true) }
         }
@@ -802,7 +803,9 @@ class YtWatchActivity : AppCompatActivity() {
         controls.visibility = View.GONE
         endCard.visibility = View.VISIBLE
         val nxt = related.firstOrNull()
-        if (!autoplay() || nxt == null) { endBox.visibility = View.GONE; replay.visibility = View.VISIBLE; return }
+        val slept = svc?.sleptAtEnd == true || PlaybackService.instance?.sleptAtEnd == true
+        if (slept) { svc?.sleptAtEnd = false; PlaybackService.instance?.sleptAtEnd = false; toast("Таймер сна: видео закончилось") }
+        if (!autoplay() || nxt == null || slept) { endBox.visibility = View.GONE; replay.visibility = View.VISIBLE; return }
         replay.visibility = View.GONE; endBox.visibility = View.VISIBLE
         endTitle.text = nxt.title
         ImageLoader.load(endThumb, nxt.thumb)
@@ -1250,12 +1253,24 @@ class YtWatchActivity : AppCompatActivity() {
         items += YtSheet.Item(R.drawable.ic_speed, "Скорость", if (s.rate == 1f) "Обычная" else "${s.rate}×") {
             YtSheet.choice(this, "Скорость", speeds.map { if (it == 1f) "Обычная" else "${it}×" }, speeds.indexOf(s.rate)) { w -> s.setSpeed(speeds[w]); embed?.setRate(speeds[w]) }
         }
+        items += YtSheet.Item(R.drawable.ic_timer, "Таймер сна", s.sleepLabel ?: "Выкл.") { sleepMenu(s) }
         items += YtSheet.Item(R.drawable.ic_skip_next, "Автовоспроизведение", if (autoplay()) "Вкл." else "Выкл.") {
             prefs().edit().putBoolean("yt_autoplay", !autoplay()).apply() }
         if (e != null) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (e.captions) "Вкл." else "Выкл.") { e.setCaptions(!e.captions) }
         else items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if ((s.mp.spuTrack) < 0) "Выкл." else "Вкл.") { subs() }
         if (e == null && s.mp.audioTracks?.count { it.id >= 0 } ?: 0 > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audio() }
         YtSheet.menu(this, items)
+    }
+
+    /** Таймер сна, как в YouTube: работает и в фоне, звук стихает плавно. */
+    private fun sleepMenu(s: PlaybackService) {
+        val opts = listOf("Выкл.", "10 минут", "15 минут", "20 минут", "30 минут", "45 минут", "1 час", "В конце видео")
+        val mins = listOf(null, 10, 15, 20, 30, 45, 60, null)
+        val cur = when { s.sleepAtEnd -> 7; s.sleepLabel != null -> opts.indexOf(s.sleepLabel).coerceAtLeast(0); else -> 0 }
+        YtSheet.choice(this, "Таймер сна", opts, cur) { w ->
+            s.setSleep(mins[w], w == 7, if (w == 0) null else opts[w])
+            toast(when (w) { 0 -> "Таймер сна выключен"; 7 -> "Остановлю в конце видео"; else -> "Остановлю через ${opts[w]}" })
+        }
     }
 
     /** CC — субтитры, которые YouTube отдал вместе с видео. */
@@ -1390,7 +1405,7 @@ class YtWatchActivity : AppCompatActivity() {
             YtSheet.Item(R.drawable.ic_play, "Смотреть") { playVid(v) },
             YtSheet.Item(R.drawable.ic_skip_next, "Воспроизвести следующим") {
                 s?.let { it.items.add((it.index + 1).coerceAtMost(it.items.size), PlaybackService.Item(v.url, v.title)); toast("Будет следующим") } },
-            YtSheet.Item(R.drawable.ic_list, "Добавить в очередь") { s?.let { it.items.add(PlaybackService.Item(v.url, v.title)); toast("Добавлено в очередь") } },
+            YtSheet.Item(R.drawable.ic_queue, "Добавить в очередь") { if (s?.enqueue(v.url, v.title) == true) toast("Добавлено в очередь") else playVid(v) },
             YtSheet.Item(R.drawable.ic_bookmark, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Смотреть позже") {
                 toast(if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано") },
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },

@@ -1249,6 +1249,8 @@ class YouTubeActivity : AppCompatActivity() {
         loading.visibility = View.GONE
         if (::swipe.isInitialized) swipe.isRefreshing = false
         cells = noShorts(list); adapter.notifyDataSetChanged()
+        // для ночной проверки: только раздел и число карточек — без названий
+        android.util.Log.i("KinoYT", "feed tab=$tab chip=${homeChip != null} ch=${channel != null} q=${query != null} n=${list.size} signed=$signedIn")
         empty.text = emptyText; empty.visibility = if (cells.isEmpty() && emptyText.isNotEmpty()) View.VISIBLE else View.GONE
         // на ТВ — фокус на первый ролик, но только если вы не листаете список и не в меню слева
         // (иначе тихое обновление ленты выдёргивало бы фокус наверх)
@@ -1323,6 +1325,7 @@ class YouTubeActivity : AppCompatActivity() {
     private fun videoMenu(v: YouTube.Vid) {
         val later = YtStore.isLater(this, v.url)
         val items = ArrayList<Pair<String, () -> Unit>>()
+        items += "Добавить в очередь" to { YtQueue.add(this, v) }
         items += (if (later) "Убрать из «Смотреть позже»" else "Смотреть позже") to {
             val on = YtStore.toggleLater(this, v)
             Toast.makeText(this, if (on) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show()
