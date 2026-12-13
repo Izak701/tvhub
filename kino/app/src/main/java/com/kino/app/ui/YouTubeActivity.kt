@@ -527,6 +527,7 @@ class YouTubeActivity : AppCompatActivity() {
         items += YtSheet.Item(R.drawable.ic_edit, "Что пропускать") { sponsorCats() }
         items += YtSheet.Item(R.drawable.ic_link, "Ссылки YouTube из «Поделиться»", if (on("yt_player")) "В Kino" else "Как сайт") { flip("yt_player") }
         items += YtSheet.Item(R.drawable.ic_history, "История в аккаунте YouTube", if (on("yt_history")) "Вкл." else "Выкл.") { flip("yt_history") }
+        if (signedIn && !tv) items += YtSheet.Item(R.drawable.ic_key, "Вход для автотестов", "только тестовый аккаунт") { exportTestLogin() }
         items += YtSheet.Item(R.drawable.ic_delete, "Очистить историю YouTube") {
             MaterialAlertDialogBuilder(this).setMessage("Удалить историю просмотров YouTube в Kino? История фильмов не изменится.")
                 .setNegativeButton("Отмена", null).setPositiveButton("Очистить") { _, _ ->
@@ -536,6 +537,26 @@ class YouTubeActivity : AppCompatActivity() {
                 }.show()
         }
         YtSheet.menu(this, items, "Настройки YouTube")
+    }
+
+    /** Скопировать вход для секрета GitHub YT_TEST_COOKIES — тесты на эмуляторе пойдут с этим аккаунтом. */
+    private fun exportTestLogin() {
+        MaterialAlertDialogBuilder(this).setTitle("Вход для автотестов")
+            .setMessage("Только для ОТДЕЛЬНОГО тестового аккаунта!\n\nСкопируется строка, которая даёт доступ к аккаунту YouTube, вошедшему сейчас в Kino. " +
+                "Вставьте её в GitHub → репозиторий tvhub → Settings → Secrets and variables → Actions → New repository secret, имя YT_TEST_COOKIES. " +
+                "Никуда больше её не отправляйте. Скриншоты тестов публичные — на аккаунте не должно быть ничего личного.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Скопировать") { _, _ ->
+                val r = runCatching { YtAccount.exportLogin() }
+                r.onSuccess { s ->
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    val clip = android.content.ClipData.newPlainText("YT_TEST_COOKIES", s)
+                    // Android 13+: не показывать содержимое во всплывающем превью буфера
+                    if (android.os.Build.VERSION.SDK_INT >= 33) clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                    cm.setPrimaryClip(clip)
+                    Toast.makeText(this, "Скопировано. Вставьте в секрет YT_TEST_COOKIES и очистите буфер", Toast.LENGTH_LONG).show()
+                }.onFailure { Toast.makeText(this, it.message ?: "Не получилось", Toast.LENGTH_LONG).show() }
+            }.show()
     }
 
     private fun sponsorCats() {

@@ -19,7 +19,11 @@ class KinoApp : Application() {
         com.kino.app.ui.DevicesUi.install()
         com.kino.app.data.Sync.init(this)
         com.kino.app.ui.MiniPlayer.init(this)
-        com.kino.app.data.AutoUpdate.init(this) // автообновление по расписанию (если включено)
+        com.kino.app.data.AutoUpdate.init(this)
+        // автотесты: вход тестового аккаунта YouTube подкладывается файлом (только отладочная сборка)
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+            java.io.File(filesDir, "e2e_yt_cookies").takeIf { it.exists() }?.let { f ->
+                runCatching { com.kino.app.player.YtAccount.importLogin(f.readText()) }; f.delete() } // автообновление по расписанию (если включено)
         com.kino.app.data.NewEpisodes.schedule(this)
         com.kino.app.data.Background.start(this) // на ТВ — ждать видео с телефона
     }

@@ -17,6 +17,7 @@ cat > /tmp/settings.xml <<'X'
 X
 adb push /tmp/settings.xml /data/local/tmp/settings.xml
 adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
+source tools/e2e-login.sh; yt_login
 adb shell wm size 1920x1080; adb shell wm density 320; sleep 2
 adb logcat -c
 adb shell am start -W -n $PKG/.ui.YtTvActivity >/dev/null

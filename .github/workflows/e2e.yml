@@ -38,6 +38,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # вход тестового аккаунта YouTube (секрет репозитория; без него тесты идут без входа)
+          YT_COOKIES: ${{ secrets.YT_TEST_COOKIES }}
         with:
           api-level: 30
           target: google_apis

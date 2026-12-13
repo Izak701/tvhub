@@ -21,6 +21,32 @@ object YtAccount {
     private fun cookie(name: String): String? =
         cookies().split(';').map { it.trim() }.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
 
+    // ---------- вход для автотестов (только тестовый аккаунт!) ----------
+
+    /** Строка входа YouTube (куки youtube.com) — для секрета GitHub, чтобы тесты на эмуляторе шли со входом. */
+    fun exportLogin(): String {
+        val c = cookies()
+        require(c.contains("SAPISID")) { "Сначала войдите в YouTube" }
+        return "KINO1:" + android.util.Base64.encodeToString(c.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
+    /** Подставить вход из строки exportLogin() (только отладочная сборка на эмуляторе). */
+    fun importLogin(s: String): Boolean {
+        val raw = s.trim().removePrefix("KINO1:")
+        val c = runCatching { String(android.util.Base64.decode(raw, android.util.Base64.DEFAULT)) }.getOrNull() ?: return false
+        val cm = CookieManager.getInstance()
+        var n = 0
+        c.split(';').map { it.trim() }.filter { '=' in it }.forEach { kv ->
+            val name = kv.substringBefore('=')
+            // __Host- куки нельзя с Domain; остальные — на весь .youtube.com
+            val attrs = if (name.startsWith("__Host-")) "; Path=/; Secure" else "; Domain=.youtube.com; Path=/; Secure"
+            cm.setCookie(ORIGIN, "$kv$attrs; Max-Age=31536000"); n++
+        }
+        cm.flush()
+        android.util.Log.i("KinoYT", "test login: $n cookies, signedIn=${signedIn()}")
+        return signedIn()
+    }
+
     fun signedIn(): Boolean = (cookie("SAPISID") ?: cookie("__Secure-3PAPISID")) != null
 
     /** Заголовок, которым сайт YouTube подписывает свои запросы: SAPISIDHASH время_sha1(время SAPISID origin). */
