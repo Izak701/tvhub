@@ -70,11 +70,85 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
         uri ?: return@registerForActivityResult
         val text = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
             .getOrElse { say("Не удалось прочитать файл"); return@registerForActivityResult }
+        restoreFrom(text)
+    }
+
+    private fun restoreFrom(text: String) {
         MaterialAlertDialogBuilder(ctx).setTitle("Восстановить")
             .setItems(arrayOf("Добавить к текущему каталогу", "Заменить всё")) { _, w ->
                 runCatching { Repo.importJson(text, merge = w == 0) }
                     .onSuccess { say("Восстановлено тайтлов: $it"); build() }
                     .onFailure { say("Неверный формат файла") }
+            }.show()
+    }
+
+    // ---------- резервная копия: на ТВ/проекторах часто нет окна выбора файла — тогда папка «Загрузки/Kino» ----------
+
+    private fun exportBackup() {
+        try { exportLauncher.launch("kino-backup.json") } catch (_: android.content.ActivityNotFoundException) { exportToDownloads() }
+    }
+
+    private fun importBackup() {
+        try { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+        catch (_: android.content.ActivityNotFoundException) { importFromDownloads() }
+    }
+
+    private fun exportToDownloads() {
+        val name = "kino-backup-" + java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date()) + ".json"
+        val data = runCatching { Repo.exportJson().toByteArray() }.getOrElse { say("Ошибка: ${it.message}"); return }
+        val where = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val v = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/json")
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Kino")
+                }
+                val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+                ctx.contentResolver.openOutputStream(uri)!!.use { it.write(data) }
+                "Загрузки/Kino/$name"
+            } else {
+                val dir = File(ctx.getExternalFilesDir(null), "backup").apply { mkdirs() }
+                File(dir, name).writeBytes(data); File(dir, name).path
+            }
+        }.getOrElse { say("Не удалось сохранить: ${it.message}"); return }
+        // копия для «Отправить» (через «Передачу», Telegram и т. п.)
+        val share = runCatching { File(ctx.cacheDir, "backup").apply { mkdirs(); listFiles()?.forEach { it.delete() } }.let { File(it, name).apply { writeBytes(data) } } }.getOrNull()
+        val send = share?.let { f ->
+            Intent(Intent.ACTION_SEND).setType("application/json")
+                .putExtra(Intent.EXTRA_STREAM, androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }?.takeIf { it.resolveActivity(ctx.packageManager) != null }
+        MaterialAlertDialogBuilder(ctx).setTitle("Копия сохранена").setMessage(where)
+            .setPositiveButton("ОК", null)
+            .apply { if (send != null) setNeutralButton("Отправить") { _, _ -> runCatching { startActivity(Intent.createChooser(send, "Отправить копию")) } } }
+            .show()
+    }
+
+    private fun importFromDownloads() {
+        val found = ArrayList<Pair<String, () -> String>>()
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val col = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                ctx.contentResolver.query(col, arrayOf(android.provider.MediaStore.Downloads._ID, android.provider.MediaStore.Downloads.DISPLAY_NAME),
+                    "${android.provider.MediaStore.Downloads.DISPLAY_NAME} LIKE ?", arrayOf("kino-backup%"),
+                    "${android.provider.MediaStore.Downloads.DATE_ADDED} DESC")?.use { c ->
+                    while (c.moveToNext()) {
+                        val uri = android.content.ContentUris.withAppendedId(col, c.getLong(0))
+                        found += c.getString(1) to { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+                    }
+                }
+            } else File(ctx.getExternalFilesDir(null), "backup").listFiles()?.sortedByDescending { it.lastModified() }
+                ?.forEach { f -> found += f.name to { f.readText() } }
+        }
+        if (found.isEmpty()) {
+            MaterialAlertDialogBuilder(ctx).setTitle("Копий не найдено")
+                .setMessage("На этом устройстве нет окна выбора файла. Kino ищет копии «kino-backup…» в папке «Загрузки/Kino», сделанные здесь же.")
+                .setPositiveButton("ОК", null).show()
+            return
+        }
+        MaterialAlertDialogBuilder(ctx).setTitle("Какую копию восстановить?")
+            .setItems(found.map { it.first }.toTypedArray()) { _, w ->
+                runCatching { found[w].second() }.onSuccess { restoreFrom(it) }.onFailure { say("Не удалось прочитать файл") }
             }.show()
     }
 
@@ -344,9 +418,9 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 "Ждать видео с телефона: «Продолжить на другом устройстве» сразу включит его здесь. Запускается вместе с устройством и лаунчером",
                 com.kino.app.data.Background.enabled(ctx)) { com.kino.app.data.Background.setEnabled(ctx, it) }
             row(this, R.drawable.ic_upload, cBlue, "Резервная копия в файл", "Каталог, закладки и прогресс")
-                .view.setOnClickListener { exportLauncher.launch("kino-backup.json") }
+                .view.setOnClickListener { exportBackup() }
             row(this, R.drawable.ic_download, cBlue, "Восстановить из файла", null)
-                .view.setOnClickListener { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+                .view.setOnClickListener { importBackup() }
             if (main && C.signedIn()) row(this, R.drawable.ic_delete, cRed, "Выйти из GitHub", "Обмен через интернет остановится").view.setOnClickListener {
                 confirm("Выйти из GitHub?") { Thread { C.leaveAsMain(); activity?.runOnUiThread { if (isAdded) build() } }.start() }
             }
