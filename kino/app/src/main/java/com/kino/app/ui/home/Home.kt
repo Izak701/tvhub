@@ -84,7 +84,10 @@ object HomeData {
 
         val sites = (if (kids) emptyList() else listOf(HomeItem.Action("youtube", "YouTube", R.drawable.ic_youtube, "Подписки, поиск, каналы — в плеере Kino"))) +
             // главная страница YouTube как «сайт» не нужна — есть встроенный YouTube (плитка выше)
-            Sites.all(ctx).filter { (!kids || com.kino.app.data.Profiles.kidsAllowed(it.url)) && !isYoutubeHome(it.url) }.map { HomeItem.Site(it) } + HomeItem.Action("add_site", "Добавить сайт", R.drawable.ic_add, "Ссылка на сайт или папку")
+            Sites.all(ctx).filter { (!kids || com.kino.app.data.Profiles.kidsAllowed(it.url)) && !isYoutubeHome(it.url) }.map { HomeItem.Site(it) } +
+            // установленные Anixart / HDrezka — плитками рядом с сайтами
+            (if (kids) emptyList() else com.kino.app.ui.ExtApps.installed(ctx).map { HomeItem.Action("ext:" + it.pkg, it.label, R.drawable.ic_play, "Открыть приложение") }) +
+            HomeItem.Action("add_site", "Добавить сайт", R.drawable.ic_add, "Ссылка на сайт или папку")
         if ("sites" in show) out += HomeRow("Сайты и закреплённое", CardKind.TILE, sites)
 
         val quick = mutableListOf<HomeItem>(
@@ -210,11 +213,14 @@ object HomeActions {
     /** Искать название на сайтах, где уже смотрели (Kino сам вписывает его в поиск сайта). */
     fun searchOnSites(a: Activity, title: String) {
         val sites = com.kino.app.data.SiteSearch.usedSites(a)
+        val apps = com.kino.app.ui.ExtApps.installed(a)
         val yandex = { a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", com.kino.app.data.News.searchUrl(null, title))) }
-        if (sites.isEmpty()) { yandex(); return }
-        val names = sites.map { s -> s.name + if (s.uses > 0) "  ·  смотрели ${s.uses}" else "" } + "Искать в Яндексе"
+        if (sites.isEmpty() && apps.isEmpty()) { yandex(); return }
+        val names = sites.map { s -> "🌐  " + s.name + if (s.uses > 0) "  ·  смотрели ${s.uses}" else "" } +
+            apps.map { "📱  Искать в ${it.label}" } + "🔎  Искать в Яндексе"
         MaterialAlertDialogBuilder(a).setTitle("Где искать «$title»")
             .setItems(names.toTypedArray()) { _, w ->
+                if (w >= sites.size && w < sites.size + apps.size) { com.kino.app.ui.ExtApps.open(a, apps[w - sites.size], title); return@setItems }
                 val s = sites.getOrNull(w) ?: return@setItems yandex()
                 com.kino.app.data.SiteSearch.remember(a, s.host)
                 a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", s.home).putExtra("search", title))
@@ -272,7 +278,8 @@ object HomeActions {
             "search" -> searchDialog(a)
             "youtube" -> a.startActivity(Intent(a, com.kino.app.ui.YouTubeActivity::class.java))
             "catalog" -> a.startActivity(if (tv) Intent(a, com.kino.app.ui.tv.TvGridActivity::class.java) else Intent(a, com.kino.app.ui.MainActivity::class.java).putExtra("tab", "home"))
-            else -> a.startActivity(Intent(a, com.kino.app.ui.MainActivity::class.java).putExtra("tab", id))
+            else -> if (id.startsWith("ext:")) com.kino.app.ui.ExtApps.installed(a).firstOrNull { it.pkg == id.removePrefix("ext:") }?.let { com.kino.app.ui.ExtApps.open(a, it, "") }
+                else a.startActivity(Intent(a, com.kino.app.ui.MainActivity::class.java).putExtra("tab", id))
         }
     }
 
