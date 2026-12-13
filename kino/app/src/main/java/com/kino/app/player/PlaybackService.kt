@@ -216,14 +216,18 @@ class PlaybackService : Service() {
         items.clear(); items += list
         index = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         this.referer = referer; this.titleId = titleId; this.sourceId = sourceId
+        freshItem = true
         playCurrent(startAtMs)
     }
 
 
     fun playIndex(i: Int) {
         if (i !in items.indices) return
-        savePos(); index = i; playCurrent()
+        savePos(); index = i; freshItem = true; playCurrent()
     }
+
+    /** Ролик включают «с нуля» (открыли, следующий в списке) — только тогда музыку начинаем сначала; восстановление после сбоя — с того же места. */
+    private var freshItem = false
 
     fun next() = playIndex(index + 1)
 
@@ -298,6 +302,7 @@ class PlaybackService : Service() {
     fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
         val it = current() ?: return
         ext?.pause()   // следующий ролик пробует наш плеер; плеер YouTube (если был) — на паузу
+        val fresh = freshItem; freshItem = false
         var start = if (startAtMs >= 0) startAtMs else resumePos(it)
         resumeAsk = if (startAtMs < 0 && start > 0) start else 0L
         if (!keepQuality) musicNow = false
@@ -338,7 +343,7 @@ class PlaybackService : Service() {
                         // музыка — всегда с начала (кроме ссылки с отметкой времени «&t=») и без «Продолжить с…»
                         if (YouTube.isYoutube(it.uri) && YouTube.isMusic(it.uri)) {
                             musicNow = true
-                            if (!keepQuality && !Regex("[?&#](t|start)=\\d").containsMatchIn(it.uri)) { start = 0L; resumeAsk = 0L }
+                            if (fresh && !Regex("[?&#](t|start)=\\d").containsMatchIn(it.uri)) { start = 0L; resumeAsk = 0L }
                         }
                         startMedia(it, start)
                         if (qualityMode() == "ask" && q.count { v -> v.url != null || v.maxHeight > 0 } > 1) listener?.onAskQuality()
@@ -787,7 +792,7 @@ class PlaybackService : Service() {
                 // YouTube без автоперехода: не листаем очередь сами — показываем «Дальше», выбор за вами (очередь — играет)
                 val ytStop = current()?.uri?.let { u -> YouTube.isYoutube(u) } == true && !prefs().getBoolean("yt_autoplay", true) && !hasQueued()
                 if (ytStop) handler.post { listener?.onYoutubeEnded() ?: close() }
-                else if (index < items.lastIndex) handler.post { index++; playCurrent() }
+                else if (index < items.lastIndex) handler.post { index++; freshItem = true; playCurrent() }
                 else handler.post {
                     when {
                         listener == null -> close()
