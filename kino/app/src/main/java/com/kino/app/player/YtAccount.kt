@@ -16,6 +16,80 @@ object YtAccount {
     private const val ORIGIN = "https://www.youtube.com"
     private const val CLIENT_VERSION = "2.20251201.01.00"
 
+    // ---------- выбор аккаунта (несколько аккаунтов Google / каналы бренда) ----------
+
+    /** Какой из вошедших аккаунтов Google (authuser) и какой канал бренда (pageId) сейчас выбран. */
+    @Volatile var authUser = "0"; private set
+    @Volatile var pageId: String? = null; private set
+    private var prefs: android.content.SharedPreferences? = null
+
+    fun init(ctx: android.content.Context) {
+        val p = ctx.getSharedPreferences("yt_acc", android.content.Context.MODE_PRIVATE); prefs = p
+        authUser = p.getString("authuser", "0") ?: "0"; pageId = p.getString("pageid", null)
+    }
+
+    private fun setActive(u: String, page: String?) {
+        authUser = u; pageId = page
+        prefs?.edit()?.putString("authuser", u)?.putString("pageid", page)?.apply()
+    }
+
+    /** Аккаунт в списке «Сменить аккаунт». [signin] — адрес, по которому youtube.com сам переключает аккаунт. */
+    class Acc(val name: String, val handle: String, val photo: String?, val selected: Boolean,
+              val group: String, val authUser: String, val pageId: String?, val signin: String?)
+
+    /** Все аккаунты и каналы, в которые вы вошли (как список «Сменить аккаунт» в YouTube). */
+    fun accounts(): List<Acc> {
+        val r = runCatching { call("account/accounts_list", JSONObject()
+            .put("requestType", "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER").put("callCircumstance", "SWITCHING_USERS_FULL")) }
+            .getOrElse { call("account/accounts_list", JSONObject()) }
+        val out = ArrayList<Acc>()
+        fun items(o: Any?, group: String) = walk(o) { ik, a ->
+            if (ik != "accountItem" && ik != "accountItemRenderer") return@walk
+            val tokens = a.optJSONObject("serviceEndpoint")?.optJSONObject("selectActiveIdentityEndpoint")?.optJSONArray("supportedTokens")
+            var signin: String? = null; var page: String? = null
+            if (tokens != null) for (i in 0 until tokens.length()) {
+                val t = tokens.optJSONObject(i) ?: continue
+                t.optJSONObject("accountSigninToken")?.optString("signinUrl")?.takeIf { it.isNotBlank() }?.let { signin = it }
+                t.optJSONObject("pageIdToken")?.optString("pageId")?.takeIf { it.isNotBlank() }?.let { page = it }
+            }
+            val full = signin?.let { if (it.startsWith("/")) ORIGIN + it else it }
+            val q = full?.let { android.net.Uri.parse(it) }
+            val u = q?.getQueryParameter("authuser") ?: authUser
+            page = page ?: q?.getQueryParameter("pageid")
+            val name = text(a.optJSONObject("accountName"))
+            if (name.isNotBlank() && out.none { it.name == name && it.authUser == u && it.pageId == page })
+                out += Acc(name, text(a.optJSONObject("channelHandle")).ifBlank { text(a.optJSONObject("accountByline")) },
+                    a.optJSONObject("accountPhoto")?.let { thumb(it) }?.let { fix(it) }, a.optBoolean("isSelected"), group, u, page, full)
+        }
+        // разделы — по аккаунту Google (в заголовке почта), в каждом — его каналы
+        walk(r) { k, sec ->
+            if (k != "accountItemSectionRenderer") return@walk
+            var group = ""
+            walk(sec.optJSONObject("header")) { _, h -> if (group.isBlank()) group = text(h.optJSONObject("title")).ifBlank { text(h.optJSONObject("email")) } }
+            items(sec.opt("contents"), group)
+        }
+        if (out.isEmpty()) items(r, "")
+        return out
+    }
+
+    /** Выбрать аккаунт: дальше все запросы идут от его имени. */
+    fun select(a: Acc) = setActive(a.authUser, a.pageId)
+
+    /** Выйти из YouTube в Kino: стираем вход сайта (и Google — иначе он тут же вернёт тот же аккаунт). */
+    fun signOut() {
+        setActive("0", null)
+        val cm = CookieManager.getInstance()
+        for (site in listOf(ORIGIN, "https://m.youtube.com", "https://accounts.google.com", "https://www.google.com", "https://google.com", "https://accounts.youtube.com")) {
+            val host = android.net.Uri.parse(site).host ?: continue
+            val root = "." + host.split('.').takeLast(2).joinToString(".")
+            cm.getCookie(site).orEmpty().split(';').map { it.trim().substringBefore('=') }.filter { it.isNotBlank() }.forEach { n ->
+                if (n.startsWith("__Host-")) cm.setCookie(site, "$n=; Max-Age=0; Path=/; Secure")
+                else { cm.setCookie(site, "$n=; Max-Age=0; Path=/"); cm.setCookie(site, "$n=; Max-Age=0; Path=/; Domain=$root"); cm.setCookie(site, "$n=; Max-Age=0; Path=/; Domain=$host") }
+            }
+        }
+        cm.flush()
+    }
+
     internal fun cookies(): String = runCatching { CookieManager.getInstance().getCookie(ORIGIN) }.getOrNull().orEmpty()
 
     private fun cookie(name: String): String? =
@@ -115,7 +189,8 @@ object YtAccount {
         if (a != null) { c.setRequestProperty("Authorization", a); c.setRequestProperty("Cookie", cookies()) }
         c.setRequestProperty("Origin", ORIGIN)
         c.setRequestProperty("X-Origin", ORIGIN)
-        c.setRequestProperty("X-Goog-AuthUser", "0")
+        c.setRequestProperty("X-Goog-AuthUser", if (a != null) authUser else "0")
+        if (a != null) pageId?.let { c.setRequestProperty("X-Goog-PageId", it) }
         c.setRequestProperty("X-Youtube-Client-Name", "1")
         c.setRequestProperty("X-Youtube-Client-Version", CLIENT_VERSION)
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")

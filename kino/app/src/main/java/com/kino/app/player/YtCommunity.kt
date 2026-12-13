@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 object YtCommunity {
     @Volatile private var cache: List<YtAccount.Post> = emptyList()
     @Volatile private var at = 0L
+    fun reset() { cache = emptyList(); at = 0L }
     /** каналы ролика из рекомендаций — источник «похожих» записей */
     @Volatile var recChannels: List<YouTube.Chan> = emptyList()
 

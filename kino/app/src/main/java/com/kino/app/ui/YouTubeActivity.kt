@@ -457,6 +457,7 @@ class YouTubeActivity : AppCompatActivity() {
                 n.startsWith("act:") -> action(n.removePrefix("act:"))
                 else -> { channel = null; query = null; show(Tab.HOME) }
             } }
+        if (!vk && YtAccountSheet.consume()) { accountChanged(); return }
         if (vk) {   // вернулись со входа в ВК — показать раздел заново
             if (vkWasIn != Vk.signedIn()) { vkWasIn = Vk.signedIn(); if (channel == null && query == null) show(tab, fresh = true) }
             return
@@ -489,6 +490,7 @@ class YouTubeActivity : AppCompatActivity() {
     }
 
     private fun accountMenu() {
+        if (!vk) { YtAccountSheet.show(this) { accountChanged() }; return }
         if (signedIn) {
             MaterialAlertDialogBuilder(this).setTitle("Аккаунт YouTube")
                 .setMessage("Вы вошли на youtube.com во встроенном браузере Kino. Отсюда берутся рекомендации на «Главной» и подписки; подписка в Kino оформляется и на YouTube.")
@@ -503,6 +505,15 @@ class YouTubeActivity : AppCompatActivity() {
         }
     }
 
+    /** Сменили / добавили аккаунт или вышли — всё, что было от прежнего, загрузить заново. */
+    private fun accountChanged() {
+        syncedAccount = false; saved.clear(); avatars = null
+        signedIn = runCatching { YtAccount.signedIn() }.getOrDefault(false); renderAccount()
+        channel = null; query = null; homeChip = null
+        show(Tab.HOME, fresh = true)
+        onResume()
+    }
+
     private var gearBtn: View? = null
 
     /** ⚙ Настройки YouTube — всё в одном месте (из общих настроек Kino сюда переехало). */
@@ -512,7 +523,7 @@ class YouTubeActivity : AppCompatActivity() {
         fun on(k: String, d: Boolean = true) = sp.getBoolean(k, d)
         fun flip(k: String, d: Boolean = true) { sp.edit().putBoolean(k, !on(k, d)).apply(); ytSettings() }
         val items = ArrayList<YtSheet.Item>()
-        items += YtSheet.Item(R.drawable.ic_key, "Аккаунт YouTube", if (signedIn) "Вход выполнен" else "Войти") { accountMenu() }
+        items += YtSheet.Item(R.drawable.ic_key, if (signedIn) "Сменить аккаунт" else "Войти в аккаунт", if (signedIn) "Вход выполнен" else null) { accountMenu() }
         if (tv) items += YtSheet.Item(R.drawable.ic_layers, "Роликов в ряд", "${tvCols()}") {
             val v = listOf(3, 4, 5, 6)
             YtSheet.choice(this, "Роликов в ряд", v.map { "$it в ряд" }, v.indexOf(tvCols())) { w -> setCols(v[w]) }
