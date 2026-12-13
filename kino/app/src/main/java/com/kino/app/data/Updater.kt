@@ -251,8 +251,8 @@ object Updater {
             }
         } else File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Kino")
             .listFiles()?.filter { stale(it.name) }?.forEach { it.delete() }
-        // и скачанное внутри Kino, если оно уже поставлено
-        File(c.cacheDir, "updates").listFiles()?.filter { stale(it.name) }?.forEach { it.delete() }
+        // и скачанное внутри Kino, если оно уже поставлено (только при запуске: при скачивании тут лежит новое — его не трогать)
+        if (keepNewer) File(c.cacheDir, "updates").listFiles()?.filter { stale(it.name) }?.forEach { it.delete() }
     }
 
     /** -1, 0, 1 — сравнение «4.43» и «4.44». */
