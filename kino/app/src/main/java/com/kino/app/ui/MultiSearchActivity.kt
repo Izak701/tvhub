@@ -123,7 +123,7 @@ class MultiSearchActivity : AppCompatActivity() {
                 if (my != gen) return@harvest
                 running--; left--
                 show(s, q, items)
-                status.text = if (left > 0) "Ищу… осталось ${left}" else if (found == 0) "Ничего не нашлось" else "Готово"
+                status.text = if (left > 0) "Ищу… осталось ${left}" else if (found == 0) "На сайтах ничего не нашлось" else "Нашлось: $found"
                 pump(q, my)
             }
         }

@@ -40,6 +40,17 @@ sleep 2; adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
 # сайт «где смотрели»: история с этой страницей
 adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/ep1.mp4?tok=start' --esal names 'Тестовый сериал · Серия 1' --ei index 0 --es referer 'http://10.0.2.2:8000/series.html' --el startAt 0"
 sleep 10; adb shell am force-stop $PKG
+# закреплённый сайт (как плитка на главной)
+cat > /tmp/settings.xml <<'X'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="ui_mode">phone</string>
+    <boolean name="ui_mode_chosen" value="true" />
+    <string name="sites">[{&quot;name&quot;:&quot;Тест-сайт&quot;,&quot;url&quot;:&quot;http://10.0.2.2:8000/&quot;,&quot;web&quot;:true,&quot;t&quot;:1}]</string>
+</map>
+X
+adb push /tmp/settings.xml /data/local/tmp/settings.xml >/dev/null
+adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
 adb logcat -c
 adb shell "am start -n $PKG/.ui.MultiSearchActivity --es q 'Тестовый сериал'"
 shot s01_search 20
