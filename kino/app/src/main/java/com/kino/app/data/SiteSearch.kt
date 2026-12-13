@@ -26,7 +26,7 @@ object SiteSearch {
             if (!r.page.startsWith("http")) return@forEach
             val h = host(r.page); if (h.isBlank() || skip.containsMatchIn(h + ".")) return@forEach
             val u = Uri.parse(r.page)
-            val home = "${u.scheme}://${u.host}/"
+            val home = "${u.scheme}://${u.encodedAuthority}/"
             counts[h] = home to ((counts[h]?.second ?: 0) + 1)
         }
         val named = Sites.all(ctx).filter { it.web }.associateBy { host(it.url) }
