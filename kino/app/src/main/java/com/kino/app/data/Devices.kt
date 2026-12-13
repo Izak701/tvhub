@@ -75,6 +75,12 @@ object Devices {
         val before = o.toString()
         // главное вышло из аккаунта и передало роль этому устройству (ключ у нас уже есть)
         if (o.optString("main") == Sync.id && !Sync.isMain()) Sync.setMain(true)
+        // главным стало другое устройство (восстановление через GitHub) — это теперь дополнительное
+        val other = o.optString("main")
+        if (Sync.isMain() && other.isNotBlank() && other != Sync.id && find(o, other)?.optString("role") == "main") {
+            Sync.setMain(false)
+            app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("main_name", find(o, other)?.optString("name").orEmpty()).apply()
+        }
         val me = find(o, Sync.id)
         if (me?.optString("role") == "removed") { remove(o, Sync.id); return o.toString() to true }
         val e = upsert(o, Sync.id)
@@ -136,6 +142,18 @@ object Devices {
     internal fun takeOver(o: JSONObject): String {
         val a = o.optJSONArray("devices") ?: JSONArray().also { o.put("devices", it) }
         for (i in 0 until a.length()) a.optJSONObject(i)?.let { if (it.optString("id") != Sync.id) it.put("role", "removed") }
+        val me = upsert(o, Sync.id).put("name", Sync.name()).put("model", model()).put("role", "main").put("seen", System.currentTimeMillis())
+        me.remove("pub"); me.remove("box"); me.remove("epub")
+        o.put("main", Sync.id)
+        cancelLocal()
+        prefs().edit().putString("list", o.toString()).apply()
+        return o.toString()
+    }
+
+    /** Восстановление паролем: это устройство — главное; прежнее главное (с тем же ключом) станет дополнительным. */
+    internal fun recoverAsMain(o: JSONObject): String {
+        val old = o.optString("main")
+        if (old.isNotBlank() && old != Sync.id) find(o, old)?.put("role", "extra")
         val me = upsert(o, Sync.id).put("name", Sync.name()).put("model", model()).put("role", "main").put("seen", System.currentTimeMillis())
         me.remove("pub"); me.remove("box"); me.remove("epub")
         o.put("main", Sync.id)

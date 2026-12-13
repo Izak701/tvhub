@@ -60,20 +60,35 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
     private val cGray = Color.parseColor("#6E6E78")
     private val cDev = Color.parseColor("#7C4DFF")
 
-    private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/gzip")) { uri ->
         uri ?: return@registerForActivityResult
-        runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(Repo.exportJson().toByteArray()) } }
-            .onSuccess { say("Копия сохранена") }.onFailure { say("Ошибка: ${it.message}") }
+        Thread {
+            val r = runCatching { val d = com.kino.app.data.Backup.build(); ctx.contentResolver.openOutputStream(uri)!!.use { it.write(d) } }
+            activity?.runOnUiThread { if (r.isSuccess) say("Копия сохранена") else say("Ошибка: ${r.exceptionOrNull()?.message}") }
+        }.start()
     }
 
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
-        val text = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+        val text = runCatching { com.kino.app.data.Backup.text(ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }) }
             .getOrElse { say("Не удалось прочитать файл"); return@registerForActivityResult }
         restoreFrom(text)
     }
 
     private fun restoreFrom(text: String) {
+        val B = com.kino.app.data.Backup
+        if (B.isFull(text)) {
+            // новый формат: вся история, прогресс, каталог, сайты, настройки — сливаются с текущими, ничего не удаляется
+            MaterialAlertDialogBuilder(ctx).setTitle("Восстановить из копии?")
+                .setMessage("История, прогресс, каталог, избранное, сайты и настройки добавятся к текущим. Входы в аккаунты в копии не хранятся.")
+                .setNegativeButton("Отмена", null).setPositiveButton("Восстановить") { _, _ ->
+                    Thread {
+                        val r = runCatching { B.restoreFull(text) }
+                        activity?.runOnUiThread { if (r.isSuccess) { say("Восстановлено"); if (isAdded) build() } else say("Неверный формат файла") }
+                    }.start()
+                }.show()
+            return
+        }
         MaterialAlertDialogBuilder(ctx).setTitle("Восстановить")
             .setItems(arrayOf("Добавить к текущему каталогу", "Заменить всё")) { _, w ->
                 runCatching { Repo.importJson(text, merge = w == 0) }
@@ -82,73 +97,106 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             }.show()
     }
 
+    /** «Синхронизировать сейчас» — окно со шкалой в процентах. */
+    private fun syncWithProgress() {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val bar = com.google.android.material.progressindicator.LinearProgressIndicator(ctx).apply { max = 100; isIndeterminate = false; trackCornerRadius = pad / 4 }
+        val pct = android.widget.TextView(ctx).apply { textSize = 28f; text = "0%" }
+        val what = android.widget.TextView(ctx).apply { textSize = 14f; text = "Подготовка…"; setPadding(0, pad / 3, 0, pad / 2) }
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0); addView(pct); addView(what); addView(bar, LinearLayout.LayoutParams(-1, -2)) }
+        val d = MaterialAlertDialogBuilder(ctx).setTitle("Синхронизация").setView(box).setNegativeButton("Скрыть", null).show()
+        val okBtn = d.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)
+        var shown = 0
+        Thread {
+            val (done, err) = com.kino.app.data.Sync.syncNow { p, t ->
+                activity?.runOnUiThread {
+                    val v = p.coerceIn(0, 100).coerceAtLeast(shown); shown = v   // шкала только вперёд
+                    bar.setProgressCompat(v, true); pct.text = "$v%"; what.text = t
+                }
+            }
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                bar.setProgressCompat(100, true); pct.text = "100%"
+                what.text = buildString {
+                    append(if (err == null) "Готово" else "Готово с ошибкой: $err")
+                    if (done.isNotEmpty()) append("\nПо Wi‑Fi: " + done.distinct().joinToString(", "))
+                }
+                okBtn?.text = "Закрыть"
+                build()
+            }
+        }.start()
+    }
+
+    /** Пароль восстановления: ключ шифрования ляжет в Gist под этим паролем. */
+    private fun setRecoveryPass() {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        fun field(h: String) = android.widget.EditText(ctx).apply { hint = h; setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        val p1 = field("Пароль (не короче 8 символов)"); val p2 = field("Ещё раз")
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 3, pad, 0); addView(p1); addView(p2) }
+        MaterialAlertDialogBuilder(ctx).setTitle("Пароль восстановления")
+            .setMessage("Если это устройство сбросят или потеряют: на новом войдите в GitHub и введите этот пароль — вернутся история, каталог и настройки.\n\n" +
+                "⚠️ Пароль нигде не хранится — забудете, восстановить не получится. Без пароля данные не прочитать даже с вашим токеном GitHub.")
+            .setView(box).setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val a = p1.text.toString(); val b = p2.text.toString()
+                when {
+                    a.length < 8 -> say("Пароль слишком короткий — нужно не меньше 8 символов")
+                    a != b -> say("Пароли не совпадают")
+                    else -> Thread {
+                        val r = runCatching { com.kino.app.data.Cloud.setRecovery(a) }
+                        activity?.runOnUiThread { say(if (r.isSuccess) "Пароль восстановления сохранён" else "Ошибка: ${r.exceptionOrNull()?.message}"); if (isAdded) build() }
+                    }.start()
+                }
+            }.show()
+    }
+
     // ---------- резервная копия: на ТВ/проекторах часто нет окна выбора файла — тогда папка «Загрузки/Kino» ----------
 
     private fun exportBackup() {
-        try { exportLauncher.launch("kino-backup.json") } catch (_: android.content.ActivityNotFoundException) { exportToDownloads() }
+        val name = com.kino.app.data.Backup.fileName()
+        try { exportLauncher.launch(name) } catch (_: android.content.ActivityNotFoundException) { exportToDownloads(name) }
     }
 
     private fun importBackup() {
-        try { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+        try { importLauncher.launch(arrayOf("application/gzip", "application/x-gzip", "application/json", "text/plain", "application/octet-stream")) }
         catch (_: android.content.ActivityNotFoundException) { importFromDownloads() }
     }
 
-    private fun exportToDownloads() {
-        val name = "kino-backup-" + java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date()) + ".json"
-        val data = runCatching { Repo.exportJson().toByteArray() }.getOrElse { say("Ошибка: ${it.message}"); return }
-        val where = runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= 29) {
-                val v = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
-                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/json")
-                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Kino")
-                }
-                val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
-                ctx.contentResolver.openOutputStream(uri)!!.use { it.write(data) }
-                "Загрузки/Kino/$name"
-            } else {
-                val dir = File(ctx.getExternalFilesDir(null), "backup").apply { mkdirs() }
-                File(dir, name).writeBytes(data); File(dir, name).path
+    private fun exportToDownloads(name: String) {
+        val B = com.kino.app.data.Backup
+        Thread {
+            val r = runCatching { val d = B.build(); B.saveToDownloads(ctx, d, name) to d }
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                val (where, data) = r.getOrElse { say("Не удалось сохранить: ${it.message}"); return@runOnUiThread }
+                // копия для «Отправить» (через «Передачу», Telegram и т. п.)
+                val share = runCatching { File(ctx.cacheDir, "backup").apply { mkdirs(); listFiles()?.forEach { it.delete() } }.let { File(it, name).apply { writeBytes(data) } } }.getOrNull()
+                val send = share?.let { f ->
+                    Intent(Intent.ACTION_SEND).setType("application/gzip")
+                        .putExtra(Intent.EXTRA_STREAM, androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f))
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }?.takeIf { it.resolveActivity(ctx.packageManager) != null }
+                MaterialAlertDialogBuilder(ctx).setTitle("Копия сохранена").setMessage(where)
+                    .setPositiveButton("ОК", null)
+                    .apply { if (send != null) setNeutralButton("Отправить") { _, _ -> runCatching { startActivity(Intent.createChooser(send, "Отправить копию")) } } }
+                    .show()
             }
-        }.getOrElse { say("Не удалось сохранить: ${it.message}"); return }
-        // копия для «Отправить» (через «Передачу», Telegram и т. п.)
-        val share = runCatching { File(ctx.cacheDir, "backup").apply { mkdirs(); listFiles()?.forEach { it.delete() } }.let { File(it, name).apply { writeBytes(data) } } }.getOrNull()
-        val send = share?.let { f ->
-            Intent(Intent.ACTION_SEND).setType("application/json")
-                .putExtra(Intent.EXTRA_STREAM, androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f))
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }?.takeIf { it.resolveActivity(ctx.packageManager) != null }
-        MaterialAlertDialogBuilder(ctx).setTitle("Копия сохранена").setMessage(where)
-            .setPositiveButton("ОК", null)
-            .apply { if (send != null) setNeutralButton("Отправить") { _, _ -> runCatching { startActivity(Intent.createChooser(send, "Отправить копию")) } } }
-            .show()
+        }.start()
     }
 
     private fun importFromDownloads() {
-        val found = ArrayList<Pair<String, () -> String>>()
-        runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= 29) {
-                val col = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                ctx.contentResolver.query(col, arrayOf(android.provider.MediaStore.Downloads._ID, android.provider.MediaStore.Downloads.DISPLAY_NAME),
-                    "${android.provider.MediaStore.Downloads.DISPLAY_NAME} LIKE ?", arrayOf("kino-backup%"),
-                    "${android.provider.MediaStore.Downloads.DATE_ADDED} DESC")?.use { c ->
-                    while (c.moveToNext()) {
-                        val uri = android.content.ContentUris.withAppendedId(col, c.getLong(0))
-                        found += c.getString(1) to { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
-                    }
-                }
-            } else File(ctx.getExternalFilesDir(null), "backup").listFiles()?.sortedByDescending { it.lastModified() }
-                ?.forEach { f -> found += f.name to { f.readText() } }
-        }
+        val B = com.kino.app.data.Backup
+        val found = B.list(ctx)
         if (found.isEmpty()) {
             MaterialAlertDialogBuilder(ctx).setTitle("Копий не найдено")
-                .setMessage("На этом устройстве нет окна выбора файла. Kino ищет копии «kino-backup…» в папке «Загрузки/Kino», сделанные здесь же.")
+                .setMessage("Kino ищет копии «kino-…» в папке «Загрузки/Kino», сделанные на этом устройстве.")
                 .setPositiveButton("ОК", null).show()
             return
         }
         MaterialAlertDialogBuilder(ctx).setTitle("Какую копию восстановить?")
-            .setItems(found.map { it.first }.toTypedArray()) { _, w ->
-                runCatching { found[w].second() }.onSuccess { restoreFrom(it) }.onFailure { say("Не удалось прочитать файл") }
+            .setItems(found.map { it.name + "  ·  " + com.kino.app.ui.Ago.ru(it.at) }.toTypedArray()) { _, w ->
+                runCatching { B.text(found[w].read()) }.onSuccess { restoreFrom(it) }.onFailure { say("Не удалось прочитать файл") }
             }.show()
     }
 
@@ -377,6 +425,9 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                         "Нужно для обмена через интернет").view.setOnClickListener { cloudLogin() }
                     row(this, R.drawable.ic_tv, cBlue, "Добавить устройство (ТВ, проектор)",
                         "Выберите его — на его экране появится PIN").view.setOnClickListener { pairSend() }
+                    if (C.signedIn()) row(this, R.drawable.ic_key, if (C.recoveryKnown()) cGreen else cRed, "Пароль восстановления",
+                        if (C.recoveryKnown()) "Задан · после сброса данные вернутся по входу в GitHub и паролю"
+                        else "Не задан — без него при сбросе этого устройства данные не вернуть").view.setOnClickListener { setRecoveryPass() }
                 }
                 extra -> row(this, R.drawable.ic_shield, cGreen,
                     "Подключено к «${S.mainName().ifBlank { "главному устройству" }}»",
@@ -396,18 +447,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                     if (main) " · подтвердить и отключить" else "").view.setOnClickListener { DevicesUi.show(requireActivity()) { activity?.runOnUiThread { if (isAdded) build() } } }
             if (main || extra) {
                 val sr = row(this, R.drawable.ic_refresh, cBlue, "Синхронизировать сейчас", "Через интернет и по Wi‑Fi")
-                sr.view.setOnClickListener {
-                    sr.sub.text = "Синхронизация…"
-                    Thread {
-                        val res = runCatching { if (C.signedIn()) C.sync(); Unit }
-                        val lan = runCatching { S.syncAll() + (if (S.isMain()) S.pushFull() else emptyList()) }.getOrDefault(emptyList())
-                        activity?.runOnUiThread {
-                            if (!isAdded) return@runOnUiThread
-                            if (res.isFailure) sr.sub.text = "Ошибка: " + C.lastError().ifBlank { res.exceptionOrNull()?.message.orEmpty() }
-                            else { say("Готово" + if (lan.isNotEmpty()) " · по Wi‑Fi: " + lan.distinct().joinToString(", ") else ""); build() }
-                        }
-                    }.start()
-                }
+                sr.view.setOnClickListener { syncWithProgress() }
             }
             row(this, R.drawable.ic_edit, cBlue, "Имя устройства", S.name()).view.setOnClickListener {
                 input("Имя устройства", "Например: Проектор", S.name()) { v -> prefs.edit().putString("sync_name", v.trim()).apply(); build() }
@@ -417,7 +457,9 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             switchRow(this, R.drawable.ic_play, cBlue, "Работать в фоне",
                 "Ждать видео с телефона: «Продолжить на другом устройстве» сразу включит его здесь. Запускается вместе с устройством и лаунчером",
                 com.kino.app.data.Background.enabled(ctx)) { com.kino.app.data.Background.setEnabled(ctx, it) }
-            row(this, R.drawable.ic_upload, cBlue, "Резервная копия в файл", "Каталог, закладки и прогресс")
+            row(this, R.drawable.ic_upload, cBlue, "Резервная копия в файл",
+                "Вся история, прогресс, каталог, сайты, настройки · сжато · авто раз в день" +
+                    com.kino.app.data.Backup.lastAuto(ctx).takeIf { it > 0 }?.let { " (последняя " + com.kino.app.ui.Ago.ru(it) + ")" }.orEmpty())
                 .view.setOnClickListener { exportBackup() }
             row(this, R.drawable.ic_download, cBlue, "Восстановить из файла", null)
                 .view.setOnClickListener { importBackup() }

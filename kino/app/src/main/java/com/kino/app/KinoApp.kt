@@ -18,6 +18,10 @@ class KinoApp : Application() {
         com.kino.app.data.Devices.init(this)
         com.kino.app.ui.DevicesUi.install()
         com.kino.app.data.Sync.init(this)
+        // авто-копия в «Загрузки/Kino» раз в сутки (после загрузки данных, не мешая запуску)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            Thread { runCatching { com.kino.app.data.Backup.autoIfDue(this) } }.apply { priority = Thread.MIN_PRIORITY }.start()
+        }, 20_000)
         com.kino.app.ui.MiniPlayer.init(this)
         com.kino.app.data.AutoUpdate.init(this)   // автообновление по расписанию (если включено)
         // автотесты: вход тестового аккаунта YouTube подкладывается файлом (только отладочная сборка)

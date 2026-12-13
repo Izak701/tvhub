@@ -38,7 +38,8 @@ object Cloud {
             // в аккаунте уже есть главное устройство — это становится дополнительным: ждём подтверждения кодом
             val g = JSONObject(req("GET", "/gists/$gid", null))
             val o = Devices.read { fileText(g, it) }
-            if (Devices.hasOtherMain(o, g.optJSONObject("files")?.has(STATE_ENC) == true)) {
+            // есть главное — или есть пароль восстановления (главное потеряно): ждём, можно восстановить паролем
+            if (Devices.hasOtherMain(o, g.optJSONObject("files")?.has(STATE_ENC) == true) || g.optJSONObject("files")?.has(RECOVERY) == true) {
                 val (_, txt) = Devices.request(o)
                 writeFile(Devices.FILE, txt)
                 prefs().edit().putString("error", "Ждёт подтверждения на главном устройстве").apply()
@@ -60,13 +61,51 @@ object Cloud {
      * (переименовываем в «old-…»). Остальные устройства отключаются: подключить их заново кодом с этого.
      * Вызывать не из главного потока.
      */
+    private const val RECOVERY = "kino-recovery.enc"
+
+    /** Задан ли пароль восстановления (есть ли файл в Gist). Не из главного потока. */
+    fun hasRecovery(): Boolean = runCatching {
+        JSONObject(req("GET", "/gists/${findOrCreateGist()}", null)).optJSONObject("files")?.has(RECOVERY) == true
+    }.getOrDefault(false).also { prefs().edit().putBoolean("recovery", it).apply() }
+
+    fun recoveryKnown() = prefs().getBoolean("recovery", false)
+
+    /** Главное: положить в Gist ключ под паролем восстановления. Не из главного потока. */
+    fun setRecovery(pass: String) {
+        val txt = Vault.sealRecovery(app, pass)
+        findOrCreateGist(); writeFile(RECOVERY, txt)
+        prefs().edit().putBoolean("recovery", true).apply()
+    }
+
+    /**
+     * Новое устройство: вход в GitHub + пароль восстановления → ключ, все данные и роль главного
+     * (прежнее главное, если живо, само станет дополнительным). @return false — неверный пароль. Не из главного потока.
+     */
+    fun recover(pass: String): Boolean {
+        val gid = findOrCreateGist()
+        val g = JSONObject(req("GET", "/gists/$gid", null))
+        val rec = fileText(g, RECOVERY) ?: error("Пароль восстановления не задан")
+        val key = Vault.openRecovery(rec, pass) ?: return false
+        Vault.importKey(app, key)
+        // сначала забрать всё с главного (каталог, настройки), потом становиться главным — иначе пустое устройство затрёт копию
+        fileText(g, FULL_ENC)?.let { enc -> Vault.open(app, enc)?.let { t -> Sync.onMain { Sync.applyFull(JSONObject(t)) } } }
+        fileText(g, STATE_ENC)?.let { enc -> Vault.open(app, enc)?.let { t -> runCatching { Sync.onMain { Sync.merge(JSONObject(t)) } } } }
+        val o = Devices.recoverAsMain(Devices.read { fileText(g, it) })
+        writeFile(Devices.FILE, o)
+        Sync.setMain(true)
+        prefs().edit().remove("error").putBoolean("recovery", true).apply()
+        runCatching { sync() }
+        Sync.onMain { Sync.onChanged?.invoke() }
+        return true
+    }
+
     fun takeOverMain() {
         val gid = findOrCreateGist()
         val g = JSONObject(req("GET", "/gists/$gid", null))
         val names = g.optJSONObject("files")?.keys()?.asSequence()?.toList().orEmpty()
         val stamp = java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date())
         val files = JSONObject()
-        for (n in listOf(STATE_ENC, FULL_ENC)) if (n in names) files.put(n, JSONObject().put("filename", "old-$stamp-$n"))
+        for (n in listOf(STATE_ENC, FULL_ENC, RECOVERY)) if (n in names) files.put(n, JSONObject().put("filename", "old-$stamp-$n"))
         val o = Devices.takeOver(Devices.read { fileText(g, it) })
         files.put(Devices.FILE, JSONObject().put("content", o))
         req("PATCH", "/gists/$gid", JSONObject().put("files", files).toString())
