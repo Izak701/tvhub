@@ -57,8 +57,16 @@ object YtAccount {
         val r = call("browse", if (cont == null) JSONObject().put("browseId", "FEwhat_to_watch") else JSONObject().put("continuation", cont))
         // записи сообщества, которые YouTube сам кладёт на «Главную»
         runCatching { postsOf(r) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { homePosts = (it + homePosts).distinctBy { p -> p.channelUrl + p.text.take(60) }.take(40) }
+        // чипы тем «Главной» (как в YouTube: «Все», «Музыка», «Игры»…) и полка Shorts
+        if (cont == null) runCatching { YtChannel.chips(r) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { homeChips = it }
+        homeShorts = runCatching { shortsOf(r) }.getOrDefault(emptyList())
         return Page(videos(r), token(r))
     }
+
+    @Volatile var homeChips: List<YtChannel.Chip> = emptyList()
+    /** Shorts из последней загруженной страницы «Главной» / «Подписок» */
+    @Volatile var homeShorts: List<YouTube.Vid> = emptyList()
+    @Volatile var subsShorts: List<YouTube.Vid> = emptyList()
 
     @Volatile var homePosts: List<Post> = emptyList()
 
@@ -100,7 +108,11 @@ object YtAccount {
     fun home(): List<YouTube.Vid> = homePage(null).items
 
     /** Новое в подписках прямо с YouTube. */
-    fun subsFeed(): List<YouTube.Vid> = videos(call("browse", JSONObject().put("browseId", "FEsubscriptions")))
+    fun subsFeed(): List<YouTube.Vid> {
+        val r = call("browse", JSONObject().put("browseId", "FEsubscriptions"))
+        subsShorts = runCatching { shortsOf(r) }.getOrDefault(emptyList())
+        return videos(r)
+    }
 
     /** Список каналов, на которые вы подписаны в аккаунте. */
     fun channels(): List<YouTube.Chan> {
