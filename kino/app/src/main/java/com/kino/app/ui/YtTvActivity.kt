@@ -104,6 +104,12 @@ class YtTvActivity : AppCompatActivity() {
     private val cardW get() = ((contentW - px(48f) - px(16f) * 4) / 4.35f).toInt()
 
     @SuppressLint("ClickableViewAccessibility")
+    /** 🏠 из браузера: на «Главную» YouTube. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("goHome", false)) { saved.clear(); stack.clear(); stack += Page.Home; show(Page.Home, focus = true) }
+    }
+
     override fun onResume() {
         super.onResume()
         if (YtAccountSheet.consume()) accountChanged()

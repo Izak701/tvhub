@@ -255,6 +255,7 @@ class WebPlayerActivity : AppCompatActivity() {
         web.webChromeClient = chrome
 
         findViewById<ImageButton>(R.id.wBack).setOnClickListener { goBack() }
+        findViewById<ImageButton>(R.id.wHome).setOnClickListener { goHome() }
         findViewById<ImageButton>(R.id.wShield).setOnClickListener { toggleBlock() }
         findViewById<ImageButton>(R.id.wDesk).setOnClickListener { toggleDesktop() }
         findViewById<ImageButton>(R.id.wFull).setOnClickListener { setFull(true) }
@@ -1028,7 +1029,27 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
         super.onDestroy()
     }
 
+    /** Откуда зашли в браузер: на какой «главный» вести кнопкой 🏠 (запомнено при открытии). */
+    private val from: String = prevScreen
+    private val fromVk: Boolean = prevVk
+
+    /** 🏠 — на главный экран раздела, из которого пришли: YouTube (ТВ/телефон), VK Видео или основная Kino. */
+    private fun goHome() {
+        val cls = when {
+            from.endsWith(".YtTvActivity") -> YtTvActivity::class.java
+            from.contains(".Yt") || from.endsWith(".YouTubeActivity") || from.endsWith(".ShortsActivity") -> YouTubeActivity::class.java
+            else -> MainActivity::class.java
+        }
+        startActivity(Intent(this, cls).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("goHome", true).apply { if (fromVk && cls == YouTubeActivity::class.java) putExtra("vk", true) })
+        finish()
+    }
+
     companion object {
+        /** Последний открытый экран Kino (не браузер) — ставит KinoApp. */
+        @Volatile var prevScreen: String = ""
+        @Volatile var prevVk: Boolean = false
+
         /** Управление видео на странице для кнопок наушников. 'none' — видео не найдено (оно в чужом iframe). */
         const val MEDIA_JS = """
 (function(){
