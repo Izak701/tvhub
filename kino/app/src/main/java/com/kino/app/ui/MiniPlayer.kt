@@ -185,7 +185,7 @@ object MiniPlayer {
         override fun run() {
             val s = svc
             if (s != null) runCatching {
-                val len = s.mp.length; if (len > 0) progV?.progress = (s.mp.time * 1000 / len).toInt()
+                val len = s.lenNow(); if (len > 0) progV?.progress = (s.vlcTime() * 1000 / len).toInt()
                 playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
             }
             // окно мини-плеера пропало (экран перестроил содержимое) — вернуть

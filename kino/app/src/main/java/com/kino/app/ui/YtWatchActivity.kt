@@ -585,8 +585,8 @@ class YtWatchActivity : AppCompatActivity() {
     private val EMBED_QUALITY = "Этот ролик идёт через плеер YouTube: качество он выбирает сам по скорости интернета — выбрать вручную YouTube не даёт"
 
     private fun isPlaying() = embed?.playing ?: (svc?.mp?.isPlaying == true)
-    private fun posMs(): Long = embed?.timeMs ?: svc?.mp?.time ?: 0L
-    private fun lenMs(): Long = embed?.lenMs ?: svc?.let { s -> s.durationMs.takeIf { it > 0 } ?: s.mp.length } ?: 0L
+    private fun posMs(): Long = embed?.timeMs ?: svc?.vlcTime() ?: 0L
+    private fun lenMs(): Long = embed?.lenMs ?: svc?.let { s -> s.durationMs.takeIf { it > 0 } ?: s.lenNow() } ?: 0L
     private fun seekToMs(ms: Long) { embed?.seekTo(ms) ?: svc?.seekTo(ms) }
 
     private fun paintPlay() {

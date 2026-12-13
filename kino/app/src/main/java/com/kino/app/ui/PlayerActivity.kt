@@ -604,7 +604,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun markIntro() {
         val k = introKey() ?: return
-        val t = svc?.mp?.time ?: return
+        val t = svc?.vlcTime() ?: return
         introPrefs().edit().putLong(k, t).apply()
         info("Запомнил: заставка кончается на ${fmt(t)}.\nВ следующих сериях появится «Пропустить заставку»")
         drawSegments()
@@ -698,7 +698,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun noteSeek(to: Long) {
         val s = svc ?: return
-        if (seekFrom < 0) seekFrom = s.mp.time
+        if (seekFrom < 0) seekFrom = s.vlcTime()
         seekTo = to
         handler.removeCallbacks(seekDone); handler.postDelayed(seekDone, 3000)
     }
@@ -745,7 +745,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun chaptersMenu() {
         val ch = ytChapters; if (ch.isEmpty()) return
-        val t = svc?.mp?.time ?: 0
+        val t = svc?.vlcTime() ?: 0
         val cur = ch.indexOfLast { it.startMs <= t }.coerceAtLeast(0)
         YtSheet.choice(this, "Главы", ch.map { fmt(it.startMs) + "   " + it.title }, cur) { w -> svc?.seekTo(ch[w].startMs) }
     }
@@ -848,7 +848,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         val cur = s.current() ?: return
         val uri = s.streamUrl()?.takeIf { !com.kino.app.player.YouTube.isYoutube(cur.uri) && !cur.uri.startsWith("http") } ?: cur.uri
-        val page = s.referer; val pos = s.mp.time
+        val page = s.referer; val pos = s.vlcTime()
         Thread {
             val ok = devs.filter { d ->
                 runCatching {
@@ -868,11 +868,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             val s = svc ?: return@host null
             val cur = s.current() ?: return@host null
             org.json.JSONObject().put("title", cur.name).put("uri", cur.uri).put("page", s.referer)
-                .put("pos", s.mp.time).put("playing", s.mp.isPlaying)
+                .put("pos", s.vlcTime()).put("playing", s.mp.isPlaying)
         }) { cmd, pos ->
             val s = svc ?: return@host
             when (cmd) {
-                "play" -> { if (pos >= 0 && Math.abs(s.mp.time - pos) > 1500) s.seekTo(pos); s.play() }
+                "play" -> { if (pos >= 0 && Math.abs(s.vlcTime() - pos) > 1500) s.seekTo(pos); s.play() }
                 "pause" -> { s.pause(); if (pos >= 0) s.seekTo(pos) }
                 "seek" -> if (pos >= 0) s.seekTo(pos)
             }
@@ -902,7 +902,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             return
         }
         // подтягиваемся, только если разошлись заметно и давно не перематывали (иначе — дёрганье на буферизации)
-        if (s.mp.isPlaying == playing && Math.abs(s.mp.time - pos) > 2500 && System.currentTimeMillis() - appliedAt > 4000) {
+        if (s.mp.isPlaying == playing && Math.abs(s.vlcTime() - pos) > 2500 && System.currentTimeMillis() - appliedAt > 4000) {
             s.seekTo(pos + 300); appliedAt = System.currentTimeMillis()
         }
         if (playing != s.mp.isPlaying) { if (playing) s.play() else s.pause(); appliedAt = System.currentTimeMillis() }
@@ -914,7 +914,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         override fun run() {
             val s = svc; val o = hostState
             if (T.role == "guest" && s != null && o != null && System.currentTimeMillis() - appliedAt > 1500) {
-                val pos = s.mp.time
+                val pos = s.vlcTime()
                 if (s.mp.isPlaying != expectPlaying) { T.send(if (s.mp.isPlaying) "play" else "pause", pos); expectPlaying = s.mp.isPlaying; appliedAt = System.currentTimeMillis() }
                 else if (hostPos() >= 0 && Math.abs(pos - hostPos()) > 8000) { T.send("seek", pos); appliedAt = System.currentTimeMillis() }
             }
@@ -1333,7 +1333,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     private fun sendTo(s: PlaybackService, d: com.kino.app.data.Sync.Device) {
-        val pos = s.mp.time
+        val pos = s.vlcTime()
         val uris = s.items.map { it.uri }
         val names = s.items.map { it.name }
         val idx = s.index; val ref = s.referer; val tid = s.titleId; val sid = s.sourceId
@@ -1389,7 +1389,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (com.kino.app.player.YouTube.isYoutube(it.uri) || !it.uri.startsWith("http")) return
         if (!com.kino.app.data.DeviceTier.strong(this)) return
         if (it.uri in siteFresh) return   // ссылку только что взяли с сайта — она свежая
-        handler.postDelayed({ if (!isFinishing && svc?.current()?.uri == it.uri && (svc?.mp?.time ?: 0) < 3000) fetchFresh(page, it.name) {} }, 1500)
+        handler.postDelayed({ if (!isFinishing && svc?.current()?.uri == it.uri && (svc?.vlcTime() ?: 0) < 3000) fetchFresh(page, it.name) {} }, 1500)
     }
 
     override fun onNeedFreshLink(): Boolean {
@@ -1473,7 +1473,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun seekBy(ms: Long) {
         val s = svc ?: return
         if (duration <= 0) return
-        val t = ((embed?.timeMs ?: s.mp.time) + ms).coerceIn(0, duration - 1000)
+        val t = ((embed?.timeMs ?: s.vlcTime()) + ms).coerceIn(0, duration - 1000)
         noteSeek(t)
         seekToMs(t)
         info((if (ms > 0) "+" else "−") + "${abs(ms) / 1000} с  (${fmt(t)})")
@@ -1806,7 +1806,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (page != null && cur != null && !com.kino.app.player.YouTube.isYoutube(cur.uri)) {
                 // по ссылке из истории часто сохранён один вариант — со страницы сайта приходит полный список качеств
                 info("Ищу другие качества на сайте…")
-                val pos = s.mp.time
+                val pos = s.vlcTime()
                 freshUrl = null
                 fetchFresh(page, cur.name) { url ->
                     if (isFinishing) return@fetchFresh
@@ -1861,7 +1861,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         val d = epDriver ?: return
         if (d.busy) { info("Подождите, сайт ещё отвечает…"); return }
-        val pos = s.mp.time.coerceAtLeast(0)
+        val pos = s.vlcTime().coerceAtLeast(0)
         val name = s.current()?.name.orEmpty()
         info("Озвучка «${v.label}»…")
         d.pickVoice(v) { url ->
@@ -1956,7 +1956,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (uri == splashUri) return
         splashUri = uri
         val s = svc ?: return
-        if (s.mp.isPlaying && s.mp.time > 0) return   // уже играет (вернулись в плеер)
+        if (s.mp.isPlaying && s.vlcTime() > 0) return   // уже играет (вернулись в плеер)
         val d = resources.displayMetrics.density
         val root = findViewById<FrameLayout>(android.R.id.content)
         splash?.let { root.removeView(it) }

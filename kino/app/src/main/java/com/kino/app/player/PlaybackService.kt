@@ -341,11 +341,12 @@ class PlaybackService : Service() {
         pendingStart = startMs
         noSaveUntil = if (startMs > 0) System.currentTimeMillis() + 60_000 else 0L
 
-        mp.setMedia(media)
-        media.release()
         requestFocus()
-        mp.play()
-        mp.setRate(rate)
+        // setMedia сначала останавливает прежний поток — у сетевого это секунды («зависание» на главном потоке).
+        // Делаем в той же фоновой очереди, что и остановки: порядок сохраняется, экран не ждёт.
+        val m = mp; val r = rate
+        lastVlcTime = startMs.coerceAtLeast(0); lastVlcLen = 0L
+        vlcBg { runCatching { m.setMedia(media); m.play(); m.setRate(r) }; media.release() }
 
         Repo.touchRecent(it.uri, it.name, referer)
         catalogTitle()?.let { t -> t.lastEpisodeUrl = it.uri; t.lastWatchedAt = System.currentTimeMillis(); Repo.save() }
@@ -391,11 +392,27 @@ class PlaybackService : Service() {
     fun extChanged() { if (ext != null) updateSession() }
 
     fun isPlayingNow(): Boolean = ext?.playing ?: runCatching { mp.isPlaying }.getOrDefault(false)
-    fun posNow(): Long = ext?.timeMs ?: runCatching { mp.time }.getOrDefault(0L)
+    fun posNow(): Long = ext?.timeMs ?: vlcTime()
+
+    /** Пока VLC в фоне меняет/останавливает поток, он держит плеер секунды — тогда не спрашиваем его, а отдаём последнее. */
+    private val vlcBusy = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var lastVlcTime = 0L
+    @Volatile private var lastVlcLen = 0L
+    fun vlcTime(): Long = if (vlcBusy.get() > 0) lastVlcTime else runCatching { mp.time }.getOrDefault(lastVlcTime).also { lastVlcTime = it }
+    fun lenNow(): Long = if (vlcBusy.get() > 0) lastVlcLen else runCatching { mp.length }.getOrDefault(lastVlcLen).also { lastVlcLen = it }
+
+    /** Тяжёлое для VLC (смена потока, остановка) — в фоновой очереди; экран тем временем его не ждёт. */
+    private fun vlcBg(block: () -> Unit) {
+        vlcBusy.incrementAndGet()
+        vlcStopper.execute { try { runCatching(block) } finally { vlcBusy.decrementAndGet() } }
+    }
     private fun lenNow(): Long = ext?.lenMs ?: durationMs
 
-    fun play() { requestFocus(); ext?.let { it.play(); updateSession(); return }; mp.play(); updateSession() }
-    fun pause() { ext?.let { it.pause(); updateSession(); return }; mp.pause(); savePos(); updateSession() }
+    fun play() { requestFocus(); ext?.let { it.play(); updateSession(); return }; vlcDo { mp.play() }; updateSession() }
+    fun pause() { ext?.let { it.pause(); updateSession(); return }; vlcDo { mp.pause() }; savePos(); updateSession() }
+
+    /** Сразу, а если VLC сейчас занят сменой потока — следом за ней в фоне (иначе экран ждал бы). */
+    private fun vlcDo(block: () -> Unit) { if (vlcBusy.get() > 0) vlcBg(block) else runCatching(block) }
     fun toggle() { if (isPlayingNow()) pause() else play() }
 
     private var seekTarget = 0L
@@ -414,7 +431,7 @@ class PlaybackService : Service() {
             handler.postDelayed(this, 1000)
             if (ext != null) return
             val playing = runCatching { mp.isPlaying }.getOrDefault(false)
-            val t = runCatching { mp.time }.getOrDefault(-1L)
+            val t = vlcTime()
             if (!playing || t < 0 || durationMs <= 0) return
             val now = System.currentTimeMillis()
             if (now - seekAt < 4000) { loopFar = maxOf(t, seekTarget); loopLast = t; return }   // идёт наша перемотка
@@ -440,14 +457,14 @@ class PlaybackService : Service() {
         if (durationMs <= 0) return
         seekTarget = ms.coerceIn(0, durationMs - 500); seekAt = System.currentTimeMillis()
         loopFar = seekTarget; loopBacks = 0; loopLast = -1L   // перемотали сами — это не цикл
-        mp.setTime(seekTarget)
+        val to = seekTarget; vlcDo { mp.setTime(to) }
         updateSession()
     }
 
-    /** Несколько нажатий подряд складываются: пока поток догружается, mp.time ещё старый. */
+    /** Несколько нажатий подряд складываются: пока поток догружается, vlcTime() ещё старый. */
     fun seekBy(ms: Long) {
         ext?.let { e -> seekTo(e.timeMs + ms); return }
-        val base = if (System.currentTimeMillis() - seekAt < 2500) seekTarget else mp.time
+        val base = if (System.currentTimeMillis() - seekAt < 2500) seekTarget else vlcTime()
         seekTo(base + ms)
     }
 
@@ -460,14 +477,14 @@ class PlaybackService : Service() {
         if (i !in qualities.indices) return
         qualityIdx = i
         prefs().edit().putInt("qualityH", qualities[i].height.coerceAtLeast(qualities[i].maxHeight)).apply()
-        val pos = mp.time
+        val pos = vlcTime()
         playCurrent(pos, keepQuality = true)
     }
 
     fun setHwDecoding(on: Boolean) {
         hw = on
         prefs().edit().putBoolean("hw", on).apply()
-        playCurrent(mp.time, keepQuality = true)
+        playCurrent(vlcTime(), keepQuality = true)
     }
 
     // ---------------- YouTube: субтитры, пропуск спонсоров, история в аккаунте (как в SmartTube) ----------------
@@ -505,7 +522,7 @@ class PlaybackService : Service() {
         override fun run() {
             val seg = sponsor
             if (seg.isEmpty()) return
-            val t = runCatching { mp.time }.getOrDefault(0L)
+            val t = vlcTime()
             // сами пропускаем только «Пропускать сразу»; «Спрашивать» — кнопка в плеере
             for ((a, b, cat) in seg) if (t in a until b - 500 && a !in skipped && Segments.mode(this@PlaybackService, cat) == Segments.AUTO) {
                 skipped += a
@@ -625,7 +642,7 @@ class PlaybackService : Service() {
     private val stallCheck = object : Runnable {
         override fun run() {
             handler.postDelayed(this, 2000)
-            val t = runCatching { mp.time }.getOrDefault(0L)
+            val t = vlcTime()
             val playing = runCatching { mp.isPlaying }.getOrDefault(false)
             if (!playing || t != lastTime) { lastTime = t; stallSince = 0L; if (t > 5000) stallStep = 0; return }
             val now = System.currentTimeMillis()
@@ -674,7 +691,7 @@ class PlaybackService : Service() {
         runCatching { m.pause() }
         detachNow(m)
         // в фоне; если за это время включили другое видео — его не трогаем
-        vlcStopper.execute { runCatching { if (m.media === med) m.stop() } }
+        vlcBg { if (m.media === med) m.stop() }
         AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         foreground = false
@@ -706,7 +723,7 @@ class PlaybackService : Service() {
                 if (loopOne && current() != null) { handler.post { playCurrent(0L, keepQuality = true) }; listener?.onVlcEvent(ev); return }
                 // «Видео закончилось» посреди просмотра: поток оборвался (ссылка протухла, сеть, посредник) —
                 // это не конец ролика. Тихо открываем заново с того же места (до 3 раз на ролик).
-                val at = runCatching { mp.time }.getOrDefault(0L).coerceAtLeast(maxTime)
+                val at = vlcTime().coerceAtLeast(maxTime)
                 if (durationMs > 60_000 && at in 5_000 until durationMs - 20_000 && midEndTries < 3) {
                     midEndTries++
                     android.util.Log.w("KinoYT", "mid end at=$at dur=$durationMs try=$midEndTries")
@@ -755,7 +772,7 @@ class PlaybackService : Service() {
     /** Поток начал играть — перемотать на место продолжения и убедиться, что попали. */
     private fun applyPendingStart() {
         val target = pendingStart
-        if (target <= 0 || durationMs <= 0 || mp.time <= 0) return
+        if (target <= 0 || durationMs <= 0 || vlcTime() <= 0) return
         pendingStart = 0
         if (target >= durationMs - 5000) { noSaveUntil = 0; return }
         resumeSeek(target)
@@ -764,10 +781,10 @@ class PlaybackService : Service() {
     private fun resumeSeek(target: Long) {
         val uri = current()?.uri
         noSaveUntil = System.currentTimeMillis() + 60_000
-        if (kotlin.math.abs(mp.time - target) > 3000) { seekTarget = target; seekAt = System.currentTimeMillis(); mp.setTime(target) }
+        if (kotlin.math.abs(vlcTime() - target) > 3000) { seekTarget = target; seekAt = System.currentTimeMillis(); mp.setTime(target) }
         handler.postDelayed({
             if (current()?.uri != uri || startedAt != target) return@postDelayed   // уже другое видео или «Сначала»
-            val now = mp.time
+            val now = vlcTime()
             if (now >= target - 3000 && now <= target + 20_000) {          // на месте
                 noSaveUntil = System.currentTimeMillis() + 2500; resumeTries = 0
                 updateSession()
@@ -788,7 +805,7 @@ class PlaybackService : Service() {
     /** «Продолжить с …» в вопросе: проверить, что стоим на этом месте (если нет — перемотать и проверить ещё раз). */
     fun ensureResume(at: Long) {
         startedAt = at; resumeTries = 0
-        if (durationMs > 0 && mp.time > 0) { pendingStart = 0; resumeSeek(at) } else pendingStart = at
+        if (durationMs > 0 && vlcTime() > 0) { pendingStart = 0; resumeSeek(at) } else pendingStart = at
     }
 
     private fun fmtMs(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
@@ -825,7 +842,7 @@ class PlaybackService : Service() {
         val durationMs = e?.lenMs ?: durationMs   // плеер YouTube (YtEmbed) — его время
         if (durationMs <= 0) return
         if (e == null && (pendingStart > 0 || System.currentTimeMillis() < noSaveUntil)) return // ещё не перемотали на сохранённое место
-        val pos = e?.timeMs ?: mp.time
+        val pos = e?.timeMs ?: vlcTime()
         // 0 / −1 — плеер остановлен или ещё не начал: не затираем сохранённое место
         // («Сначала» сбрасывает позицию отдельно, в restartFromBeginning)
         if (pos <= 0) return
