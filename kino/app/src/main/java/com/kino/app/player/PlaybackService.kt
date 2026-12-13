@@ -298,8 +298,9 @@ class PlaybackService : Service() {
     fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
         val it = current() ?: return
         ext?.pause()   // следующий ролик пробует наш плеер; плеер YouTube (если был) — на паузу
-        val start = if (startAtMs >= 0) startAtMs else resumePos(it)
+        var start = if (startAtMs >= 0) startAtMs else resumePos(it)
         resumeAsk = if (startAtMs < 0 && start > 0) start else 0L
+        if (!keepQuality) musicNow = false
         val token = ++loadToken
         if (!keepQuality) {
             stallStep = 0; swDecode = false
@@ -334,6 +335,11 @@ class PlaybackService : Service() {
                             listener?.onError("YouTube: ${lastResolveError}"); return@post
                         }
                         qualities = q; qualityIdx = preferredQuality(q)
+                        // музыка — всегда с начала (кроме ссылки с отметкой времени «&t=») и без «Продолжить с…»
+                        if (YouTube.isYoutube(it.uri) && YouTube.isMusic(it.uri)) {
+                            musicNow = true
+                            if (!keepQuality && !Regex("[?&#](t|start)=\\d").containsMatchIn(it.uri)) { start = 0L; resumeAsk = 0L }
+                        }
                         startMedia(it, start)
                         if (qualityMode() == "ask" && q.count { v -> v.url != null || v.maxHeight > 0 } > 1) listener?.onAskQuality()
                     }
@@ -882,8 +888,12 @@ class PlaybackService : Service() {
         return p.position
     }
 
+    /** Сейчас играет музыка (YouTube «Музыка»): место не запоминаем — в следующий раз снова с начала. */
+    @Volatile var musicNow = false
+
     fun savePos() {
         if (!::mp.isInitialized) return
+        if (musicNow) return
         val it = current() ?: return
         val e = ext
         val durationMs = e?.lenMs ?: durationMs   // плеер YouTube (YtEmbed) — его время

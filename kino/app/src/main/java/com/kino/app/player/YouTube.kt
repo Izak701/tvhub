@@ -62,6 +62,18 @@ object YouTube {
         synchronized(relCache) { relCache.clear() }
     }
 
+    /**
+     * Музыка ли это — как решает сам YouTube: категория ролика «Музыка», каналы-«темы» YouTube Music
+     * («Исполнитель - Topic»), VEVO. Музыку всегда включаем с начала. Берётся из уже загруженных сведений.
+     */
+    fun isMusic(url: String): Boolean {
+        val i = synchronized(cache) { cache[url.trim()]?.info } ?: return false
+        val cat = runCatching { i.category }.getOrNull().orEmpty()
+        val up = i.uploaderName.orEmpty()
+        return cat.equals("Music", true) || cat.equals("Музыка", true) ||
+            up.endsWith(" - Topic", true) || up.endsWith(" - Тема", true) || up.contains("VEVO", true)
+    }
+
     fun title(url: String): String? = runCatching { info(url).name }.getOrNull()?.takeIf { it.isNotBlank() }
 
     fun qualities(url: String): List<PlaybackService.Quality> {
