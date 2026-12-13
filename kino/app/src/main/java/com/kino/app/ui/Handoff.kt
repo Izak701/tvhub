@@ -28,7 +28,7 @@ object Handoff {
     }
 
     private fun send(a: Activity, s: PlaybackService, d: Sync.Device, onSent: () -> Unit) {
-        val pos = s.mp.time
+        val pos = s.vlcTime()
         val uris = s.items.map { it.uri }; val names = s.items.map { it.name }
         val idx = s.index; val ref = s.referer; val tid = s.titleId; val sid = s.sourceId
         val stream = s.streamUrl()
