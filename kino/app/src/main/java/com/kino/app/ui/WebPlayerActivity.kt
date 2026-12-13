@@ -139,6 +139,9 @@ class WebPlayerActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             userAgentString = Play.UA // тот же UA, что у плеера — токены CDN совпадут
         }
+        // быстрее показывать страницу: рисовать заранее и держать отрисовку важной для системы
+        if (android.os.Build.VERSION.SDK_INT >= 23) web.settings.offscreenPreRaster = true
+        if (android.os.Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         web.setBackgroundColor(ContextCompat.getColor(this, R.color.bg))
         web.addJavascriptInterface(Bridge(), "KinoApp")
         web.setOnTouchListener { _, _ -> lastTouch = System.currentTimeMillis(); false }
@@ -171,6 +174,9 @@ class WebPlayerActivity : AppCompatActivity() {
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url
+                // шрифты с чужих сайтов (Google Fonts и т. п.) только тормозят первую отрисовку — свои шрифты сайта не трогаем
+                if (block && !request.isForMainFrame && u.host?.let { h -> h.endsWith("fonts.googleapis.com") || h.endsWith("fonts.gstatic.com") || h.endsWith("use.typekit.net") } == true)
+                    return WebResourceResponse("text/css", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 if (block && !request.isForMainFrame && AdBlock.isAd(u, pageHost)) {
                     AdBlock.record(u.toString())
                     runOnUiThread { blocked() }

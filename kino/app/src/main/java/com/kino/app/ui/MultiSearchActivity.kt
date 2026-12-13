@@ -39,7 +39,8 @@ class MultiSearchActivity : AppCompatActivity() {
 
     companion object {
         fun open(a: Context, q: String) = a.startActivity(Intent(a, MultiSearchActivity::class.java).putExtra("q", q))
-        private const val PARALLEL = 2
+        /** Сколько сайтов открывать сразу: мощному телефону — 4, слабому ТВ/проектору — 2. */
+        private fun parallel(ctx: Context) = if (com.kino.app.data.DeviceTier.strong(ctx)) 4 else 2
         private const val TIMEOUT = 25_000L
     }
 
@@ -118,7 +119,7 @@ class MultiSearchActivity : AppCompatActivity() {
     private fun plural(n: Int) = when { n % 10 == 1 && n % 100 != 11 -> "сайте"; else -> "сайтах" }
 
     private fun pump(q: String, my: Int) {
-        while (running < PARALLEL && queue.isNotEmpty()) {
+        while (running < parallel(this) && queue.isNotEmpty()) {
             val s = queue.removeFirst(); running++
             harvest(s, q, my) { items ->
                 if (my != gen) return@harvest
@@ -130,15 +131,71 @@ class MultiSearchActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Сначала быстрый путь: адрес выдачи известен — скачиваем только HTML (без картинок, скриптов, рекламы)
+     * и разбираем его офлайн; это 1–2 с вместо 10–20. Не вышло (защита сайта, выдача строится скриптами) — полный путь.
+     */
+    private fun harvest(s: Src, q: String, my: Int, done: (List<Item>) -> Unit) {
+        val (u, direct) = if (s.yandex) s.home to true else SiteSearch.startUrl(this, s.home, q)
+        if (!direct || s.yandex) { harvestFull(s, q, my, done); return }
+        Thread {
+            val html = runCatching { fetchHtml(u) }.getOrNull()
+            ui.post {
+                if (my != gen) return@post
+                if (html == null) { harvestFull(s, q, my, done); return@post }
+                parseOffline(u, html, s, q) { items ->
+                    android.util.Log.i("KinoSearch", "${s.host}: быстро ${items.size}")
+                    if (items.isNotEmpty()) done(items) else harvestFull(s, q, my, done)
+                }
+            }
+        }.start()
+    }
+
+    /** HTML выдачи с куками и тем же браузером, что у Kino (иначе защита сайта не пускает). null — не вышло. */
+    private fun fetchHtml(url: String): String? {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 5000; c.readTimeout = 7000; c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", Play.UA)
+        c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+        c.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9")
+        android.webkit.CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
+        if (c.responseCode != 200) { c.disconnect(); return null }
+        val enc = c.contentType?.substringAfter("charset=", "utf-8")?.trim()?.ifBlank { "utf-8" } ?: "utf-8"
+        val t = c.inputStream.use { String(it.readBytes(), runCatching { charset(enc) }.getOrDefault(Charsets.UTF_8)) }
+        c.disconnect()
+        // защита от ботов («Just a moment…», капча) — только через настоящий браузер
+        if (t.length < 1500 || Regex("cf-chl|challenge-platform|Just a moment|captcha", RegexOption.IGNORE_CASE).containsMatchIn(t.take(6000))) return null
+        return t
+    }
+
+    /** Разобрать скачанную страницу без сети: скрипты вырезаны, картинки не грузятся. */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun parseOffline(url: String, html: String, s: Src, q: String, done: (List<Item>) -> Unit) {
+        val w = WebView(this)
+        hidden.addView(w, FrameLayout.LayoutParams(-1, -1))
+        w.settings.apply { javaScriptEnabled = true; blockNetworkLoads = true; blockNetworkImage = true; domStorageEnabled = false }
+        var once = false
+        fun end(items: List<Item>) { if (once) return; once = true; runCatching { hidden.removeView(w); w.destroy() }; done(items) }
+        w.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest) = true
+            override fun onPageFinished(view: WebView, u: String?) {
+                view.evaluateJavascript(extractJs(false)) { r -> end(parse(r, q, false)) }
+            }
+        }
+        val clean = html.replace(Regex("<script\\b[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
+        w.loadDataWithBaseURL(url, clean, "text/html", "utf-8", url)
+        ui.postDelayed({ end(emptyList()) }, 6000)
+    }
+
     /** Открыть сайт в невидимом браузере, ввести запрос и забрать найденное. */
     @SuppressLint("SetJavaScriptEnabled")
-    private fun harvest(s: Src, q: String, my: Int, done: (List<Item>) -> Unit) {
+    private fun harvestFull(s: Src, q: String, my: Int, done: (List<Item>) -> Unit) {
         val w = WebView(this)
         hidden.addView(w, FrameLayout.LayoutParams(-1, -1))
         w.settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true; blockNetworkImage = true   // картинки не качаем — нужны только адреса
             mediaPlaybackRequiresUserGesture = true; setSupportMultipleWindows(false); javaScriptCanOpenWindowsAutomatically = false
-            userAgentString = userAgentString.replace("; wv", "")
+            userAgentString = Play.UA   // как у браузера Kino — те же куки защиты сайта подходят
         }
         var finished = false
         var typed = false
@@ -149,21 +206,41 @@ class MultiSearchActivity : AppCompatActivity() {
             ui.post { runCatching { w.stopLoading(); hidden.removeView(w); w.destroy() } }
             done(items)
         }
+        // забираем, как только выдача появилась и перестала расти (не ждём полной загрузки страницы)
+        var polls = 0; var lastN = -1; var polling = false
         fun extract() {
-            if (finished || my != gen) return
-            w.evaluateJavascript(extractJs(s.yandex)) { r ->
-                val items = parse(r, q, s.yandex)
-                if (items.isEmpty() && !finished) {
-                    // выдача может подгружаться — ещё одна попытка
-                    ui.postDelayed({ if (!finished) w.evaluateJavascript(extractJs(s.yandex)) { r2 -> finish(parse(r2, q, s.yandex)) } }, 3000)
-                } else finish(items)
+            if (finished || my != gen || polling) return
+            polling = true
+            fun tick() {
+                if (finished || my != gen) return
+                w.evaluateJavascript(extractJs(s.yandex)) { r ->
+                    val items = parse(r, q, s.yandex); polls++
+                    when {
+                        items.isNotEmpty() && items.size == lastN -> finish(items)
+                        polls >= 10 -> finish(items)
+                        else -> { lastN = items.size; ui.postDelayed({ tick() }, 600) }
+                    }
+                }
             }
+            tick()
         }
         val (startUrl, direct) = if (s.yandex) s.home to true else SiteSearch.startUrl(this, s.home, q)
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest): Boolean {
                 val sc = req.url.scheme ?: return true
                 return sc != "http" && sc != "https"   // intent:// и прочее — не открываем
+            }
+            // реклама, счётчики, шрифты и видео не нужны — меньше качать, страница готова раньше
+            override fun shouldInterceptRequest(view: WebView, req: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                if (req.isForMainFrame) return null
+                val p = req.url.path.orEmpty().lowercase()
+                val heavy = Regex("\\.(woff2?|ttf|otf|eot|mp4|m3u8|ts|webm|mp3|png|jpe?g|gif|webp|svg|ico)$").containsMatchIn(p)
+                return if (heavy || com.kino.app.data.AdBlock.isAd(req.url, s.host))
+                    android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0))) else null
+            }
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                // страница уже видна: выдача часто готова — пробуем забрать, не дожидаясь рекламы и счётчиков
+                if (!finished && my == gen && (direct || typed) && url != null && url != s.home) extract()
             }
             override fun onPageFinished(view: WebView, url: String?) {
                 android.util.Log.i("KinoSearch", "${s.host}: page ${url?.take(80)}")
@@ -174,7 +251,7 @@ class MultiSearchActivity : AppCompatActivity() {
                 when {
                     direct || typed -> {
                         if (typed && !direct) SiteSearch.learn(this@MultiSearchActivity, u, q)
-                        ui.postDelayed({ extract() }, 2500)
+                        extract()
                     }
                     else -> typeQuery(view, q, 0) { ok ->
                         if (!ok) finish(emptyList())
@@ -244,9 +321,13 @@ class MultiSearchActivity : AppCompatActivity() {
     private fun parse(r: String?, q: String, any: Boolean): List<Item> {
         val txt = runCatching { org.json.JSONTokener(r ?: return emptyList()).nextValue() as? String }.getOrNull() ?: return emptyList()
         val a = runCatching { JSONArray(txt) }.getOrNull() ?: return emptyList()
-        val words = norm(q).split(' ').filter { it.length >= 2 }
+        // «фильм», «сериал», «смотреть»… есть почти в любом названии — по ним не судим
+        val stop = setOf("фильм", "сериал", "смотреть", "онлайн", "бесплатно", "сезон", "серия", "в", "на", "и", "the", "hd")
+        val words = norm(q).split(' ').filter { it.length >= 2 && it !in stop }.ifEmpty { norm(q).split(' ').filter { it.length >= 2 } }
         val all = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Item(it.optString("u"), it.optString("t"), it.optString("i")) }
-        val hits = all.filter { it -> val t = norm(it.title); words.isEmpty() || words.count { w -> t.contains(w) } * 2 >= words.size.coerceAtLeast(1) }
+        // одно-два слова — нужны все; длинный запрос — хотя бы 60 %
+        val need = if (words.size <= 2) words.size else (words.size * 0.6).toInt().coerceAtLeast(2)
+        val hits = all.filter { it -> val t = norm(it.title); words.isEmpty() || words.count { w -> t.contains(w) } >= need }
         return hits.distinctBy { norm(it.title) + it.img }.take(if (any) 10 else 12)
     }
 

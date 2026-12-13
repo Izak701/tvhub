@@ -13,6 +13,13 @@ class KinoApp : Application() {
         ImageLoader.init(this)
         com.kino.app.ui.home.Covers.init(this)
         com.kino.app.data.AdBlock.init(this)
+        // первый браузер в Kino открывался на полсекунды дольше: движок WebView подгружаем заранее, когда приложение простаивает
+        android.os.Looper.myQueue().addIdleHandler {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                runCatching { android.webkit.WebView(this).destroy() }
+            }, 3000)
+            false
+        }
         com.kino.app.data.Cloud.init(this)
         com.kino.app.player.Vk.init(this)
         com.kino.app.data.Devices.init(this)
