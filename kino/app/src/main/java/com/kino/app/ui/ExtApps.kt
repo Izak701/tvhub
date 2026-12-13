@@ -26,13 +26,32 @@ object ExtApps {
             .distinctBy { it.pkg }
     }.getOrDefault(emptyList())
 
+    /**
+     * Открыть приложение и, если оно умеет, сразу запустить в нём поиск [title]:
+     * пробуем «поиск» (ACTION_SEARCH), затем «поделиться текстом» (ACTION_SEND). Не умеет — открываем
+     * как обычно, а название копируем, чтобы вставить в поиск.
+     */
     fun open(a: Activity, app: App, title: String) {
         val pm = a.packageManager
+        if (title.isNotBlank()) {
+            val tries = listOf(
+                Intent(Intent.ACTION_SEARCH).setPackage(app.pkg).putExtra(android.app.SearchManager.QUERY, title),
+                Intent(Intent.ACTION_SEND).setPackage(app.pkg).setType("text/plain").putExtra(Intent.EXTRA_TEXT, title),
+                Intent(Intent.ACTION_WEB_SEARCH).setPackage(app.pkg).putExtra(android.app.SearchManager.QUERY, title))
+            for (i in tries) {
+                val r = runCatching { pm.queryIntentActivities(i, 0) }.getOrNull()?.firstOrNull() ?: continue
+                i.setClassName(app.pkg, r.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (runCatching { a.startActivity(i) }.isSuccess) {
+                    android.util.Log.i("KinoExt", "${app.pkg}: поиск через ${i.action}")
+                    return
+                }
+            }
+        }
         val i = pm.getLaunchIntentForPackage(app.pkg) ?: pm.getLeanbackLaunchIntentForPackage(app.pkg)
             ?: run { Toast.makeText(a, "Не удалось открыть ${app.label}", Toast.LENGTH_SHORT).show(); return }
         if (title.isNotBlank()) {
             (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("title", title))
-            Toast.makeText(a, "«$title» скопировано — вставьте в поиск ${app.label}", Toast.LENGTH_LONG).show()
+            Toast.makeText(a, "${app.label} не принимает поиск от других приложений. «$title» скопировано — нажмите 🔍 и вставьте", Toast.LENGTH_LONG).show()
         }
         a.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
