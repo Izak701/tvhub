@@ -50,6 +50,10 @@
                     android:ellipsize="end" android:maxLines="1"
                     android:text="Смотреть" android:textSize="15sp"
                     app:cornerRadius="12dp" app:icon="@drawable/ic_play" />
+                <ImageButton android:id="@+id/findBtn"
+                    android:layout_width="52dp" android:layout_height="52dp" android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_card" android:contentDescription="Где ещё смотреть"
+                    android:src="@drawable/ic_search" />
                 <ImageButton android:id="@+id/favBtn"
                     android:layout_width="52dp" android:layout_height="52dp" android:layout_marginStart="8dp"
                     android:background="@drawable/bg_card" android:contentDescription="Избранное"

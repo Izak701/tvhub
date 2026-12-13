@@ -59,6 +59,8 @@ class TitleActivity : AppCompatActivity() {
             t.favorite = !t.favorite; Repo.save(); bindHeader()
         }
         findViewById<MaterialButton>(R.id.statusBtn).setOnClickListener { chooseStatus() }
+        // 🔍 рядом со «Смотреть»: найти на сайтах, где уже смотрели, или в Anixart / HDrezka
+        findViewById<ImageButton>(R.id.findBtn).setOnClickListener { com.kino.app.ui.home.HomeData.searchOnSites(this, t.name) }
         // долгое нажатие «Смотреть» — открыть в Anixart / HDrezka, если установлены
         findViewById<MaterialButton>(R.id.watchBtn).setOnLongClickListener {
             val items = ExtApps.menuItems(this, t.name)
