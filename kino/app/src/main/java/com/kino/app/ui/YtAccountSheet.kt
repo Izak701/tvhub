@@ -29,7 +29,10 @@ object YtAccountSheet {
 
     /** Ушли в браузер входа — по возвращении экран должен перечитать аккаунт. */
     @Volatile private var pending = false
-    fun consume(): Boolean = pending.also { pending = false }
+    fun consume(): Boolean = pending.also {
+        if (it) Thread { runCatching { YtAccount.rememberCurrent() } }.start()   // вошли — запомнить этот аккаунт
+        pending = false
+    }
 
     private val ui = Handler(Looper.getMainLooper())
 
@@ -40,16 +43,21 @@ object YtAccountSheet {
             setPadding(YtSheet.dp(a, 20f), YtSheet.dp(a, 14f), YtSheet.dp(a, 20f), YtSheet.dp(a, 14f)) }
         body.addView(status)
         val d = YtSheet.show(a, "Аккаунты", body, wrap = true)
+        var current: YtAccount.Acc? = null
 
         fun web(url: String) { pending = true; d.dismiss(); a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", url)) }
         fun tail() {
             body.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = YtSheet.dp(a, 6f); bottomMargin = YtSheet.dp(a, 6f) })
-            body.addView(action(a, R.drawable.ic_add, "Добавить аккаунт") { web(ADD) })
+            // Google в браузере Kino часто держит только один вход: запоминаем текущий и входим заново —
+            // оба аккаунта окажутся в списке, переключение в одно касание
+            body.addView(action(a, R.drawable.ic_add, "Добавить аккаунт") {
+                current?.let { YtAccount.remember(it) }
+                YtAccount.signOut(); YtCommunity.reset(); web(LOGIN) })
             body.addView(action(a, R.drawable.ic_close_x, "Выйти") {
                 MaterialAlertDialogBuilder(a).setTitle("Выйти из аккаунта YouTube?")
                     .setMessage("Kino перестанет видеть ваши рекомендации, подписки YouTube и историю. Подписки, сохранённые в Kino, останутся.")
                     .setNegativeButton("Отмена", null).setPositiveButton("Выйти") { _, _ ->
-                        d.dismiss(); YtAccount.signOut(); YtCommunity.reset()
+                        d.dismiss(); current?.let { YtAccount.forget(it.key) }; YtAccount.signOut(); YtCommunity.reset()
                         Toast.makeText(a, "Вы вышли из YouTube", Toast.LENGTH_SHORT).show(); changed()
                     }.show()
             })
@@ -57,7 +65,9 @@ object YtAccountSheet {
 
         if (!YtAccount.signedIn()) {
             body.removeAllViews()
+            for (s in YtAccount.savedAccounts()) body.addView(accountRow(a, s, false, tv, savedMenu(a, s, d)) { d.dismiss(); restore(a, s, changed) })
             body.addView(action(a, R.drawable.ic_yt_account, "Войти в аккаунт YouTube") { web(LOGIN) })
+            if (tv) body.getChildAt(0)?.requestFocus()
             return
         }
         Thread {
@@ -65,10 +75,14 @@ object YtAccountSheet {
             ui.post {
                 if (!d.isShowing) return@post
                 body.removeAllViews()
-                val list = r.getOrDefault(emptyList())
-                if (list.isEmpty()) body.addView(status.apply { text = if (r.isFailure) "Не удалось загрузить список аккаунтов" else "Других аккаунтов нет" })
+                val google = r.getOrDefault(emptyList())
                 // текущий: как отметил YouTube, иначе — по выбранному в Kino
-                val cur = list.firstOrNull { it.selected } ?: list.firstOrNull { it.authUser == YtAccount.authUser && it.pageId == YtAccount.pageId }
+                current = google.firstOrNull { it.selected } ?: google.firstOrNull { it.authUser == YtAccount.authUser && it.pageId == YtAccount.pageId }
+                current?.let { YtAccount.remember(it) }
+                val local = YtAccount.savedAccounts().filter { s -> google.none { it.key == s.key } }
+                val list = google + local
+                if (list.isEmpty()) body.addView(status.apply { text = if (r.isFailure) "Не удалось загрузить список аккаунтов" else "Других аккаунтов нет" })
+                val cur = current
                 var group: String? = null
                 for (acc in list) {
                     if (acc.group.isNotBlank() && acc.group != group) {
@@ -76,15 +90,33 @@ object YtAccountSheet {
                         body.addView(TextView(a).apply { text = acc.group; setTextColor(0xFFAAAAAA.toInt()); textSize = 13f
                             setPadding(YtSheet.dp(a, 20f), YtSheet.dp(a, 12f), YtSheet.dp(a, 20f), YtSheet.dp(a, 4f)) })
                     }
-                    body.addView(accountRow(a, acc, acc === cur, tv) {
-                        if (acc === cur) { d.dismiss(); return@accountRow }
-                        d.dismiss(); switch(a, acc, changed)
+                    body.addView(accountRow(a, acc, acc === cur, tv, if (acc.local != null) savedMenu(a, acc, d) else null) {
+                        d.dismiss()
+                        when {
+                            acc === cur -> {}
+                            acc.local != null -> restore(a, acc, changed)
+                            else -> switch(a, acc, changed)
+                        }
                     })
                 }
                 tail()
                 if (tv) body.getChildAt(0)?.takeIf { it.isFocusable }?.requestFocus()
             }
         }.start()
+    }
+
+    /** Сохранённый в Kino аккаунт: подставить его вход. */
+    private fun restore(a: Activity, acc: YtAccount.Acc, changed: () -> Unit) {
+        YtCommunity.reset()
+        if (YtAccount.restore(acc.local ?: return)) Toast.makeText(a, "Аккаунт: ${acc.name}", Toast.LENGTH_SHORT).show()
+        else Toast.makeText(a, "Вход в «${acc.name}» устарел — войдите заново", Toast.LENGTH_LONG).show()
+        changed()
+    }
+
+    /** Долгое нажатие на сохранённом — убрать из списка. */
+    private fun savedMenu(a: Activity, acc: YtAccount.Acc, d: android.app.Dialog): () -> Unit = {
+        MaterialAlertDialogBuilder(a).setTitle(acc.name).setMessage("Убрать аккаунт из списка Kino? Чтобы вернуть, войдите в него снова.")
+            .setNegativeButton("Отмена", null).setPositiveButton("Убрать") { _, _ -> YtAccount.forget(acc.local ?: acc.key); d.dismiss() }.show()
     }
 
     /** Переключиться: запросы Kino — от имени выбранного, а сайт youtube.com (браузер Kino) — тоже на него. */
@@ -111,7 +143,7 @@ object YtAccountSheet {
         ui.postDelayed({ finish() }, 10000)
     }
 
-    private fun accountRow(a: Activity, acc: YtAccount.Acc, current: Boolean, tv: Boolean, click: () -> Unit): View {
+    private fun accountRow(a: Activity, acc: YtAccount.Acc, current: Boolean, tv: Boolean, long: (() -> Unit)? = null, click: () -> Unit): View {
         val row = LinearLayout(a).apply {
             gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true
             setPadding(YtSheet.dp(a, 20f), YtSheet.dp(a, 8f), YtSheet.dp(a, 16f), YtSheet.dp(a, 8f))
@@ -120,6 +152,7 @@ object YtAccountSheet {
                 addState(intArrayOf(android.R.attr.state_pressed), android.graphics.drawable.GradientDrawable().apply { setColor(0x22FFFFFF) })
             }
             setOnClickListener { click() }
+            if (long != null) setOnLongClickListener { long(); true }
         }
         val s = YtSheet.dp(a, if (tv) 44f else 40f)
         row.addView(ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = YtSheet.circle()

@@ -26,6 +26,7 @@ object YtAccount {
     fun init(ctx: android.content.Context) {
         val p = ctx.getSharedPreferences("yt_acc", android.content.Context.MODE_PRIVATE); prefs = p
         authUser = p.getString("authuser", "0") ?: "0"; pageId = p.getString("pageid", null)
+        store = ctx.getSharedPreferences("yt_saved_acc", android.content.Context.MODE_PRIVATE)
     }
 
     private fun setActive(u: String, page: String?) {
@@ -35,11 +36,93 @@ object YtAccount {
 
     /** Аккаунт в списке «Сменить аккаунт». [signin] — адрес, по которому youtube.com сам переключает аккаунт. */
     class Acc(val name: String, val handle: String, val photo: String?, val selected: Boolean,
-              val group: String, val authUser: String, val pageId: String?, val signin: String?)
+              val group: String, val authUser: String, val pageId: String?, val signin: String?,
+              /** аккаунт, вход которого Kino сохранил у себя (переключение — без Google) */ val local: String? = null) {
+        val key get() = handle.ifBlank { name }
+    }
+
+    // ---------- аккаунты, сохранённые в Kino ----------
+    // Google в браузере часто держит только один вход. Поэтому Kino сам помнит вход каждого аккаунта,
+    // в который вы входили, и переключается между ними подменой входа youtube.com. Хранится только на этом устройстве.
+
+    private var store: android.content.SharedPreferences? = null
+
+    private fun savedJson(): JSONArray = runCatching { JSONArray(store?.getString("list", "[]") ?: "[]") }.getOrDefault(JSONArray())
+
+    /** Сохранённые в Kino аккаунты (без входа — только имена и аватарки для списка). */
+    fun savedAccounts(): List<Acc> {
+        val j = savedJson()
+        return (0 until j.length()).mapNotNull { j.optJSONObject(it) }.map {
+            Acc(it.optString("name"), it.optString("handle"), it.optString("photo").ifBlank { null }, false,
+                "Другие аккаунты", "0", null, null, it.optString("key"))
+        }
+    }
+
+    /** Запомнить вход текущего аккаунта (вызывать, когда [a] — тот, под которым сейчас вошли). */
+    fun remember(a: Acc) {
+        if (!signedIn()) return
+        val c = cookies().takeIf { it.contains("SAPISID") } ?: return
+        val j = savedJson(); val out = JSONArray()
+        for (i in 0 until j.length()) j.optJSONObject(i)?.takeIf { it.optString("key") != a.key }?.let { out.put(it) }
+        out.put(JSONObject().put("key", a.key).put("name", a.name).put("handle", a.handle).put("photo", a.photo ?: "").put("c", c)
+            .put("u", a.authUser).put("p", a.pageId ?: ""))
+        store?.edit()?.putString("list", out.toString())?.apply()
+    }
+
+    /** Запомнить текущий аккаунт (после входа). */
+    fun rememberCurrent() {
+        if (!signedIn()) return
+        val l = accounts()
+        (l.firstOrNull { it.selected } ?: l.firstOrNull { it.authUser == authUser && it.pageId == pageId })?.let { remember(it) }
+    }
+
+    fun forget(key: String) {
+        val j = savedJson(); val out = JSONArray()
+        for (i in 0 until j.length()) j.optJSONObject(i)?.takeIf { it.optString("key") != key }?.let { out.put(it) }
+        store?.edit()?.putString("list", out.toString())?.apply()
+    }
+
+    /** Переключиться на сохранённый в Kino аккаунт: вход youtube.com подменяется его входом. */
+    fun restore(key: String): Boolean {
+        val j = savedJson()
+        val o = (0 until j.length()).mapNotNull { j.optJSONObject(it) }.firstOrNull { it.optString("key") == key } ?: return false
+        clearSite(listOf(ORIGIN, "https://m.youtube.com"))
+        applyCookies(o.optString("c"))
+        setActive(o.optString("u", "0").ifBlank { "0" }, o.optString("p").ifBlank { null })
+        return signedIn()
+    }
+
+    private fun applyCookies(c: String): Int {
+        val cm = CookieManager.getInstance()
+        var n = 0
+        c.split(';').map { it.trim() }.filter { '=' in it }.forEach { kv ->
+            val name = kv.substringBefore('=')
+            val attrs = if (name.startsWith("__Host-")) "; Path=/; Secure" else "; Domain=.youtube.com; Path=/; Secure"
+            cm.setCookie(ORIGIN, "$kv$attrs; Max-Age=31536000"); n++
+        }
+        cm.flush()
+        return n
+    }
+
+    private fun clearSite(sites: List<String>) {
+        val cm = CookieManager.getInstance()
+        for (site in sites) {
+            val host = android.net.Uri.parse(site).host ?: continue
+            val root = "." + host.split('.').takeLast(2).joinToString(".")
+            cm.getCookie(site).orEmpty().split(';').map { it.trim().substringBefore('=') }.filter { it.isNotBlank() }.forEach { n ->
+                if (n.startsWith("__Host-")) cm.setCookie(site, "$n=; Max-Age=0; Path=/; Secure")
+                else { cm.setCookie(site, "$n=; Max-Age=0; Path=/"); cm.setCookie(site, "$n=; Max-Age=0; Path=/; Domain=$root"); cm.setCookie(site, "$n=; Max-Age=0; Path=/; Domain=$host") }
+            }
+        }
+        cm.flush()
+    }
 
     /** Все аккаунты и каналы, в которые вы вошли (как список «Сменить аккаунт» в YouTube). */
     fun accounts(): List<Acc> {
-        val r = runCatching { call("account/accounts_list", JSONObject()
+        // список «Сменить аккаунт» сайта: ВСЕ вошедшие аккаунты Google, у каждого — его каналы
+        val sw = runCatching { switcher() }.getOrNull()
+        // запасной: каналы текущего аккаунта Google
+        val r = sw ?: runCatching { call("account/accounts_list", JSONObject()
             .put("requestType", "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER").put("callCircumstance", "SWITCHING_USERS_FULL")) }
             .getOrElse { call("account/accounts_list", JSONObject()) }
         val out = ArrayList<Acc>()
@@ -63,13 +146,34 @@ object YtAccount {
         }
         // разделы — по аккаунту Google (в заголовке почта), в каждом — его каналы
         walk(r) { k, sec ->
-            if (k != "accountItemSectionRenderer") return@walk
-            var group = ""
-            walk(sec.optJSONObject("header")) { _, h -> if (group.isBlank()) group = text(h.optJSONObject("title")).ifBlank { text(h.optJSONObject("email")) } }
+            if (k != "accountSectionListRenderer") return@walk
+            val h = sec.optJSONArray("header")?.optJSONObject(0) ?: sec.optJSONObject("header")
+            val g = h?.optJSONObject("googleAccountHeaderRenderer")
+            val group = text(g?.optJSONObject("email")).ifBlank { text(g?.optJSONObject("name")) }
             items(sec.opt("contents"), group)
         }
         if (out.isEmpty()) items(r, "")
+        android.util.Log.i("KinoYT", "accounts: ${out.size} (switcher=${sw != null}), google=${out.map { it.authUser }.distinct().size}")
         return out
+    }
+
+    /** То же, что открывает сайт по «Сменить аккаунт»: /getAccountSwitcherEndpoint (ответ с защитным префиксом )]}'). */
+    private fun switcher(): JSONObject {
+        val a = auth() ?: throw IllegalStateException("нет входа")
+        val c = URL("$ORIGIN/getAccountSwitcherEndpoint").openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 20000
+        c.setRequestProperty("Authorization", a); c.setRequestProperty("Cookie", cookies())
+        c.setRequestProperty("X-Origin", ORIGIN); c.setRequestProperty("X-Goog-AuthUser", authUser)
+        pageId?.let { c.setRequestProperty("X-Goog-PageId", it) }
+        c.setRequestProperty("X-Youtube-Client-Name", "1"); c.setRequestProperty("X-Youtube-Client-Version", CLIENT_VERSION)
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+        val code = c.responseCode
+        val text = (if (code >= 400) c.errorStream else c.inputStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        c.disconnect()
+        if (code >= 400) throw IllegalStateException("switcher $code")
+        val j = JSONObject(text.substring(text.indexOf('{')))
+        if (!j.toString().contains("accountItem")) throw IllegalStateException("switcher: пусто")
+        return j
     }
 
     /** Выбрать аккаунт: дальше все запросы идут от его имени. */
@@ -78,16 +182,7 @@ object YtAccount {
     /** Выйти из YouTube в Kino: стираем вход сайта (и Google — иначе он тут же вернёт тот же аккаунт). */
     fun signOut() {
         setActive("0", null)
-        val cm = CookieManager.getInstance()
-        for (site in listOf(ORIGIN, "https://m.youtube.com", "https://accounts.google.com", "https://www.google.com", "https://google.com", "https://accounts.youtube.com")) {
-            val host = android.net.Uri.parse(site).host ?: continue
-            val root = "." + host.split('.').takeLast(2).joinToString(".")
-            cm.getCookie(site).orEmpty().split(';').map { it.trim().substringBefore('=') }.filter { it.isNotBlank() }.forEach { n ->
-                if (n.startsWith("__Host-")) cm.setCookie(site, "$n=; Max-Age=0; Path=/; Secure")
-                else { cm.setCookie(site, "$n=; Max-Age=0; Path=/"); cm.setCookie(site, "$n=; Max-Age=0; Path=/; Domain=$root"); cm.setCookie(site, "$n=; Max-Age=0; Path=/; Domain=$host") }
-            }
-        }
-        cm.flush()
+        clearSite(listOf(ORIGIN, "https://m.youtube.com", "https://accounts.google.com", "https://www.google.com", "https://google.com", "https://accounts.youtube.com"))
     }
 
     internal fun cookies(): String = runCatching { CookieManager.getInstance().getCookie(ORIGIN) }.getOrNull().orEmpty()
@@ -108,15 +203,7 @@ object YtAccount {
     fun importLogin(s: String): Boolean {
         val raw = s.trim().removePrefix("KINO1:")
         val c = runCatching { String(android.util.Base64.decode(raw, android.util.Base64.DEFAULT)) }.getOrNull() ?: return false
-        val cm = CookieManager.getInstance()
-        var n = 0
-        c.split(';').map { it.trim() }.filter { '=' in it }.forEach { kv ->
-            val name = kv.substringBefore('=')
-            // __Host- куки нельзя с Domain; остальные — на весь .youtube.com
-            val attrs = if (name.startsWith("__Host-")) "; Path=/; Secure" else "; Domain=.youtube.com; Path=/; Secure"
-            cm.setCookie(ORIGIN, "$kv$attrs; Max-Age=31536000"); n++
-        }
-        cm.flush()
+        val n = applyCookies(c)
         android.util.Log.i("KinoYT", "test login: $n cookies, signedIn=${signedIn()}")
         return signedIn()
     }
