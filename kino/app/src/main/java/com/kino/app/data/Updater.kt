@@ -229,8 +229,42 @@ object Updater {
     /** Последнее скачанное обновление (в Kino). */
     fun lastApk(c: Context): File? = File(c.cacheDir, "updates").listFiles()?.filter { it.name.endsWith(".apk") }?.maxByOrNull { it.lastModified() }
 
-    /** Копия обновления в «Загрузки/Kino» — чтобы найти и поставить вручную из любого файлового менеджера. */
+    /**
+     * Убрать копии обновлений Kino из «Загрузки/Kino» (резервные копии там же не трогаем).
+     * [keepNewer] — оставить файлы версий новее установленной (ещё не поставленное обновление).
+     */
+    fun cleanupDownloads(c: Context, keepNewer: Boolean = false) = runCatching {
+        val cur = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull().orEmpty()
+        fun stale(name: String): Boolean {
+            if (!name.startsWith("Kino-", true) || !name.endsWith(".apk", true)) return false
+            if (!keepNewer) return true
+            val v = name.removePrefix("Kino-").removeSuffix(".apk")
+            return compareVersions(v, cur) <= 0
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val cr = c.contentResolver
+            val coll = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            cr.query(coll, arrayOf(android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.DISPLAY_NAME),
+                android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?", arrayOf(android.os.Environment.DIRECTORY_DOWNLOADS + "/Kino%"), null)?.use { q ->
+                while (q.moveToNext()) if (stale(q.getString(1).orEmpty()))
+                    runCatching { cr.delete(android.content.ContentUris.withAppendedId(coll, q.getLong(0)), null, null) }
+            }
+        } else File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Kino")
+            .listFiles()?.filter { stale(it.name) }?.forEach { it.delete() }
+        // и скачанное внутри Kino, если оно уже поставлено
+        File(c.cacheDir, "updates").listFiles()?.filter { stale(it.name) }?.forEach { it.delete() }
+    }
+
+    /** -1, 0, 1 — сравнение «4.43» и «4.44». */
+    private fun compareVersions(a: String, b: String): Int {
+        val x = Regex("\\d+").findAll(a).map { it.value.toInt() }.toList(); val y = Regex("\\d+").findAll(b).map { it.value.toInt() }.toList()
+        for (i in 0 until maxOf(x.size, y.size)) { val d = (x.getOrElse(i) { 0 }).compareTo(y.getOrElse(i) { 0 }); if (d != 0) return d }
+        return 0
+    }
+
+    /** Копия обновления в «Загрузки/Kino» — чтобы найти и поставить вручную из любого файлового менеджера. Только одна, последняя. */
     private fun publish(c: Context, f: File) = runCatching {
+        cleanupDownloads(c)
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             val cr = c.contentResolver
             val cv = android.content.ContentValues().apply {
