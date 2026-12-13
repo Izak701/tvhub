@@ -47,7 +47,7 @@ adb shell wm size 1080x2400; adb shell wm density 440; sleep 2
 [ -z "$YT_COOKIES" ] && { bad "Вход: нет секрета YT_TEST_COOKIES"; exit 0; }
 adb logcat -c
 adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 40
-adb logcat -d | grep -q "signedIn=true" && ok "Вход в аккаунт" || bad "Вход в аккаунт (куки устарели — обновите секрет)"
+adb logcat -d | grep -q "feed tab=HOME.*signed=true" && ok "Вход в аккаунт" || bad "Вход в аккаунт (куки устарели — обновите секрет)"
 check "Главная" "feed tab=HOME chip=false ch=false q=false n=[0-9]+" 3
 find_tap "Сообщество" 8 && { sleep 25; check "Записи (сообщество)" "community n=[0-9]+" 1; key KEYCODE_BACK; sleep 2; } || bad "Записи: полка не появилась"
 adb shell am force-stop $PKG; adb logcat -c; adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 25
