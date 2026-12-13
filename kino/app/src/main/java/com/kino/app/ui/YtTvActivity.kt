@@ -104,6 +104,16 @@ class YtTvActivity : AppCompatActivity() {
     private val cardW get() = ((contentW - px(48f) - px(16f) * 4) / 4.35f).toInt()
 
     @SuppressLint("ClickableViewAccessibility")
+    override fun onResume() {
+        super.onResume()
+        if (YtAccountSheet.consume()) accountChanged()
+    }
+
+    /** Сменили аккаунт / вышли — страницы прежнего аккаунта больше не нужны. */
+    private fun accountChanged() {
+        saved.clear(); stack.clear(); stack += Page.Settings; show(Page.Settings, focus = true)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         loadAccent()
@@ -930,8 +940,8 @@ class YtTvActivity : AppCompatActivity() {
             "Аккаунт" to listOf(
                 Tile(R.drawable.ic_yt_account, "Аккаунт YouTube", { if (signed) "Вход выполнен" else "Не выполнен" }) { _ ->
                     startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", if (signed) "https://www.youtube.com/" else login)) },
-                Tile(R.drawable.ic_key, if (signed) "Сменить аккаунт" else "Войти", { "youtube.com" }) { _ ->
-                    startActivity(Intent(this, WebPlayerActivity::class.java).putExtra("url", login)) }),
+                Tile(R.drawable.ic_key, if (signed) "Сменить аккаунт" else "Войти", { if (signed) "аккаунты и каналы" else "youtube.com" }) { _ ->
+                    YtAccountSheet.show(this) { accountChanged() } }),
             "Воспроизведение" to listOf(
                 toggle(R.drawable.ic_skip_next, "Автовоспроизведение", "yt_autoplay"),
                 Tile(R.drawable.ic_layers, "Качество по умолчанию", { qs.firstOrNull { it.first == sp.getInt("yt_max_h", 0) }?.second ?: "Авто" }) { rf ->
