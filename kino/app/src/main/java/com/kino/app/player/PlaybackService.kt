@@ -341,7 +341,7 @@ class PlaybackService : Service() {
                                 listener?.onNeedYtSite(it.uri); return@post
                             }
                             lastResolveError = YouTube.explain(err)
-                            listener?.onError("YouTube: ${lastResolveError}"); return@post
+                            err("YouTube: ${lastResolveError}"); return@post
                         }
                         qualities = q; qualityIdx = preferredQuality(q)
                         // музыка — всегда с начала (кроме ссылки с отметкой времени «&t=») и без «Продолжить с…»
@@ -382,7 +382,7 @@ class PlaybackService : Service() {
                 url.startsWith("/") -> Media(libVlc, url)
                 else -> Media(libVlc, Uri.parse(url))
             }
-        }.getOrElse { e -> listener?.onError("Не удалось открыть: ${e.message}"); return }
+        }.getOrElse { e -> err("Не удалось открыть: ${e.message}"); return }
 
         media.setHWDecoderEnabled(hw && !swDecode, false)
         media.addOption(":http-user-agent=${Play.currentUa}")
@@ -681,9 +681,12 @@ class PlaybackService : Service() {
         return true
     }
 
+    /** Ошибка для зрителя — и в журнал как ошибка (в режиме разработчика всплывёт с подробностями). */
+    private fun err(m: String) { android.util.Log.e("KinoPlay", m); listener?.onError(m) }
+
     private fun midEnd(at: Long) {
         val it = current() ?: return
-        if (tooManyRestarts()) { listener?.onError("Видео постоянно обрывается. Попробуйте другое качество или откройте позже."); return }
+        if (tooManyRestarts()) { err("Видео постоянно обрывается. Попробуйте другое качество или откройте позже."); return }
         listener?.onInfo("Связь с видео прервалась — продолжаю с ${at / 60000}:${"%02d".format(at / 1000 % 60)}")
         val yt = YouTube.isYoutube(it.uri)
         if (yt) { YouTube.forgetCaches(); playCurrent(at, keepQuality = true); return }
@@ -698,7 +701,7 @@ class PlaybackService : Service() {
         val yt = YouTube.isYoutube(it.uri)
         val hls = qualities.indexOfLast { q -> q.height == 0 && q.url != null }
         when {
-            tooManyRestarts() -> listener?.onError("Видео постоянно обрывается. Попробуйте другое качество или откройте позже.")
+            tooManyRestarts() -> err("Видео постоянно обрывается. Попробуйте другое качество или откройте позже.")
             earlyStep == 0 -> {
                 earlyStep = 1
                 if (yt) YouTube.forgetCaches()
@@ -718,7 +721,7 @@ class PlaybackService : Service() {
                 listener?.onInfo("Пробую напрямую, без посредника")
                 playCurrent(keepQuality = true)
             }
-            !yt -> if (listener?.onNeedFreshLink() != true) listener?.onError("Видео не загрузилось. Попробуйте другое качество или источник.")
+            !yt -> if (listener?.onNeedFreshLink() != true) err("Видео не загрузилось. Попробуйте другое качество или источник.")
             else -> {
                 earlyStep = 4
                 val q = qualities.getOrNull(0)
@@ -726,7 +729,7 @@ class PlaybackService : Service() {
                     val v = YouTube.check(q?.url); val a = q?.audio?.let { YouTube.check(it) }
                     val info = "клиент ${YouTube.clientOf(q?.url)}, видео: $v" + (a?.let { ", звук: $it" } ?: "") + ", вариантов: ${qualities.size}"
                     handler.post {
-                        listener?.onError("YouTube не отдал это видео ($info).\nЕсли повторяется — «Сообщить об ошибке» в меню ⋮ (пришлите этот текст) или откройте ролик как сайт.")
+                        err("YouTube не отдал это видео ($info).\nЕсли повторяется — «Сообщить об ошибке» в меню ⋮ (пришлите этот текст) или откройте ролик как сайт.")
                     }
                 }.start()
             }
@@ -776,7 +779,7 @@ class PlaybackService : Service() {
                 }
                 stallStep <= 2 -> {
                     stallStep = 3
-                    listener?.onError("Видео не идёт: сервер не отдаёт поток. Попробуйте другое качество или источник.")
+                    err("Видео не идёт: сервер не отдаёт поток. Попробуйте другое качество или источник.")
                 }
             }
         }
@@ -869,7 +872,7 @@ class PlaybackService : Service() {
                         chk.isNotEmpty() && !chk.startsWith("HTTP") -> "Нет связи с сервером видео ($chk)."
                         else -> "Плеер не смог открыть это видео (формат или повреждённый файл)."
                     }
-                    handler.post { listener?.onError(why) }
+                    handler.post { err(why) }
                 }.start()
             }
         }

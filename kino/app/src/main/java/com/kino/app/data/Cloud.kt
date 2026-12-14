@@ -1,5 +1,7 @@
 package com.kino.app.data
 
+import com.kino.app.DevErrors
+
 import android.content.Context
 import org.json.JSONObject
 import java.io.IOException
@@ -232,6 +234,22 @@ object Cloud {
             throw e
         }
     }
+
+    // ---------------- ошибки из режима разработчика ----------------
+
+    /**
+     * Добавить отчёт об ошибке в kino-errors.txt того же секретного gist (новые сверху, не больше ~200 КБ).
+     * Текст уже очищен от ссылок с подписями, cookies и токенов (DevErrors.clean). Вызывать не из главного потока.
+     */
+    @Synchronized fun addErrorReport(text: String) {
+        val id = findOrCreateGist()
+        val g = JSONObject(req("GET", "/gists/$id", null))
+        val old = fileText(g, ERRORS).orEmpty()
+        val dev = android.os.Build.MODEL
+        val all = ("##### $dev\n" + DevErrors.clean(text) + "\n\n" + old).take(200_000)
+        req("PATCH", "/gists/$id", JSONObject().put("files", JSONObject().put(ERRORS, JSONObject().put("content", all))).toString())
+    }
+    const val ERRORS = "kino-errors.txt"
 
     // ---------------- «Мои устройства» ----------------
 

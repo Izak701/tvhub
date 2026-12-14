@@ -8,6 +8,7 @@ class KinoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         com.kino.app.CrashLog.install(this)
+        com.kino.app.DevErrors.init(this)   // режим разработчика: ошибки всплывают на экране
         com.kino.app.data.Profiles.init(this) // до загрузки истории: у профиля свои файлы
         Repo.init(this)
         ImageLoader.init(this)
