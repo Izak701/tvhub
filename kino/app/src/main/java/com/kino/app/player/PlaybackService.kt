@@ -147,7 +147,10 @@ class PlaybackService : Service() {
         subOpts += "--freetype-outline-thickness=4"
         subOpts.addAll(listOf(
             "--http-reconnect", "--network-caching=2000", "--file-caching=800",
-            "--audio-time-stretch", "--sub-autodetect-file", "--avcodec-skiploopfilter=1"
+            "--audio-time-stretch", "--sub-autodetect-file", "--avcodec-skiploopfilter=1",
+            // Dolby (AC-3/E-AC-3), DTS, TrueHD — всегда расшифровываем сами в обычный звук, а не отдаём «как есть»:
+            // динамик, Bluetooth и многие ТВ такой поток не играют — видео шло без звука
+            "--no-spdif"
         ))
         libVlc = LibVLC(this, subOpts)
         mp = MediaPlayer(libVlc)
