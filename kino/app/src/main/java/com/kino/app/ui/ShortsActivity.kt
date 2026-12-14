@@ -230,7 +230,7 @@ class ShortsActivity : AppCompatActivity() {
         val names = intent.getStringArrayListExtra("names").orEmpty()
         uris.forEachIndexed { i, u -> items += Item(u, names.getOrNull(i)?.ifBlank { "Shorts" } ?: "Shorts") }
         idx = intent.getIntExtra("index", 0).coerceIn(0, (items.size - 1).coerceAtLeast(0))
-        lib = runCatching { LibVLC(this, arrayListOf("--http-reconnect", "--network-caching=1200", "--audio-time-stretch", "--avcodec-skiploopfilter=1")) }.getOrNull()
+        lib = runCatching { LibVLC(this, arrayListOf("--http-reconnect", "--network-caching=1200", "--audio-time-stretch", "--avcodec-skiploopfilter=1", "--no-spdif")) }.getOrNull()
         runCatching { bindService(Intent(this, PlaybackService::class.java), stopOther, 0) }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
