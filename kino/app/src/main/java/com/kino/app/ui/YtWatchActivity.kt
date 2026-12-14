@@ -103,6 +103,12 @@ class YtWatchActivity : AppCompatActivity() {
     private lateinit var endCard: FrameLayout
     private lateinit var list: RecyclerView
     private val adapter = FeedAdapter()
+    // планшет: в горизонтали — как в YouTube: видео и описание слева, похожие справа
+    private val tablet by lazy { resources.configuration.smallestScreenWidthDp >= 600 && !isTv(this) }
+    private lateinit var leftCol: LinearLayout
+    private lateinit var side: RecyclerView
+    private val sideAdapter = SideAdapter()
+    private var wide = false
     private var seeking = false
 
     // ---------- масштаб (кнопка сверху) и «лупа» двумя пальцами ----------
@@ -271,7 +277,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        requestedOrientation = if (tablet) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         super.onCreate(savedInstanceState)
         intent?.getStringExtra("listTitle")?.let { listTitle = it }   // открыли извне (проверка, ярлык) с названием плейлиста
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -281,8 +287,10 @@ class YtWatchActivity : AppCompatActivity() {
         if (savedInstanceState == null) pendingIntent = intent
 
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF0F0F0F.toInt()) }
+        leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(leftCol, LinearLayout.LayoutParams(-1, 0, 1f))
         videoBox = Ratio(this).apply { setBackgroundColor(Color.BLACK) }
-        root.addView(videoBox, LinearLayout.LayoutParams(-1, -2))
+        leftCol.addView(videoBox, LinearLayout.LayoutParams(-1, -2))
         video = VLCVideoLayout(this)
         videoBox.addView(video, FrameLayout.LayoutParams(-1, -1))
         // после полного экрана окно поворачивается обратно — VLC должен узнать новый размер, иначе чёрный экран
@@ -310,8 +318,17 @@ class YtWatchActivity : AppCompatActivity() {
                 if (lm.findLastVisibleItemPosition() >= adapter.itemCount - 4) moreRelated()
             }
         })
-        root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        leftCol.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        side = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@YtWatchActivity); adapter = sideAdapter
+            itemAnimator = null; isVerticalScrollBarEnabled = false; visibility = View.GONE; setPadding(0, px(12f), px(8f), px(12f)); clipToPadding = false }
+        side.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                if ((rv.layoutManager as LinearLayoutManager).findLastVisibleItemPosition() >= sideAdapter.itemCount - 4) moreRelated()
+            }
+        })
+        root.addView(side, LinearLayout.LayoutParams(0, -1, 0f))
         setContentView(root)
+        applyWide()
         WindowCompat.setDecorFitsSystemWindows(window, true)
 
         gestures()
@@ -320,6 +337,23 @@ class YtWatchActivity : AppCompatActivity() {
                 when { morePanel?.visibility == View.VISIBLE -> hideMore(); full -> exitFull(); else -> minimize() }
             }
         })
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyWide()
+    }
+
+    /** Планшет в горизонтали — две колонки (видео + описание | похожие); иначе — одна лента, как на телефоне. */
+    private fun applyWide() {
+        val w = tablet && !full && resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val changed = w != wide
+        wide = w
+        root.orientation = if (w) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        leftCol.layoutParams = if (w) LinearLayout.LayoutParams(0, -1, 0.64f) else LinearLayout.LayoutParams(-1, 0, 1f)
+        side.layoutParams = if (w) LinearLayout.LayoutParams(0, -1, 0.36f) else LinearLayout.LayoutParams(0, -1, 0f)
+        side.visibility = if (w) View.VISIBLE else View.GONE
+        if (changed) { adapter.notifyDataSetChanged(); sideAdapter.notifyDataSetChanged() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -398,8 +432,10 @@ class YtWatchActivity : AppCompatActivity() {
     private fun enterFull() {
         if (full || leaving != null || svc?.current() == null) return
         full = true; armedPortrait = false
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // планшет: полный экран в том положении, как держат (как в YouTube)
+        if (!tablet) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         list.visibility = View.GONE
+        applyWide()
         (videoBox as Ratio).fill = true
         videoBox.layoutParams = LinearLayout.LayoutParams(-1, -1)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -413,10 +449,11 @@ class YtWatchActivity : AppCompatActivity() {
         if (!full) return
         full = false; armedLand = false
         hideMore()
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (!tablet) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         (videoBox as Ratio).fill = false
         videoBox.layoutParams = LinearLayout.LayoutParams(-1, -2)
         list.visibility = View.VISIBLE
+        applyWide()
         WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
         root.post { androidx.core.view.ViewCompat.requestApplyInsets(window.decorView) }   // иначе видео остаётся под строкой состояния
         paintFull(); showControls(); resetZoom()
@@ -451,7 +488,7 @@ class YtWatchActivity : AppCompatActivity() {
     private val orient by lazy {
         object : OrientationEventListener(this) {
             override fun onOrientationChanged(o: Int) {
-                if (o == ORIENTATION_UNKNOWN || leaving != null) return
+                if (o == ORIENTATION_UNKNOWN || leaving != null || tablet) return   // планшет: поворот — две колонки, не полный экран
                 val rot = runCatching { Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION) }.getOrDefault(0) == 1
                 if (!rot) return
                 val portrait = o < 25 || o > 335
@@ -791,7 +828,7 @@ class YtWatchActivity : AppCompatActivity() {
         val sc = 1f + (miniScale() - 1f) * dragP
         videoBox.scaleX = sc; videoBox.scaleY = sc
         root.translationY = miniY() * dragP
-        list.alpha = (1f - dragP * 1.8f).coerceAtLeast(0f)
+        list.alpha = (1f - dragP * 1.8f).coerceAtLeast(0f); side.alpha = list.alpha
         root.background?.alpha = ((1f - dragP) * 255).toInt()
     }
 
@@ -917,7 +954,7 @@ class YtWatchActivity : AppCompatActivity() {
         hideEnd()
         val my = ++gen
         info = null; related.clear(); relCont = null; topComment = null; authorVids = null; chapters = emptyList(); drawSegments()
-        adapter.notifyDataSetChanged(); list.scrollToPosition(0)
+        adapter.notifyDataSetChanged(); sideAdapter.notifyDataSetChanged(); list.scrollToPosition(0); side.scrollToPosition(0)
         val u = c.uri
         val vid = YouTube.videoId(u)
         Thread {
@@ -935,7 +972,7 @@ class YtWatchActivity : AppCompatActivity() {
                 if (my != gen) return@post
                 related.addAll(normal.filter { YouTube.videoId(it.url) != vid }); relCont = cont
                 if (sh.isNotEmpty()) shorts = sh
-                adapter.notifyDataSetChanged()
+                adapter.notifyDataSetChanged(); sideAdapter.notifyDataSetChanged()
             }
         }.start()
         Thread {
@@ -964,6 +1001,7 @@ class YtWatchActivity : AppCompatActivity() {
                 val from = adapter.itemCount
                 related.addAll(add); relCont = p.next.takeIf { add.isNotEmpty() }
                 adapter.notifyItemRangeInserted(from, adapter.itemCount - from)
+                sideAdapter.notifyDataSetChanged()
             }
         }.start()
     }
@@ -979,7 +1017,8 @@ class YtWatchActivity : AppCompatActivity() {
     private inner class FeedAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         // 0 — шапка; дальше похожие; после 3-го — полка Shorts
         private fun shelfAt() = if (shorts.isNotEmpty() && related.size >= 3) 4 else -1
-        override fun getItemCount() = 1 + related.size + (if (shelfAt() > 0) 1 else 0)
+        // планшет в горизонтали: здесь только шапка, похожие — справа (SideAdapter)
+        override fun getItemCount() = if (wide) 1 else 1 + related.size + (if (shelfAt() > 0) 1 else 0)
         override fun getItemViewType(p: Int) = when { p == 0 -> 0; p == shelfAt() -> 2; else -> 1 }
         private fun relAt(p: Int): YouTube.Vid { val sh = shelfAt(); return related[p - 1 - (if (sh in 1 until p) 1 else 0)] }
         override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder = object : RecyclerView.ViewHolder(
@@ -991,6 +1030,13 @@ class YtWatchActivity : AppCompatActivity() {
                 else -> bindCard(h.itemView, relAt(p))
             }
         }
+    }
+
+    /** Похожие справа от видео (планшет в горизонтали). */
+    private inner class SideAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = if (wide) related.size else 0
+        override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder = object : RecyclerView.ViewHolder(videoCard()) {}
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, p: Int) { bindCard(h.itemView, related[p]) }
     }
 
     // ---- шапка: название, канал, кнопки, комментарии ----

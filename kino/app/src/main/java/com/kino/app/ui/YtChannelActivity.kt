@@ -63,6 +63,12 @@ class YtChannelActivity : AppCompatActivity() {
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private fun px(v: Float) = (v * resources.displayMetrics.density).toInt()
     private val wide by lazy { resources.displayMetrics.widthPixels / resources.displayMetrics.density >= 600 }
+    /** Колонок роликов: телефон — 1, планшет вертикально — 2, планшет горизонтально — 3 (как в YouTube). */
+    private fun cols(): Int { val dp = resources.configuration.screenWidthDp; return if (dp >= 900) 3 else if (dp >= 600) 2 else 1 }
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::list.isInitialized) (list.layoutManager as? GridLayoutManager)?.let { it.spanCount = if (cols() == 1) 3 else 6; it.spanSizeLookup.invalidateSpanIndexCache(); list.requestLayout() }
+    }
 
     private val BG = 0xFF0F0F0F.toInt()
     private val GRAY = 0xFFAAAAAA.toInt()
@@ -122,16 +128,17 @@ class YtChannelActivity : AppCompatActivity() {
             itemAnimator = null; isVerticalScrollBarEnabled = false; clipToPadding = false
             setPadding(0, 0, 0, px(16f))
         }
-        val span = if (wide) 6 else 3
-        list.layoutManager = GridLayoutManager(this, span).apply {
+        // ролик — span/колонки (1 / 2 / 3 в ряд), Shorts — 1 часть (3 / 6 в ряд)
+        list.layoutManager = GridLayoutManager(this, if (cols() == 1) 3 else 6).apply {
+            val glm = this
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                 override fun getSpanSize(p: Int): Int = when (val r = rows.getOrNull(p)) {
                     is Row.It -> when (r.item) {
                         is Item.Short -> 1
-                        is Item.Video, is Item.Playlist -> if (wide) 3 else span
-                        else -> span
+                        is Item.Video, is Item.Playlist -> glm.spanCount / cols().coerceAtMost(glm.spanCount)
+                        else -> glm.spanCount
                     }
-                    else -> span
+                    else -> glm.spanCount
                 }
             }
         }
