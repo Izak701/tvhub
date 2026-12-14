@@ -140,7 +140,7 @@ object DevErrors {
     private fun banner(e: Err) {
         val a = top ?: run { pending = e; return }
         if (a.isFinishing) return
-        val token = a.window?.decorView?.windowToken ?: run { pending = e; return }
+        if (a.window?.decorView?.windowToken == null) { pending = e; return }
         bannerView?.let { removeBanner(it) }
         main.removeCallbacks(hideBanner)
         val box = LinearLayout(a).apply {
@@ -165,8 +165,8 @@ object DevErrors {
             android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.WRAP_CONTENT,
             android.view.WindowManager.LayoutParams.TYPE_APPLICATION,
             android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            android.graphics.PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP; this.token = token; title = "dev-error" }
-        if (runCatching { a.windowManager.addView(wrap, lp) }.isFailure) return
+            android.graphics.PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP; title = "dev-error" }   // токен окна приложения подставит сам WindowManager экрана
+        runCatching { a.windowManager.addView(wrap, lp) }.onFailure { android.util.Log.w("DevErr", "banner: $it"); return }
         wrap.alpha = 0f; wrap.animate().alpha(1f).setDuration(200).start()
         bannerView = wrap
         main.postDelayed(hideBanner, 6000)

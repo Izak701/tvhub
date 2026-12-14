@@ -31,10 +31,8 @@ adb shell "[ -f $F ] || echo '<map></map>' > $F; sed -i 's|</map>|<boolean name=
 adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 5
 adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:9/broken.mp4?token=SECRET123&sig=abc' --esal names 'Битое видео'"
 sleep 4; shot de_banner 2
-tap "нажмите — подробности" || true
-b=$(adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o 'text="⚠[^"]*"[^>]*bounds="[^"]*"' | head -1 | grep -o 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
-[ -n "$b" ] && adb shell input tap $b
+adb shell input tap 960 90   # всплывашка сверху (своё окно, uiautomator его не видит)
 shot de_details 2
 adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o 'SECRET123' | head -1 | sed 's/^/УТЕЧКА: /'
 adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -c 'broken.mp4?…' | sed 's/^/вырезано ссылок: /'
-adb logcat -d | grep -E "FATAL|E AndroidRuntime" | head
+adb logcat -d | grep -E "FATAL|E AndroidRuntime|DevErr" | head
