@@ -273,6 +273,7 @@ class YtWatchActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         super.onCreate(savedInstanceState)
+        intent?.getStringExtra("listTitle")?.let { listTitle = it }   // открыли извне (проверка, ярлык) с названием плейлиста
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = 0xFF0F0F0F.toInt()
