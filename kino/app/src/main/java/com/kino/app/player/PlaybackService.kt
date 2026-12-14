@@ -666,6 +666,7 @@ class PlaybackService : Service() {
      * без посредника; не вышло — сообщаем причину (код ответа сервера), чтобы было что прислать в отчёте.
      */
     private var midEndTries = 0
+    private var midEndAt = 0L
     /** Повторять текущее видео. */
     var loopOne = false
     /** Автоперезапусков одного ролика за минуту — защита от зацикливания (видео «прыгает» назад каждые несколько секунд). */
@@ -818,6 +819,8 @@ class PlaybackService : Service() {
             MediaPlayer.Event.TimeChanged -> {
                 if (maxTime - startedAt < 3000 && ev.timeChanged - startedAt >= 3000) android.util.Log.i("KinoYT", "playing ok t=${ev.timeChanged} q=$qualityIdx/${qualities.size}")
                 if (ev.timeChanged > maxTime) maxTime = ev.timeChanged; applyPendingStart()
+                // после обрыва снова отыграли 2 минуты — связь наладилась, следующий обрыв считаем заново (длинный фильм может оборваться не раз)
+                if (midEndTries > 0 && ev.timeChanged - midEndAt > 120_000) midEndTries = 0
             }
             MediaPlayer.Event.Buffering -> Awake.ping(this)   // грузится — лаунчеру: заставку не включать
             MediaPlayer.Event.EndReached -> {
@@ -831,10 +834,17 @@ class PlaybackService : Service() {
                 // «Видео закончилось» посреди просмотра: поток оборвался (ссылка протухла, сеть, посредник) —
                 // это не конец ролика. Тихо открываем заново с того же места (до 3 раз на ролик).
                 val at = vlcTime().coerceAtLeast(maxTime)
-                if (durationMs > 60_000 && at in 5_000 until durationMs - 20_000 && midEndTries < 3) {
-                    midEndTries++
-                    android.util.Log.w("KinoYT", "mid end at=$at dur=$durationMs try=$midEndTries")
-                    handler.post { midEnd(at) }
+                if (durationMs > 60_000 && at in 5_000 until durationMs - 20_000) {
+                    // обычное восстановление — не ошибка (в «Режиме разработчика» не всплывает, в журнале остаётся)
+                    if (midEndTries < 3) {
+                        midEndTries++; midEndAt = at
+                        android.util.Log.i("KinoYT", "mid end at=$at dur=$durationMs try=$midEndTries")
+                        handler.post { midEnd(at) }
+                        listener?.onVlcEvent(ev); return
+                    }
+                    // попытки кончились — это ошибка, а не конец ролика: не отмечаем просмотренным и не листаем дальше
+                    android.util.Log.w("KinoYT", "mid end: не удалось продолжить at=$at dur=$durationMs")
+                    handler.post { err("Видео обрывается на ${at / 60000}:${"%02d".format(at / 1000 % 60)}. Проверьте интернет и попробуйте ещё раз.") }
                     listener?.onVlcEvent(ev); return
                 }
                 markWatched(index)
