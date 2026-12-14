@@ -93,6 +93,12 @@ object DevErrors {
                     val m = LINE.find(line) ?: continue
                     val lvl = m.groupValues[1]; val tag = m.groupValues[2].trim(); val msg = m.groupValues[3]
                     if (tag in noiseTags || tag.startsWith("cr_")) continue
+                    // только наше: свои метки Kino*, вылеты, исключения в нашем коде. Системные «ошибки» прокрутки, графики,
+                    // сети (SplineOverScroller и т.п. на Xiaomi) — шум, на экран не выводим (в журнале вокруг ошибки они остаются)
+                    val ours = tag.startsWith("Kino") || tag in setOf("AndroidRuntime", "DEBUG", "CrashLog", "DevErr") ||
+                        msg.contains("com.kino.app") || (tag == "System.err" && (msg.contains("Exception") || msg.contains("Error")))
+                    val inTrace = tag == traceTag && trace.isNotEmpty()
+                    if (!ours && !inTrace) continue
                     val isErr = lvl == "E" || lvl == "F" || (lvl == "W" && tag in warnTags)
                     if (!isErr) continue
                     val cont = msg.startsWith("\tat ") || msg.startsWith("at ") || msg.startsWith("Caused by") || msg.startsWith("\t...") || msg.startsWith("\tSuppressed")
