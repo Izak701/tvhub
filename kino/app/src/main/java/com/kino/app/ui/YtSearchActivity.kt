@@ -57,6 +57,12 @@ class YtSearchActivity : AppCompatActivity() {
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private fun px(v: Float) = (v * resources.displayMetrics.density).toInt()
     private val wide by lazy { resources.displayMetrics.widthPixels / resources.displayMetrics.density >= 600 }
+    /** Колонок роликов: телефон — 1, планшет вертикально — 2, планшет горизонтально — 3 (как в YouTube). */
+    private fun cols(): Int { val dp = resources.configuration.screenWidthDp; return if (dp >= 900) 3 else if (dp >= 600) 2 else 1 }
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::results.isInitialized) (results.layoutManager as? GridLayoutManager)?.let { it.spanCount = cols(); it.spanSizeLookup.invalidateSpanIndexCache(); results.requestLayout() }
+    }
     private val BG = 0xFF0F0F0F.toInt()
     private val GRAY = 0xFFAAAAAA.toInt()
     private val WHITE = 0xFFF1F1F1.toInt()
@@ -110,10 +116,10 @@ class YtSearchActivity : AppCompatActivity() {
         val body = FrameLayout(this)
         results = RecyclerView(this).apply {
             itemAnimator = null; clipToPadding = false; setPadding(0, 0, 0, px(24f))
-            val span = if (wide) 2 else 1
-            layoutManager = GridLayoutManager(this@YtSearchActivity, span).apply {
+            layoutManager = GridLayoutManager(this@YtSearchActivity, cols()).apply {
+                val glm = this
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                    override fun getSpanSize(p: Int) = if (items.getOrNull(p) is Item.Video || items.getOrNull(p) is Item.Playlist) 1 else span
+                    override fun getSpanSize(p: Int) = if (items.getOrNull(p) is Item.Video || items.getOrNull(p) is Item.Playlist) 1 else glm.spanCount
                 }
             }
             adapter = this@YtSearchActivity.adapter

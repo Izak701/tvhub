@@ -236,11 +236,13 @@ class YouTubeActivity : AppCompatActivity() {
         }
         val accent = ContextCompat.getColor(this, R.color.accent)
         // ТВ: слева — меню разделов (как в Kino); телефон: разделы внизу, как в приложении YouTube
+        // планшет — как приложение YouTube на планшете: разделы в узкой колонке слева, а не внизу
+        val tabletRail = !tv && resources.configuration.smallestScreenWidthDp >= 600
         val outer = LinearLayout(this).apply {
-            orientation = if (tv) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            orientation = if (tv || tabletRail) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setBackgroundColor(ContextCompat.getColor(this@YouTubeActivity, R.color.bg))
         }
-        val railW = if (tv) px(210f) else 0
+        val railW = if (tv) px(210f) else if (tabletRail) px(76f) else 0
         if (tv) {
             tabs = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -275,11 +277,14 @@ class YouTubeActivity : AppCompatActivity() {
         } else {
             // нижняя панель: разделы + аккаунт; обновить — потянуть ленту вниз, поиск — строка сверху
             tabs = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(0xFF161618.toInt())
-                setPadding(px(2f), px(4f), px(2f), px(4f))
+                orientation = if (tabletRail) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                setBackgroundColor(if (tabletRail) 0xFF0F0F0F.toInt() else 0xFF161618.toInt())
+                if (tabletRail) setPadding(0, px(8f), 0, px(8f)) else setPadding(px(2f), px(4f), px(2f), px(4f))
             }
-            fun bottom(v: LinearLayout) = v.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(1f); marginEnd = px(1f) }; tabs.addView(it) }
+            fun bottom(v: LinearLayout) = v.also {
+                it.layoutParams = if (tabletRail) LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6f) }
+                    else LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(1f); marginEnd = px(1f) }
+                tabs.addView(it) }
             // телефон: «В тренде» — значком у строки поиска (как «Навигатор» в YouTube), внизу места мало
             // телефон — как в YouTube: Главная · Shorts · Подписки · Вы (остальное — в «Вы»)
             // значки как в YouTube: выбранный — залитый, остальные — контуром
@@ -288,9 +293,11 @@ class YouTubeActivity : AppCompatActivity() {
             for (t in if (vk) listOf(Tab.HOME) else listOf(Tab.HOME, Tab.SHORTS)) bottom(railItem(ytIcons.getValue(t).second, t.title) {
                 if (t == Tab.SHORTS) openShortsFeed() else if (!reselect(t)) show(t) }).also { it.tag = ytIcons[t]; railTabs += t to it }
             youItem = bottom(railItem(R.drawable.ic_yt_account, "Вы") { showYou() })
-            // только значки, без подписей — как в новом YouTube
+            // телефон: только значки, без подписей — как в новом YouTube; планшет: значок и подпись под ним (как rail в YouTube)
             for (i in 0 until tabs.childCount) (tabs.getChildAt(i) as? LinearLayout)?.let { v ->
-                v.getChildAt(1)?.visibility = View.GONE; v.contentDescription = (v.getChildAt(1) as? TextView)?.text
+                v.contentDescription = (v.getChildAt(1) as? TextView)?.text
+                if (tabletRail) { v.setPadding(0, px(14f), 0, px(12f)); return@let }
+                v.getChildAt(1)?.visibility = View.GONE
                 (v.getChildAt(0) as ImageView).layoutParams = LinearLayout.LayoutParams(px(28f), px(28f)); v.setPadding(0, px(12f), 0, px(12f)) }
             accountItem = youItem!!
         }
@@ -301,7 +308,10 @@ class YouTubeActivity : AppCompatActivity() {
             setPadding(side, px(if (tv) 22f else 10f), side, 0)
         }
         if (tv) outer.addView(root, LinearLayout.LayoutParams(0, -1, 1f))
-        else {
+        else if (tabletRail) {
+            outer.addView(tabs, LinearLayout.LayoutParams(railW, -1))
+            outer.addView(root, LinearLayout.LayoutParams(0, -1, 1f))
+        } else {
             outer.addView(root, LinearLayout.LayoutParams(-1, 0, 1f))
             outer.addView(View(this).apply { setBackgroundColor(0x1AFFFFFF) }, LinearLayout.LayoutParams(-1, px(1f)))
             outer.addView(tabs, LinearLayout.LayoutParams(-1, -2))
