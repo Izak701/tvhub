@@ -97,8 +97,8 @@ object DevErrors {
                     // сети (SplineOverScroller и т.п. на Xiaomi) — шум, на экран не выводим (в журнале вокруг ошибки они остаются)
                     val ours = tag.startsWith("Kino") || tag in setOf("AndroidRuntime", "DEBUG", "CrashLog", "DevErr") ||
                         msg.contains("com.kino.app") || (tag == "System.err" && (msg.contains("Exception") || msg.contains("Error")))
-                    val cont = tag == traceTag && trace.isNotEmpty()
-                    if (!ours && !cont) continue
+                    val inTrace = tag == traceTag && trace.isNotEmpty()
+                    if (!ours && !inTrace) continue
                     val isErr = lvl == "E" || lvl == "F" || (lvl == "W" && tag in warnTags)
                     if (!isErr) continue
                     val cont = msg.startsWith("\tat ") || msg.startsWith("at ") || msg.startsWith("Caused by") || msg.startsWith("\t...") || msg.startsWith("\tSuppressed")
