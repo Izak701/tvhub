@@ -210,7 +210,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (uri != healUri) { healUri = uri; heals = 0 }
         if (isFinishing || toMini || voutNow > 0 || heals >= 2 || !s.mp.isPlaying || s.mp.videoTracksCount <= 0) return@Runnable
         heals++
-        android.util.Log.w("KinoPlay", "видео пропало — возвращаю ($heals)")
+        // обычное восстановление (например, после разворота мини-плеера) — не ошибка: в журнал, но не на экран режима разработчика
+        android.util.Log.i("KinoPlay", "видео пропало — возвращаю ($heals)")
         reattachVideo()
     }
 
