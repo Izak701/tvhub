@@ -46,7 +46,7 @@ object DevErrors {
     private val noiseTags = setOf("chromium", "cr_media", "cr_AwContents", "OpenGLRenderer", "AdrenoGLES", "libc", "BufferQueueProducer",
         "Gralloc4", "qdgralloc", "ion", "MediaCodec", "CCodec", "Codec2Client", "ACodec", "ResourceManagerService", "AudioTrack",
         "ExoPlayerImpl", "SurfaceComposerClient", "FrameEvents", "BLASTBufferQueue", "HwBinder", "TrafficStats", "ziparchive",
-        "Perf", "AppOps", "VLC", "libvlc", "VLC/LibVLC", "OplusCustomizeRestrictionManager", "MiuiFrameRateSyncManager", "libEGL", "EGL_emulation", "vulkan")
+        "Perf", "AppOps", "TurboSchedMonitor", "MiuiProcessManager", "BoostFramework", "OplusAppHeap", "Looper", "MIUIInput", "VLC", "libvlc", "VLC/LibVLC", "OplusCustomizeRestrictionManager", "MiuiFrameRateSyncManager", "libEGL", "EGL_emulation", "vulkan")
 
     fun enabled(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE).let {
         it.getBoolean("dev_mode", false) && it.getBoolean("dev_errors", true)
@@ -96,7 +96,7 @@ object DevErrors {
                     // только наше: свои метки Kino*, вылеты, исключения в нашем коде. Системные «ошибки» прокрутки, графики,
                     // сети (SplineOverScroller и т.п. на Xiaomi) — шум, на экран не выводим (в журнале вокруг ошибки они остаются)
                     val ours = tag.startsWith("Kino") || tag in setOf("AndroidRuntime", "DEBUG", "CrashLog", "DevErr") ||
-                        msg.contains("com.kino.app") || (tag == "System.err" && (msg.contains("Exception") || msg.contains("Error")))
+                        Regex("""(\bat com\.kino\.app\.|Exception|Error:)""").containsMatchIn(msg) && msg.contains("com.kino.app") || (tag == "System.err" && (msg.contains("Exception") || msg.contains("Error")))
                     val inTrace = tag == traceTag && trace.isNotEmpty()
                     if (!ours && !inTrace) continue
                     val isErr = lvl == "E" || lvl == "F" || (lvl == "W" && tag in warnTags)
