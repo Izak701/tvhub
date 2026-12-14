@@ -193,19 +193,25 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return true
     }
 
-    private var lastHeal = 0L
     private var voutNow = 0
+    private var healUri: String? = null
+    private var heals = 0
+    /**
+     * Картинка пропала, а звук идёт. Только если её нет 2 с подряд и не больше 2 раз на ролик:
+     * само переподключение на миг тоже даёт «0 картинок», и раньше это зацикливалось — видео дёргалось каждые 3–5 с.
+     */
     private fun healVideo() {
-        handler.postDelayed({
-            val s = svc ?: return@postDelayed
-            if (isFinishing || toMini || !s.mp.isPlaying || s.mp.videoTracksCount <= 0 || android.os.SystemClock.uptimeMillis() - lastHeal < 3000) return@postDelayed
-            if (runCatching { s.mp.vlcVout.areViewsAttached() && s.mp.videoTrack != -1 }.getOrDefault(false) && voutNow > 0) return@postDelayed
-            lastHeal = android.os.SystemClock.uptimeMillis()
-            android.util.Log.w("KinoPlay", "видео пропало — возвращаю")
-            runCatching { s.mp.setVideoTrackEnabled(false) }
-            reattachVideo()
-            runCatching { s.mp.setVideoTrackEnabled(true) }
-        }, 500)
+        handler.removeCallbacks(healRun)
+        handler.postDelayed(healRun, 2000)
+    }
+    private val healRun = Runnable {
+        val s = svc ?: return@Runnable
+        val uri = s.current()?.uri
+        if (uri != healUri) { healUri = uri; heals = 0 }
+        if (isFinishing || toMini || voutNow > 0 || heals >= 2 || !s.mp.isPlaying || s.mp.videoTracksCount <= 0) return@Runnable
+        heals++
+        android.util.Log.w("KinoPlay", "видео пропало — возвращаю ($heals)")
+        reattachVideo()
     }
 
     private fun reattachVideo() {
@@ -355,6 +361,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
             MediaPlayer.Event.Vout -> {
                 voutNow = ev.voutCount
+                if (ev.voutCount > 0) handler.removeCallbacks(healRun)
                 if (ev.voutCount > 0) findViewById<View>(R.id.audioArt).visibility = View.GONE
                 // картинка пропала, а звук идёт (видео отняли/сбросили) — вернуть её
                 else if (svc?.mp?.isPlaying == true && !isFinishing && !toMini && hasWindowFocus()) healVideo()

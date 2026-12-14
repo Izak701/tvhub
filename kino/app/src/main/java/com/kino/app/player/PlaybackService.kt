@@ -647,7 +647,7 @@ class PlaybackService : Service() {
                 android.util.Log.w("KinoYT", "звук был выключен — включаю"); runCatching { mp.audioTrack = real[0].id }
             }
             real.isNotEmpty() -> Unit
-            q != null && audioStep < 1 + q.audioAlts.size -> {
+            q != null && audioStep < 1 + q.audioAlts.size && !tooManyRestarts() -> {
                 audioStep++
                 android.util.Log.w("KinoYT", "нет звука — запасной вариант $audioStep/${1 + q.audioAlts.size}")
                 playCurrent(vlcTime().coerceAtLeast(0L), keepQuality = true)
@@ -665,8 +665,22 @@ class PlaybackService : Service() {
     private var midEndTries = 0
     /** Повторять текущее видео. */
     var loopOne = false
+    /** Автоперезапусков одного ролика за минуту — защита от зацикливания (видео «прыгает» назад каждые несколько секунд). */
+    private val restarts = ArrayList<Long>()
+    private var restartsUri: String? = null
+    private fun tooManyRestarts(): Boolean {
+        val u = current()?.uri; val now = System.currentTimeMillis()
+        if (u != restartsUri) { restartsUri = u; restarts.clear() }
+        restarts.removeAll { now - it > 60_000 }
+        restarts += now
+        if (restarts.size <= 4) return false
+        android.util.Log.w("KinoYT", "слишком много перезапусков — останавливаю восстановление")
+        return true
+    }
+
     private fun midEnd(at: Long) {
         val it = current() ?: return
+        if (tooManyRestarts()) { listener?.onError("Видео постоянно обрывается. Попробуйте другое качество или откройте позже."); return }
         listener?.onInfo("Связь с видео прервалась — продолжаю с ${at / 60000}:${"%02d".format(at / 1000 % 60)}")
         val yt = YouTube.isYoutube(it.uri)
         if (yt) { YouTube.forgetCaches(); playCurrent(at, keepQuality = true); return }
@@ -681,11 +695,13 @@ class PlaybackService : Service() {
         val yt = YouTube.isYoutube(it.uri)
         val hls = qualities.indexOfLast { q -> q.height == 0 && q.url != null }
         when {
+            tooManyRestarts() -> listener?.onError("Видео постоянно обрывается. Попробуйте другое качество или откройте позже.")
             earlyStep == 0 -> {
                 earlyStep = 1
                 if (yt) YouTube.forgetCaches()
                 listener?.onInfo("Видео не загрузилось — пробую ещё раз")
-                playCurrent()
+                // уже шло — с того же места (а не с сохранённого: у музыки место не сохраняется)
+                playCurrent(if (maxTime > 5000) maxTime else -1L)
                 earlyStep = 1
             }
             yt && earlyStep == 1 && hls >= 0 && hls != qualityIdx -> {

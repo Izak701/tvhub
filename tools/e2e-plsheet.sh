@@ -20,6 +20,7 @@ P
 )
   [ -n "$b" ] && { adb shell input tap $b; echo "tap '$1' $b"; } || echo "нет '$1' на экране"
 }
+adb root >/dev/null 2>&1; sleep 3
 adb install -r -g "$APK" || exit 1
 adb shell wm size 1080x2400; adb shell wm density 440; sleep 2
 adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 4
