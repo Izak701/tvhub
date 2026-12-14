@@ -56,7 +56,7 @@ object DevErrors {
         app = c.applicationContext
         (app as android.app.Application).registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: Activity) { top = a; pending?.let { e -> pending = null; main.postDelayed({ banner(e) }, 600) } }
-            override fun onActivityPaused(a: Activity) { if (top === a) top = null }
+            override fun onActivityPaused(a: Activity) { if (top === a) { top = null; main.removeCallbacks(hideBanner); bannerView?.let { removeBanner(it) }; bannerView = null } }
             override fun onActivityCreated(a: Activity, b: android.os.Bundle?) {}
             override fun onActivityStarted(a: Activity) {}
             override fun onActivityStopped(a: Activity) {}
@@ -131,7 +131,8 @@ object DevErrors {
     // ---------------- всплывашка ----------------
 
     private var bannerView: View? = null
-    private val hideBanner = Runnable { bannerView?.let { v -> v.animate().alpha(0f).setDuration(250).withEndAction { (v.parent as? ViewGroup)?.removeView(v) }.start() }; bannerView = null }
+    private fun removeBanner(v: View) { runCatching { (v.context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).removeView(v) } }
+    private val hideBanner = Runnable { bannerView?.let { v -> v.animate().alpha(0f).setDuration(250).withEndAction { removeBanner(v) }.start() }; bannerView = null }
 
     private fun dp(a: Context, v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, a.resources.displayMetrics).toInt()
 
@@ -139,8 +140,8 @@ object DevErrors {
     private fun banner(e: Err) {
         val a = top ?: run { pending = e; return }
         if (a.isFinishing) return
-        val root = a.window?.decorView as? FrameLayout ?: return
-        bannerView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        val token = a.window?.decorView?.windowToken ?: run { pending = e; return }
+        bannerView?.let { removeBanner(it) }
         main.removeCallbacks(hideBanner)
         val box = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
@@ -157,10 +158,17 @@ object DevErrors {
             })
             setOnClickListener { main.removeCallbacks(hideBanner); hideBanner.run(); details(a, e) }
         }
-        val top = if (Build.VERSION.SDK_INT >= 23) a.window.decorView.rootWindowInsets?.systemWindowInsetTop ?: 0 else 0
-        root.addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(a, 10f), top + dp(a, 8f), dp(a, 10f), 0) })
-        box.alpha = 0f; box.animate().alpha(1f).setDuration(200).start()
-        bannerView = box
+        // своё окно поверх всего приложения (и поверх окна ошибки): иначе диалог перекрывает и не даёт нажать
+        val sb = a.resources.getIdentifier("status_bar_height", "dimen", "android").takeIf { it > 0 }?.let { a.resources.getDimensionPixelSize(it) } ?: 0
+        val wrap = FrameLayout(a).apply { setPadding(dp(a, 10f), sb + dp(a, 6f), dp(a, 10f), 0); addView(box, FrameLayout.LayoutParams(-1, -2)) }
+        val lp = android.view.WindowManager.LayoutParams(
+            android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            android.graphics.PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP; this.token = token; title = "dev-error" }
+        if (runCatching { a.windowManager.addView(wrap, lp) }.isFailure) return
+        wrap.alpha = 0f; wrap.animate().alpha(1f).setDuration(200).start()
+        bannerView = wrap
         main.postDelayed(hideBanner, 6000)
     }
 
