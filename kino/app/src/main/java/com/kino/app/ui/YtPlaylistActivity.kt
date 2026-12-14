@@ -177,6 +177,7 @@ class YtPlaylistActivity : AppCompatActivity() {
     private fun playFrom(i: Int) {
         if (vids.isEmpty()) return
         val l = vids.take(300)
+        YtWatchActivity.setList(l, header?.owner)
         PlayerActivity.open(this, l.map { it.url }, l.map { it.title }, i.coerceIn(0, l.lastIndex), listTitle = header?.title ?: "Плейлист")
     }
 

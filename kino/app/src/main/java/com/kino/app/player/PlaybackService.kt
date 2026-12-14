@@ -50,7 +50,8 @@ class PlaybackService : Service() {
     data class Item(val uri: String, val name: String)
     /** Вариант качества: url — отдельный поток HLS, maxHeight — ограничение для DASH/адаптивных. */
     data class Quality(val label: String, val url: String? = null, val height: Int = 0, val maxHeight: Int = 0, val bw: Long = 0,
-                       /** отдельная звуковая дорожка (YouTube: видео без звука) */ val audio: String? = null)
+                       /** отдельная звуковая дорожка (YouTube: видео без звука) */ val audio: String? = null,
+                       /** запасные звуковые дорожки — если первая не загрузилась (у части роликов VEVO) */ val audioAlts: List<String> = emptyList())
 
     interface Listener {
         fun onVlcEvent(ev: MediaPlayer.Event)
@@ -309,7 +310,7 @@ class PlaybackService : Service() {
         val token = ++loadToken
         if (!keepQuality) {
             stallStep = 0; swDecode = false
-            if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyStep = 0; noChunk = false; midEndTries = 0 }
+            if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyStep = 0; noChunk = false; midEndTries = 0; audioStep = 0 }
             qualities = emptyList(); qualityIdx = 0
             if (LinkResolver.needsResolve(it.uri)) {
                 // сначала читаем master-плейлист, чтобы сразу стартовать в нужном качестве
@@ -384,7 +385,13 @@ class PlaybackService : Service() {
         media.addOption(":http-user-agent=${Play.currentUa}")
         if (ref.isNotBlank() && !viaProxy) media.addOption(":http-referrer=$ref")
         if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
-        q?.audio?.let { a -> media.addOption(":input-slave=" + if (ytChunk(a)) StreamProxy.wrapYoutube(a) else a) }
+        audioNow = q?.audio?.let { a0 ->
+            // запасной звук: 1 — та же дорожка напрямую (без посредника), дальше — другие дорожки
+            val a = if (audioStep >= 2) q.audioAlts.getOrNull(audioStep - 2) ?: a0 else a0
+            media.addOption(":input-slave=" + if (audioStep == 0 && ytChunk(a)) StreamProxy.wrapYoutube(a) else a); a
+        }
+        handler.removeCallbacks(audioCheck)
+        if (audioNow != null) handler.postDelayed(audioCheck, 4000)
         // продолжение: стартуем с начала и, как только поток пошёл, перематываем сами и проверяем,
         // что действительно оказались на нужном месте (":start-time" многие потоки игнорируют или на нём виснут)
         if (startMs > 0 && startFallback == it.uri) media.addOption(":start-time=${startMs / 1000.0}")
@@ -622,6 +629,32 @@ class PlaybackService : Service() {
     /** последняя причина, почему YouTube не отдал ссылки (для сообщения и отчёта) */
     @Volatile var lastResolveError: String? = null
     private var earlyStep = 0
+
+    /** Звук отдельной дорожкой (YouTube): шаг запасного варианта и что сейчас подключено. */
+    private var audioStep = 0
+    private var audioNow: String? = null
+
+    /**
+     * Видео идёт, а звука нет (дорожка не загрузилась или выключена) — у части музыкальных роликов.
+     * Включаем найденную дорожку; если её нет — та же напрямую, потом другие дорожки, с того же места.
+     */
+    private val audioCheck = Runnable {
+        if (audioNow == null || runCatching { !mp.isPlaying }.getOrDefault(true)) return@Runnable
+        val real = runCatching { mp.audioTracks?.filter { it.id >= 0 } }.getOrNull().orEmpty()
+        val q = qualities.getOrNull(qualityIdx)
+        when {
+            real.isNotEmpty() && runCatching { mp.audioTrack }.getOrDefault(0) < 0 -> {
+                android.util.Log.w("KinoYT", "звук был выключен — включаю"); runCatching { mp.audioTrack = real[0].id }
+            }
+            real.isNotEmpty() -> Unit
+            q != null && audioStep < 1 + q.audioAlts.size && !tooManyRestarts() -> {
+                audioStep++
+                android.util.Log.w("KinoYT", "нет звука — запасной вариант $audioStep/${1 + q.audioAlts.size}")
+                playCurrent(vlcTime().coerceAtLeast(0L), keepQuality = true)
+            }
+            else -> android.util.Log.w("KinoYT", "нет звука — запасные варианты кончились")
+        }
+    }
     /** YouTube напрямую, без посредника (если с ним не пошло) */
     private var noChunk = false
 
@@ -632,8 +665,22 @@ class PlaybackService : Service() {
     private var midEndTries = 0
     /** Повторять текущее видео. */
     var loopOne = false
+    /** Автоперезапусков одного ролика за минуту — защита от зацикливания (видео «прыгает» назад каждые несколько секунд). */
+    private val restarts = ArrayList<Long>()
+    private var restartsUri: String? = null
+    private fun tooManyRestarts(): Boolean {
+        val u = current()?.uri; val now = System.currentTimeMillis()
+        if (u != restartsUri) { restartsUri = u; restarts.clear() }
+        restarts.removeAll { now - it > 60_000 }
+        restarts += now
+        if (restarts.size <= 4) return false
+        android.util.Log.w("KinoYT", "слишком много перезапусков — останавливаю восстановление")
+        return true
+    }
+
     private fun midEnd(at: Long) {
         val it = current() ?: return
+        if (tooManyRestarts()) { listener?.onError("Видео постоянно обрывается. Попробуйте другое качество или откройте позже."); return }
         listener?.onInfo("Связь с видео прервалась — продолжаю с ${at / 60000}:${"%02d".format(at / 1000 % 60)}")
         val yt = YouTube.isYoutube(it.uri)
         if (yt) { YouTube.forgetCaches(); playCurrent(at, keepQuality = true); return }
@@ -648,11 +695,13 @@ class PlaybackService : Service() {
         val yt = YouTube.isYoutube(it.uri)
         val hls = qualities.indexOfLast { q -> q.height == 0 && q.url != null }
         when {
+            tooManyRestarts() -> listener?.onError("Видео постоянно обрывается. Попробуйте другое качество или откройте позже.")
             earlyStep == 0 -> {
                 earlyStep = 1
                 if (yt) YouTube.forgetCaches()
                 listener?.onInfo("Видео не загрузилось — пробую ещё раз")
-                playCurrent()
+                // уже шло — с того же места (а не с сохранённого: у музыки место не сохраняется)
+                playCurrent(if (maxTime > 5000) maxTime else -1L)
                 earlyStep = 1
             }
             yt && earlyStep == 1 && hls >= 0 && hls != qualityIdx -> {

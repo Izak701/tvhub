@@ -53,6 +53,10 @@ class YtWatchActivity : AppCompatActivity() {
     companion object {
         /** Название плейлиста, из которого открыли ролики (null — обычная очередь из ленты: карточку «Плейлист» не показываем). */
         @JvmStatic var listTitle: String? = null
+        /** Ролики плейлиста с каналом и длительностью (для панели «Плейлист», как в YouTube) и владелец плейлиста. */
+        @JvmStatic var listVids: Map<String, YouTube.Vid> = emptyMap()
+        @JvmStatic var listOwner: String? = null
+        fun setList(vids: List<YouTube.Vid>, owner: String?) { listVids = vids.associateBy { it.url }; listOwner = owner?.takeIf { it.isNotBlank() } }
 
         fun open(ctx: Context, uris: List<String>, names: List<String>, index: Int, startAt: Long = -1L,
                  referer: String = "", titleId: String? = null, sourceId: String? = null, listTitle: String? = null) {
@@ -269,6 +273,7 @@ class YtWatchActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         super.onCreate(savedInstanceState)
+        intent?.getStringExtra("listTitle")?.let { listTitle = it }   // открыли извне (проверка, ярлык) с названием плейлиста
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = 0xFF0F0F0F.toInt()
@@ -1011,24 +1016,64 @@ class YtWatchActivity : AppCompatActivity() {
         return card
     }
 
+    /** Панель плейлиста, как в YouTube: шапка «название / владелец · 4/100», компактные строки с каналом и длительностью. */
     private fun playlistSheet() {
         val s = svc ?: return
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val items = s.items.toList()
         var dlg: android.app.Dialog? = null
-        s.items.forEachIndexed { i, it ->
-            val cur = i == s.index
-            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12f), px(6f), px(12f), px(6f))
-                if (cur) setBackgroundColor(0x22FF0033); isClickable = true; isFocusable = true
-                setOnClickListener { dlg?.dismiss(); if (!cur) s.playIndex(i) } }
-            row.addView(tv(if (cur) "▶" else "${i + 1}", 12f, 0xFFAAAAAA.toInt()).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(px(26f), -2))
-            val th = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; setBackgroundColor(0xFF333333.toInt())
-                outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, px(6f).toFloat()) } } }
-            YouTube.videoId(it.uri)?.let { id -> ImageLoader.load(th, "https://i.ytimg.com/vi/$id/mqdefault.jpg") }
-            row.addView(th, LinearLayout.LayoutParams(px(112f), px(63f)).apply { marginEnd = px(10f) })
-            row.addView(tv(it.name, 14f, bold = cur).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
-            body.addView(row)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16f), 0, px(4f), px(10f)) }
+        val hc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        hc.addView(tv(listTitle ?: "Плейлист", 18f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        hc.addView(tv(listOfNotNull(listOwner, "${s.index + 1} / ${items.size}").joinToString(" · "), 13f, 0xFFAAAAAA.toInt()).apply { setPadding(0, px(2f), 0, 0) })
+        head.addView(hc, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(android.widget.ImageButton(this).apply { setImageResource(R.drawable.ic_close_x); setColorFilter(Color.WHITE); background = null
+            contentDescription = "Закрыть"; setOnClickListener { dlg?.dismiss() } }, LinearLayout.LayoutParams(px(48f), px(48f)))
+        body.addView(head)
+        body.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
+        val rv = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@YtWatchActivity); setPadding(0, px(4f), 0, px(12f)); clipToPadding = false }
+        rv.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun getItemCount() = items.size
+            override fun onCreateViewHolder(p: ViewGroup, t: Int): RecyclerView.ViewHolder {
+                val row = LinearLayout(this@YtWatchActivity).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(4f), px(6f), px(12f), px(6f))
+                    isClickable = true; isFocusable = true; layoutParams = RecyclerView.LayoutParams(-1, -2) }
+                row.addView(tv("", 12f, 0xFFAAAAAA.toInt()).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(px(28f), -2))
+                val box = FrameLayout(this@YtWatchActivity)
+                box.addView(ImageView(this@YtWatchActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; setBackgroundColor(0xFF333333.toInt())
+                    outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, px(8f).toFloat()) } } },
+                    FrameLayout.LayoutParams(-1, -1))
+                box.addView(tv("", 11f, bold = true).apply { setPadding(px(4f), 0, px(4f), 0)
+                    background = GradientDrawable().apply { setColor(0xCC000000.toInt()); cornerRadius = px(4f).toFloat() } },
+                    FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(4f), px(4f)) })
+                row.addView(box, LinearLayout.LayoutParams(px(112f), px(63f)).apply { marginEnd = px(12f) })
+                val col = LinearLayout(this@YtWatchActivity).apply { orientation = LinearLayout.VERTICAL }
+                col.addView(tv("", 14f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                col.addView(tv("", 12f, 0xFFAAAAAA.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, px(3f), 0, 0) })
+                row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                return object : RecyclerView.ViewHolder(row) {}
+            }
+            override fun onBindViewHolder(h: RecyclerView.ViewHolder, i: Int) {
+                val it = items[i]; val cur = i == s.index
+                val v = listVids[it.uri]
+                val row = h.itemView as LinearLayout
+                row.setBackgroundColor(if (cur) 0xFF3A2427.toInt() else Color.TRANSPARENT)
+                (row.getChildAt(0) as TextView).text = if (cur) "▶" else "${i + 1}"
+                val box = row.getChildAt(1) as FrameLayout
+                val th = box.getChildAt(0) as ImageView
+                th.setImageDrawable(null)
+                (v?.thumb ?: YouTube.videoId(it.uri)?.let { id -> "https://i.ytimg.com/vi/$id/mqdefault.jpg" })?.let { u -> ImageLoader.load(th, u) }
+                val d = (box.getChildAt(1) as TextView); val sec = v?.duration ?: 0L
+                d.text = if (sec <= 0) "" else if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec % 3600 / 60, sec % 60) else "%d:%02d".format(sec / 60, sec % 60)
+                d.visibility = if (sec > 0) View.VISIBLE else View.GONE
+                val col = row.getChildAt(2) as LinearLayout
+                (col.getChildAt(0) as TextView).apply { text = v?.title?.ifBlank { null } ?: it.name; typeface = if (cur) Typeface.DEFAULT_BOLD else Typeface.DEFAULT }
+                (col.getChildAt(1) as TextView).apply { text = v?.channel.orEmpty(); visibility = if (text.isNullOrBlank()) View.GONE else View.VISIBLE }
+                row.setOnClickListener { dlg?.dismiss(); if (!cur) s.playIndex(i) }
+            }
         }
-        dlg = YtSheet.show(this, "${listTitle ?: "Плейлист"} · ${s.index + 1} / ${s.items.size}", body)
+        body.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
+        (rv.layoutManager as LinearLayoutManager).scrollToPositionWithOffset((s.index - 1).coerceAtLeast(0), 0)
+        dlg = YtSheet.show(this, null, body, scroll = false)
     }
 
     // ---------- ролик не открылся: причина целиком + «Открыть на сайте YouTube» ----------
