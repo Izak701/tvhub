@@ -76,11 +76,19 @@ object YouTube {
 
     fun title(url: String): String? = runCatching { info(url).name }.getOrNull()?.takeIf { it.isNotBlank() }
 
+    /** Обычный звук (AAC/Opus), не Dolby: ec-3/ac-3 (itag 256/258/328/380) многие устройства не играют. */
+    private fun plainAudio(a: org.schabi.newpipe.extractor.stream.AudioStream): Boolean {
+        val c = runCatching { a.codec }.getOrNull().orEmpty().lowercase()
+        val itag = runCatching { a.itag }.getOrDefault(0)
+        return !(c.startsWith("ec-3") || c.startsWith("ac-3") || c.startsWith("eac3") || c.startsWith("ac3") || itag in setOf(256, 258, 325, 328, 380))
+    }
+
     fun qualities(url: String): List<PlaybackService.Quality> {
         val i = info(url)
         val out = ArrayList<PlaybackService.Quality>()
         val audios = i.audioStreams
-            .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            // без Dolby (ec-3/ac-3, у клипов VEVO): телефон через Bluetooth/динамик его часто не воспроизводит — видео идёт без звука
+            .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && plainAudio(it) }
             // основная дорожка (не дубляж), лучшая по битрейту; m4a надёжнее webm на старых ТВ
             .sortedWith(compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
                 runCatching { it.audioTrackType?.name == "ORIGINAL" }.getOrDefault(false)
@@ -109,7 +117,8 @@ object YouTube {
         // и VLC такой плейлист часто не открывает. У прямых эфиров других ссылок нет.
         val sorted = out.sortedByDescending { it.height }.toMutableList()
         if (!i.hlsUrl.isNullOrBlank()) sorted += PlaybackService.Quality(if (sorted.isEmpty()) "Авто" else "Авто (HLS, запасной)", i.hlsUrl)
-        android.util.Log.i("KinoYT", "qualities ${sorted.size}: " + sorted.joinToString { it.label + "/" + clientOf(it.url) } + " hls=" + !i.hlsUrl.isNullOrBlank())
+        android.util.Log.i("KinoYT", "qualities ${sorted.size}: " + sorted.joinToString { it.label + "/" + clientOf(it.url) } + " hls=" + !i.hlsUrl.isNullOrBlank() +
+            " audio=" + i.audioStreams.joinToString { "${runCatching { it.itag }.getOrDefault(0)}:${runCatching { it.codec }.getOrNull()}" })
         if (sorted.isEmpty()) throw LinkResolver.NoVideo()
         return sorted
     }
@@ -121,7 +130,7 @@ object YouTube {
      */
     fun downloadPair(url: String, maxH: Int): Triple<String, String?, Int> {
         val i = info(url)
-        val a = i.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format?.suffix == "m4a" }
+        val a = i.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format?.suffix == "m4a" && plainAudio(it) }
             .sortedWith(compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
                 runCatching { it.audioTrackType?.name == "ORIGINAL" }.getOrDefault(false)
             }.thenByDescending { it.averageBitrate }).firstOrNull()?.content
