@@ -62,6 +62,7 @@ object CrashLog {
                     val st = mt.stackTrace.joinToString("\n") { "\tat $it" }
                     val mem = Runtime.getRuntime().let { r -> "память: занято ${(r.totalMemory() - r.freeMemory()) / 1048576} из ${r.maxMemory() / 1048576} МБ" }
                     file(c).writeText(header(c) + "\nЗАВИСАНИЕ: экран не отвечал больше 6 секунд · $mem\n\n" + st.take(15000))
+                    DevErrors.external("Зависание", "Экран не отвечал больше 6 секунд · $mem\n" + st.take(6000))
                 }
             }
         }.apply { isDaemon = true; name = "freeze-watch"; priority = Thread.MIN_PRIORITY }.start()
@@ -86,6 +87,8 @@ object CrashLog {
         f.delete()
         if (text.isBlank()) return
         val freeze = text.contains("ЗАВИСАНИЕ")
+        // режим разработчика: вылет прошлого запуска — во всплывашку и в список (там же «В gist»)
+        if (DevErrors.enabled(a)) { DevErrors.external(if (freeze) "Зависание (прошлый запуск)" else "Вылет (прошлый запуск)", text); return }
         val title = if (freeze) "Зависание: " + (text.lineSequence().firstOrNull { it.contains("at ") && !it.contains("android.") && !it.contains("java.") }?.trim()?.removePrefix("at ")?.take(80) ?: "экран не отвечал")
             else text.lineSequence().drop(3).firstOrNull { it.isNotBlank() }?.take(90) ?: "Падение"
         AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)

@@ -1010,6 +1010,12 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
     private fun devSection(r: LinearLayout) {
         section(r, "Для разработчика", cDev)
         group(r).apply {
+            switchRow(this, R.drawable.ic_code, cDev, "Ошибки на экране", "Всплывают в момент, когда случились; нажмите — подробности, отправить в gist или поделиться",
+                prefs.getBoolean("dev_errors", true)) { prefs.edit().putBoolean("dev_errors", it).apply(); com.kino.app.DevErrors.refresh() }
+            row(this, R.drawable.ic_history, cDev, "Пойманные ошибки", "За этот запуск: ${com.kino.app.DevErrors.list.size}")
+                .view.setOnClickListener { com.kino.app.DevErrors.showAll(requireActivity()) }
+        }
+        group(r).apply {
             val rt = Runtime.getRuntime()
             row(this, R.drawable.ic_code, cDev, "Устройство",
                 "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
@@ -1101,7 +1107,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             row(this, R.drawable.ic_tv, cDev, "Открыть ТВ-интерфейс", "Главный экран для Android TV")
                 .view.setOnClickListener { startActivity(Intent(ctx, com.kino.app.ui.tv.TvMainActivity::class.java)) }
             row(this, R.drawable.n_close, cGray, "Выключить режим разработчика", null).view.setOnClickListener {
-                prefs.edit().putBoolean("dev_mode", false).apply(); say("Режим разработчика выключен"); build()
+                prefs.edit().putBoolean("dev_mode", false).apply(); com.kino.app.DevErrors.refresh(); say("Режим разработчика выключен"); build()
             }
         }
     }
@@ -1166,18 +1172,19 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
         val now = System.currentTimeMillis()
         taps = if (now - lastTap > 2000) 1 else taps + 1
         lastTap = now
-        val left = 10 - taps
+        val left = 7 - taps
         when {
             left <= 0 -> {
                 taps = 0
                 prefs.edit().putBoolean("dev_mode", true).apply()
-                say("Вы стали разработчиком!")
+                com.kino.app.DevErrors.refresh()
+                say("Вы стали разработчиком! Ошибки теперь всплывают на экране")
                 build()
                 view?.findViewById<android.widget.ScrollView>(R.id.scroll)?.post {
                     view?.findViewById<android.widget.ScrollView>(R.id.scroll)?.fullScroll(View.FOCUS_DOWN)
                 }
             }
-            taps >= 5 -> say("До режима разработчика: ${stepWord(left)}")
+            taps >= 3 -> say("До режима разработчика: ${stepWord(left)}")
         }
     }
 
