@@ -49,7 +49,7 @@ object MiniPlayer {
             coverV?.let { cv ->
                 val id = s.current()?.uri?.let { com.kino.app.player.YouTube.videoId(it) }
                 if (id != null) ImageLoader.load(cv, "https://i.ytimg.com/vi/$id/hqdefault.jpg")
-                cv.animate().alpha(0f).setStartDelay(450).setDuration(200).start()
+                // обложку убираем, когда картинка реально появилась (checkPicture), а не по таймеру — иначе было чёрное окно
             }
             handler.removeCallbacks(bgOff)
             // только переставить картинку: выключение/включение видеодорожки при каждом переходе давало рывок и перезапуск
@@ -57,7 +57,8 @@ object MiniPlayer {
                 if (s.mp.videoTrack == -1) s.mp.setVideoTrackEnabled(true)
                 // размер картинки — по мини-окну (иначе VLC мог оставить размер прошлого экрана)
                 s.mp.setVideoScale(org.videolan.libvlc.MediaPlayer.ScaleType.SURFACE_BEST_FIT)
-                v.post { runCatching { s.mp.updateVideoSurfaces() } } } }
+                v.post { runCatching { s.mp.updateVideoSurfaces() } } }
+                healTries = 0; checkPicture(v, s) }
             if (wasPlaying && !s.mp.isPlaying && s.current() != null) runCatching { s.play() } // продолжить, если встало при переходе
             wasPlaying = false
             playV?.setImageResource(if (s.mp.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
@@ -179,6 +180,54 @@ object MiniPlayer {
         view = card; video = v; titleV = t; playV = play
         bound = a.applicationContext.bindService(Intent(a, PlaybackService::class.java), conn, Context.BIND_AUTO_CREATE)
         handler.removeCallbacks(tick); tick.run()
+    }
+
+    // ---- картинка пропала (чёрное окно при переходе между экранами, возврате в Kino, на паузе) ----
+    // После переезда на новое окно VLC рисует только со следующего ключевого кадра, а на паузе — вообще ничего.
+    // Проверяем само окно (PixelCopy): чёрное — перематываем на текущее место (кадр рисуется сразу), до 2 раз.
+    private var healTries = 0
+
+    private fun findSurface(v: View): android.view.SurfaceView? {
+        if (v is android.view.SurfaceView) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) findSurface(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
+    private fun isBlack(b: android.graphics.Bitmap): Boolean {
+        for (y in 0 until b.height step 3) for (x in 0 until b.width step 3) {
+            val c = b.getPixel(x, y)
+            if (Color.red(c) > 18 || Color.green(c) > 18 || Color.blue(c) > 18) return false
+        }
+        return true
+    }
+
+    private fun coverOff() { coverV?.animate()?.alpha(0f)?.setDuration(200)?.start() }
+
+    @android.annotation.TargetApi(24)   // PixelCopy — только с Android 7, ниже — проверка в начале функции
+    private fun checkPicture(v: VLCVideoLayout, s: PlaybackService) {
+        if (android.os.Build.VERSION.SDK_INT < 24) { handler.postDelayed({ if (video === v) coverOff() }, 450); return }
+        handler.postDelayed({
+            if (video !== v || svc !== s) return@postDelayed
+            val sv = findSurface(v)
+            if (sv == null || sv.width == 0 || !sv.holder.surface.isValid || runCatching { s.mp.videoTracksCount }.getOrDefault(0) <= 0) { coverOff(); return@postDelayed }
+            val bmp = android.graphics.Bitmap.createBitmap(32, 18, android.graphics.Bitmap.Config.ARGB_8888)
+            runCatching {
+                android.view.PixelCopy.request(sv, bmp, { r ->
+                    if (video !== v || svc !== s) return@request
+                    val black = r != android.view.PixelCopy.SUCCESS || isBlack(bmp)
+                    if (!black) { coverOff(); return@request }
+                    if (healTries >= 2) return@request   // не вышло — оставляем обложку (лучше, чем чёрное окно)
+                    healTries++
+                    android.util.Log.i("KinoMini", "picture black — refresh ($healTries) playing=${s.mp.isPlaying}")
+                    runCatching {
+                        if (!s.mp.vlcVout.areViewsAttached()) s.mp.attachViews(v, null, false, false)
+                        if (s.mp.videoTrack == -1) s.mp.setVideoTrackEnabled(true)
+                        s.seekTo(s.vlcTime())   // кадр с текущего места — сразу, и на паузе тоже
+                    }
+                    checkPicture(v, s)
+                }, handler)
+            }.onFailure { coverOff() }
+        }, if (healTries == 0) 900L else 1200L)
     }
 
     private var progV: android.widget.ProgressBar? = null

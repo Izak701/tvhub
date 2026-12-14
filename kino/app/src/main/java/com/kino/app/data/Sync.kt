@@ -566,6 +566,7 @@ object Sync {
         val sitesDel = JSONObject().apply { Sites.deleted(app).forEach { (k, v) -> put(k, v) } }
         val del = JSONObject().apply { Repo.deleted.forEach { (k, v) -> put(k, v) } }
         return JSONObject().put("progress", prog).put("recent", rec).put("titles", titles).put("sites", sites).put("sites_del", sitesDel).put("deleted", del)
+            .put("favs", Repo.favsJson())
     }
 
     /** @return true, если что-то изменилось */
@@ -616,7 +617,8 @@ object Sync {
         val remoteSites = o.optJSONArray("sites").objects().map { Sites.Site(it.optString("n", it.optString("u")), it.optString("u"), it.optBoolean("w", true), it.optLong("t")) }
         val remoteDel = o.optJSONObject("sites_del")?.let { d -> d.keys().asSequence().associateWith { d.optLong(it) } } ?: emptyMap()
         val site = Sites.merge(app, remoteSites, remoteDel)
-        return prog || rec || tit || site
+        val fav = Repo.mergeFavs(o.optJSONObject("favs"))
+        return prog || rec || tit || site || fav
     }
 
     internal fun <T> onMain(f: () -> T): T {

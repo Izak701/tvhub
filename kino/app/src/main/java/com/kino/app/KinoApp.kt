@@ -11,6 +11,7 @@ class KinoApp : Application() {
         com.kino.app.DevErrors.init(this)   // режим разработчика: ошибки всплывают на экране
         com.kino.app.data.Profiles.init(this) // до загрузки истории: у профиля свои файлы
         Repo.init(this)
+        runCatching { com.kino.app.data.Sites.ensurePresets(this) }   // плитка HDrezka на главной (один раз, можно удалить)
         ImageLoader.init(this)
         com.kino.app.ui.home.Covers.init(this)
         com.kino.app.data.AdBlock.init(this)
