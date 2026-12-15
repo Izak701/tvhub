@@ -113,6 +113,12 @@ class AnimScrollView @JvmOverloads constructor(
 
     private var anim: ValueAnimator? = null
 
+    // фокус остался на ряду, который только что пересоздали (уже не внутри прокрутки), — Android падал
+    // «parameter must be a descendant of this view»; пропускаем только подкрутку к фокусу
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        try { super.onSizeChanged(w, h, oldw, oldh) } catch (_: IllegalArgumentException) {}
+    }
+
     /** Плавная прокрутка на dy пикселей с выбранным видом и скоростью анимации. */
     fun animateScrollBy(dy: Int) {
         if (dy == 0) return

@@ -210,7 +210,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (uri != healUri) { healUri = uri; heals = 0 }
         if (isFinishing || toMini || voutNow > 0 || heals >= 2 || !s.mp.isPlaying || s.mp.videoTracksCount <= 0) return@Runnable
         heals++
-        android.util.Log.w("KinoPlay", "видео пропало — возвращаю ($heals)")
+        // обычное восстановление (например, после разворота мини-плеера) — не ошибка: в журнал, но не на экран режима разработчика
+        android.util.Log.i("KinoPlay", "видео пропало — возвращаю ($heals)")
         reattachVideo()
     }
 
@@ -2438,6 +2439,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             add(MItem(R.drawable.ic_skip_next, "Отметить конец заставки здесь") { markIntro() })
         }
         sections += "Поделиться и устройства" to buildList {
+            // ⭐ избранное (не YouTube — у него свои «Смотреть позже» и плейлисты): на главной в ряду «Избранное», продолжить с места
+            if (!com.kino.app.player.YouTube.isYoutube(it.uri)) {
+                // страница сайта — как в истории (по ней узнаём сериал целиком)
+                val page = com.kino.app.data.Repo.recent.firstOrNull { r -> r.uri == it.uri }?.page?.takeIf { p -> p.isNotBlank() }
+                    ?: s.referer.takeIf { r -> r.startsWith("http") }.orEmpty()
+                add(MItem(R.drawable.ic_star, "В избранное", toggle = com.kino.app.data.Repo.isFav(it.uri, page)) {
+                    val on = com.kino.app.data.Repo.toggleFav(it.uri, it.name, page)
+                    info(if (on) "⭐ В избранном — на главной" else "Убрано из избранного") })
+            }
             add(MItem(R.drawable.ic_tv, "Продолжить на другом устройстве") { handoff() })
             add(MItem(R.drawable.ic_people, if (com.kino.app.player.Together.role.isEmpty()) "Смотреть вместе…" else "Выйти из совместного просмотра") { togetherMenu() })
             if (s.streamUrl()?.startsWith("http") == true) add(MItem(R.drawable.ic_download, "Скачать") { download() })

@@ -72,6 +72,11 @@ object HomeData {
         com.kino.app.data.YtContinue.list(ctx).forEach { y -> cont += HomeItem.Video(Repo.Recent(y.uri, y.name, 0L, "")) }
         if (cont.isNotEmpty() && "continue" in show) out += HomeRow("Продолжить просмотр", CardKind.WIDE, cont)
 
+        // Избранное: то, что отметили ⭐ (видео с сайтов, файлы, ссылки — с места / последняя серия) и избранные фильмы каталога
+        val favs = Repo.favList().filter { kids.not() || com.kino.app.data.Profiles.kidsAllowed(it.page.ifBlank { it.uri }) }.map { HomeItem.Video(it) as HomeItem } +
+            titles.filter { it.favorite }.sortedByDescending { it.addedAt }.map { HomeItem.TitleCard(it) }
+        if (favs.isNotEmpty() && "favs" in show) out += HomeRow("Избранное", CardKind.WIDE, favs.take(40))
+
         // мои списки из аккаунтов TMDB / Trakt
         if ("accounts" in show) com.kino.app.data.Accounts.shelves(ctx).forEach { sh ->
             if (sh.items.isNotEmpty()) out += HomeRow(sh.title, CardKind.POSTER, sh.items.map { HomeItem.News(it) })
@@ -106,7 +111,8 @@ object HomeData {
         fun poster(name: String, list: List<Title>) {
             if (list.isNotEmpty() && "catalog" in show) out += HomeRow(name, CardKind.POSTER, list.take(40).map { HomeItem.TitleCard(it) })
         }
-        poster("Избранное", titles.filter { it.favorite }.sortedByDescending { it.addedAt })
+        // избранные фильмы каталога — в ряду «Избранное» выше; если его выключили — как раньше, постерами
+        if ("favs" !in show) poster("Избранное", titles.filter { it.favorite }.sortedByDescending { it.addedAt })
         poster("Новое в каталоге", titles.sortedByDescending { it.addedAt })
         poster("Сериалы", titles.filter { !it.isMovie }.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 })
         poster("Фильмы", titles.filter { it.isMovie }.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 })
@@ -339,10 +345,15 @@ object HomeActions {
     }
 
     fun recentMenu(a: Activity, r: Repo.Recent, refresh: () -> Unit) {
-        val items = mutableListOf("Удалить из истории", "Сбросить позицию", "Скачать")
-        if (r.page.startsWith("http")) items.add(0, "Открыть на сайте")
+        val fav = Repo.isFav(r.uri, r.page)
+        val items = mutableListOf(if (fav) "★ Убрать из избранного" else "☆ В избранное", "Удалить из истории", "Сбросить позицию", "Скачать")
+        if (r.page.startsWith("http")) items.add(1, "Открыть на сайте")
         MaterialAlertDialogBuilder(a).setTitle(r.name).setItems(items.toTypedArray()) { _, w ->
             when (items[w]) {
+                "☆ В избранное", "★ Убрать из избранного" -> {
+                    val on = Repo.toggleFav(r.uri, r.name, r.page)
+                    android.widget.Toast.makeText(a, if (on) "Добавлено в избранное — на главной" else "Убрано из избранного", android.widget.Toast.LENGTH_SHORT).show()
+                }
                 "Открыть на сайте" -> a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", r.page))
                 "Удалить из истории" -> Repo.removeRecent(r.uri)
                 "Сбросить позицию" -> { Repo.progressKeys(r.uri, r.name, r.page).forEach { Repo.progress.remove(it) }; Repo.saveProgress() }

@@ -33,6 +33,12 @@ import android.widget.SeekBar
 import android.widget.TextView
 
 class MaxHeightScrollView(ctx: Context, private val maxH: Int) : ScrollView(ctx) {
+
+    // фокус остался на ряду, который только что пересоздали (уже не внутри прокрутки), — Android падал
+    // «parameter must be a descendant of this view»; пропускаем только подкрутку к фокусу
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        try { super.onSizeChanged(w, h, oldw, oldh) } catch (_: IllegalArgumentException) {}
+    }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(
             widthMeasureSpec,

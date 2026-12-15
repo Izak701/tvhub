@@ -41,6 +41,27 @@ object Sites {
         if (site.url in d) storeDeleted(ctx, d - site.url)
     }
 
+    /**
+     * Встроенные закладки: один раз кладём плитку на главную (открывается во встроенном браузере Kino).
+     * Удалили — больше не возвращаем (флаг + пометка удаления, которая уходит и на другие устройства).
+     */
+    private val PRESETS = listOf(Site("HDrezka", "https://hdrezka.ag/", web = true))
+
+    fun ensurePresets(ctx: Context) {
+        val sp = prefs(ctx)
+        val del = deleted(ctx)
+        val have = all(ctx)
+        PRESETS.forEach { p ->
+            val flag = "preset_" + p.url
+            if (sp.getBoolean(flag, false)) return@forEach
+            sp.edit().putBoolean(flag, true).apply()
+            val host = android.net.Uri.parse(p.url).host.orEmpty().removePrefix("www.")
+            // уже есть этот сайт (любое зеркало rezka) или его удаляли — не трогаем
+            if (p.url in del || have.any { s -> android.net.Uri.parse(s.url).host.orEmpty().contains("rezka") || s.url.contains(host) }) return@forEach
+            put(ctx, p)
+        }
+    }
+
     fun remove(ctx: Context, url: String) {
         store(ctx, all(ctx).filter { it.url != url })
         storeDeleted(ctx, deleted(ctx) + (url to System.currentTimeMillis()))

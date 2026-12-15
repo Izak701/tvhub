@@ -205,6 +205,7 @@ object News {
 object HomeRows {
     val ALL = listOf(
         "continue" to "Продолжить просмотр",
+        "favs" to "Избранное (⭐ видео и фильмы)",
         "accounts" to "Мои списки (TMDB, Trakt)",
         "new" to "Новинки (кино, сериалы, мультфильмы)",
         "popular" to "Популярное и в тренде",
@@ -214,13 +215,21 @@ object HomeRows {
         "quick" to "Быстрый доступ (ссылка, файлы)",
         "catalog" to "Мой каталог (избранное, фильмы, жанры)"
     )
-    private val DEFAULT = setOf("continue", "accounts", "new", "popular", "anime", "history", "sites", "catalog")
+    private val DEFAULT = setOf("continue", "favs", "accounts", "new", "popular", "anime", "history", "sites", "catalog")
 
-    fun get(ctx: Context): Set<String> =
-        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getStringSet("home_rows", null) ?: DEFAULT
+    // ряды, появившиеся позже: у тех, кто уже настраивал главную, включаем их один раз (потом — как выберут)
+    private val ADDED = listOf("favs")
+
+    fun get(ctx: Context): Set<String> {
+        val sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val stored = sp.getStringSet("home_rows", null) ?: return DEFAULT
+        val known = sp.getStringSet("home_rows_known", emptySet()).orEmpty()
+        return stored + ADDED.filter { it !in known }
+    }
 
     fun set(ctx: Context, v: Set<String>) =
-        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putStringSet("home_rows", v).apply()
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putStringSet("home_rows", v)
+            .putStringSet("home_rows_known", ADDED.toSet()).apply()
 
     /** Свой порядок рядов главной (по названиям). Пусто — как задумано. */
     fun order(ctx: Context): List<String> =

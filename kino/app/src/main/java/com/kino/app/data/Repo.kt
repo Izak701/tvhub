@@ -124,6 +124,72 @@ object Repo {
         return true
     }
 
+    // ---------------- Избранное (то, что смотрю: видео с сайтов, файлы, ссылки) ----------------
+    // Ключ — как у истории (страница сайта или ссылка без параметров): у сериала это вся страница, открываем последнюю серию.
+    // Хранится отдельно от истории — не пропадает, когда историю чистят или она обрезается.
+    class Fav(val r: Recent, val t: Long)
+    val favs = LinkedHashMap<String, Fav>()
+    /** Убранные из избранного: ключ → когда (чтобы синхронизация не вернула). */
+    val favDel = mutableMapOf<String, Long>()
+
+    private fun pageOf(uri: String) = recent.firstOrNull { it.uri == uri }?.page.orEmpty()
+    fun isFav(uri: String, page: String = pageOf(uri)) = recentKey(uri, page) in favs
+
+    /** Добавить/убрать. @return true — теперь в избранном. */
+    fun toggleFav(uri: String, name: String, page: String = pageOf(uri)): Boolean {
+        val k = recentKey(uri, page); val now = System.currentTimeMillis()
+        val on = if (k in favs) { favs.remove(k); favDel[k] = now; false }
+        else {
+            val r = recent.firstOrNull { recentKey(it.uri, it.page) == k }
+            favs[k] = Fav((r ?: Recent(uri, name, now, page)).copy(), now); favDel.remove(k); true
+        }
+        saveFavs(); return on
+    }
+
+    /** Для полки на главной: свежая запись из истории (последняя серия), иначе сохранённая; недавно смотренное — первым. */
+    fun favList(): List<Recent> {
+        val byKey = HashMap<String, Recent>()
+        recent.forEach { r -> val k = recentKey(r.uri, r.page); if (k !in byKey) byKey[k] = r }
+        return favs.map { (k, f) -> byKey[k] ?: f.r }.sortedByDescending { it.time }
+    }
+
+    fun favsJson(): JSONObject = JSONObject().put("items", JSONArray().apply {
+        favs.values.forEach { f -> val r = f.r
+            put(JSONObject().put("u", r.uri).put("n", r.name).put("t", r.time).put("p", r.page).put("e", r.ep).put("v", r.voice).put("a", f.t)) }
+    }).put("del", JSONObject().apply { favDel.forEach { (k, v) -> put(k, v) } })
+
+    private fun readFavs(o: JSONObject): Pair<List<Fav>, Map<String, Long>> {
+        val items = o.optJSONArray("items").objects().map {
+            Fav(Recent(it.optString("u"), it.optString("n"), it.optLong("t"), it.optString("p"), it.optString("e"), it.optString("v")), it.optLong("a")) }
+            .filter { it.r.uri.isNotBlank() }
+        val d = o.optJSONObject("del")?.let { d -> d.keys().asSequence().associateWith { d.optLong(it) } } ?: emptyMap()
+        return items to d
+    }
+
+    fun saveFavs() {
+        val old = System.currentTimeMillis() - 180L * 24 * 3600 * 1000
+        favDel.entries.removeAll { it.value < old }
+        write("favs.json", favsJson().toString())
+    }
+
+    /** Слияние с другим устройством: что новее — добавление или удаление. @return true, если что-то изменилось */
+    fun mergeFavs(o: JSONObject?): Boolean {
+        if (o == null) return false
+        val (items, del) = readFavs(o)
+        var ch = false
+        del.forEach { (k, t) ->
+            if ((favDel[k] ?: 0L) < t) { favDel[k] = t; ch = true }
+            val f = favs[k]; if (f != null && f.t <= t) { favs.remove(k); ch = true }
+        }
+        items.forEach { f ->
+            val k = recentKey(f.r.uri, f.r.page)
+            if (k in favs || (favDel[k] ?: 0L) >= f.t) return@forEach
+            favs[k] = f; favDel.remove(k); ch = true
+        }
+        if (ch) saveFavs()
+        return ch
+    }
+
     fun saveRecent() = write("recent.json", JSONArray().apply {
         recent.forEach { put(JSONObject().put("u", it.uri).put("n", it.name).put("t", it.time).put("p", it.page).put("e", it.ep).put("v", it.voice)) }
     }.toString())
@@ -135,7 +201,7 @@ object Repo {
     }
 
     /** Личные файлы (история, прогресс) — у каждого профиля свои; каталог общий. */
-    private val personal = setOf("recent.json", "progress.json", "recent_deleted.json")
+    private val personal = setOf("recent.json", "progress.json", "recent_deleted.json", "favs.json")
 
     private fun file(name: String): File {
         val base = name.removeSuffix(".tmp")
@@ -145,12 +211,12 @@ object Repo {
 
     /** Переключение профиля: загрузить его историю и прогресс. */
     fun reloadPersonal() {
-        progress.clear(); recent.clear(); deleted.clear()
+        progress.clear(); recent.clear(); deleted.clear(); favs.clear(); favDel.clear()
         load()
     }
 
     private fun load() {
-        titles.clear(); progress.clear(); recent.clear(); deleted.clear()
+        titles.clear(); progress.clear(); recent.clear(); deleted.clear(); favs.clear(); favDel.clear()
         runCatching {
             val f = file("titles.json")
             if (f.exists()) JSONArray(f.readText()).objects().forEach { titles += Title.from(it) }
@@ -164,6 +230,11 @@ object Repo {
             val seen = HashSet<String>()
             recent.sortByDescending { it.time }
             recent.retainAll { seen.add(recentKey(it.uri, it.page)) }
+        }
+        runCatching {
+            val f = file("favs.json")
+            if (f.exists()) { val (items, d) = readFavs(JSONObject(f.readText()))
+                items.forEach { favs[recentKey(it.r.uri, it.r.page)] = it }; favDel.putAll(d) }
         }
         runCatching {
             val f = file("recent_deleted.json")
