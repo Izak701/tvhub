@@ -488,6 +488,7 @@ class PlaybackService : Service() {
     private var loopLast = -1L
     private var loopBacks = 0
     private var loopFirstAt = 0L
+    private var loopReopenAt = 0L
     private val loopCheck = object : Runnable {
         override fun run() {
             handler.postDelayed(this, 1000)
@@ -500,9 +501,13 @@ class PlaybackService : Service() {
             if (loopLast >= 0 && t < loopLast - 1500 && t < loopFar - 1500) {
                 if (now - loopFirstAt > 60_000) { loopFirstAt = now; loopBacks = 0 }
                 loopBacks++
-                android.util.Log.w("KinoYT", "loop: back to $t (far $loopFar), #$loopBacks")
+                // сторож сам открывает поток заново со 2-го отката — это восстановление, не ошибка (в журнал, не на экран)
+                android.util.Log.i("KinoYT", "loop: back to $t (far $loopFar), #$loopBacks")
                 if (loopBacks >= 2) {
                     loopBacks = 0
+                    // переоткрытие не помогло (снова цикл за 2 мин) — это уже ошибка, видна в режиме разработчика
+                    if (now - loopReopenAt < 120_000) android.util.Log.w("KinoYT", "loop persists after reopen at $t (far $loopFar)")
+                    loopReopenAt = now
                     val to = (loopFar + 1000).coerceAtMost(durationMs - 1000)
                     seekAt = now; seekTarget = to; loopLast = -1L
                     playCurrent(to, keepQuality = true)
@@ -908,19 +913,22 @@ class PlaybackService : Service() {
         handler.postDelayed({
             if (current()?.uri != uri || startedAt != target) return@postDelayed   // уже другое видео или «Сначала»
             val now = vlcTime()
-            if (now >= target - 3000 && now <= target + 20_000) {          // на месте
+            // на месте: перемотка встаёт на ближайший ключевой кадр, у YouTube они через 2–5 с — попасть на 4 с раньше нормально
+            // (раньше это считалось промахом: лишняя повторная перемотка — рывок и «ошибка» в режиме разработчика)
+            if (now >= target - 6000 && now <= target + 20_000) {
                 noSaveUntil = System.currentTimeMillis() + 2500; resumeTries = 0
                 updateSession()
                 return@postDelayed
             }
             resumeTries++
-            android.util.Log.w("KinoYT", "resume seek missed: at=$now want=$target try=$resumeTries")
+            android.util.Log.i("KinoYT", "resume seek missed: at=$now want=$target try=$resumeTries")
             when {
                 resumeTries < 5 -> resumeSeek(target)                       // ещё раз
                 resumeTries == 5 && uri != null && startFallback != uri -> { // перемотка не берётся — открыть сразу с места
                     startFallback = uri; startMedia(current()!!, target)
                 }
-                else -> { noSaveUntil = 0; listener?.onInfo("Не удалось перейти на ${fmtMs(target)} — перемотайте вручную") }
+                else -> { noSaveUntil = 0; android.util.Log.w("KinoYT", "resume seek failed: want=$target")
+                    listener?.onInfo("Не удалось перейти на ${fmtMs(target)} — перемотайте вручную") }
             }
         }, 1800)
     }
