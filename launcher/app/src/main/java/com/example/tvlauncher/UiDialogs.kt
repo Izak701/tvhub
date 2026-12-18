@@ -52,8 +52,29 @@ class MenuEntry(
     val text: String,
     val sub: String? = null,
     val header: Boolean = false,
-    val danger: Boolean = false
+    val danger: Boolean = false,
+    /** Значок слева (эмодзи в цветном кружке), например «🎮». */
+    val icon: String? = null,
+    val iconColor: Int = 0x33FFFFFF
 )
+
+/** Значок пункта меню: эмодзи в скруглённом квадрате — без картинок-файлов. */
+class EmojiIcon(private val emoji: String, private val bg: Int, private val sizePx: Int) : android.graphics.drawable.Drawable() {
+    private val back = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = bg }
+    private val txt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = sizePx * 0.52f; textAlign = android.graphics.Paint.Align.CENTER; color = Color.WHITE }
+    override fun draw(c: android.graphics.Canvas) {
+        val b = bounds
+        val r = b.width() * 0.28f
+        c.drawRoundRect(android.graphics.RectF(b), r, r, back)
+        val y = b.exactCenterY() - (txt.descent() + txt.ascent()) / 2
+        c.drawText(emoji, b.exactCenterX(), y, txt)
+    }
+    override fun getIntrinsicWidth() = sizePx
+    override fun getIntrinsicHeight() = sizePx
+    override fun setAlpha(a: Int) { back.alpha = a; txt.alpha = a }
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) { txt.colorFilter = cf }
+    @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
 
 /** Меню и диалоги в том же стиле, что и главный экран: стекло, скругления, подсветка выбранного. */
 object UiDialogs {
@@ -420,6 +441,11 @@ object UiDialogs {
                     sb.setSpan(ForegroundColorSpan(0x99FFFFFF.toInt()), st, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 tv.text = sb
+                if (e.icon != null) {
+                    tv.setCompoundDrawablesRelativeWithIntrinsicBounds(EmojiIcon(e.icon, e.iconColor, dp(act, 36f)), null, null, null)
+                    tv.compoundDrawablePadding = dp(act, 14f)
+                    tv.setPadding(dp(act, 12f), dp(act, 10f), dp(act, 16f), dp(act, 10f))
+                }
                 tv.setOnClickListener {
                     nav(act, p.dialog) { onPick(i) }
                 }
