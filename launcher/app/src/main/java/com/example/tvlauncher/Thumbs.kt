@@ -12,6 +12,9 @@ import java.util.concurrent.Executors
 
 /** Обложки для «Продолжить в Kino»: загрузка в фоне, уменьшение, небольшой кэш в памяти (бережно к слабым приставкам). */
 object Thumbs {
+    /** Память просят вернуть (лаунчер в фоне — смотрят Kino): обложки загрузятся заново. */
+    fun trim() = mem.evictAll()
+
     private val pool = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
     private val mem = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {

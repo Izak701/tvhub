@@ -408,6 +408,15 @@ class MainActivity : Activity() {
         handler.postDelayed({ askHomeOnce() }, 1800)
     }
 
+    /**
+     * Лаунчер в фоне, а памяти мало (проектор, 1 ГБ): отдаём кэши картинок, иначе система закрывает Kino.
+     * Вернётесь на главный экран — обложки подгрузятся снова.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) runCatching { Thumbs.trim() }
+    }
+
     override fun onPause() {
         window.decorView.removeCallbacks(updTick)
         super.onPause()

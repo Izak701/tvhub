@@ -21,13 +21,35 @@ object ImageLoader {
     /** слабое устройство: картинки поменьше и в 16-битном цвете (вдвое меньше памяти), меньше потоков */
     @Volatile private var lite = false
     private val pool by lazy { Executors.newFixedThreadPool(if (lite) 2 else 4) }
-    private val mem by lazy { object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / (if (lite) 12 else 8)).toInt()) {
+    private val mem by lazy { object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / (if (lite) 16 else 8)).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     } }
 
     fun init(ctx: Context) {
         diskDir = File(ctx.cacheDir, "img").apply { mkdirs() }
         lite = !com.kino.app.data.DeviceTier.strong(ctx)
+        // кэш картинок на диске не растёт бесконечно: на проекторе всего 8 ГБ (свободно ~2,5)
+        Thread { runCatching { trimDisk(if (lite) 60L shl 20 else 200L shl 20) } }.apply { priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /** Старые картинки — прочь, пока кэш больше [max] (остаётся ~70 %). */
+    private fun trimDisk(max: Long) {
+        val files = diskDir.listFiles()?.toList() ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= max) return
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= max * 7 / 10) break
+            total -= f.length(); f.delete()
+        }
+    }
+
+    /** Память просят вернуть: в фоне — всё, на экране при нехватке — половину. */
+    fun trim(level: Int) {
+        if (!::diskDir.isInitialized) return
+        when {
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> mem.evictAll()
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> mem.trimToSize(mem.maxSize() / 2)
+        }
     }
 
     fun load(iv: ImageView, url: String?) {
