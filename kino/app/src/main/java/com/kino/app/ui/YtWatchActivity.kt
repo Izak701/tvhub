@@ -1153,7 +1153,7 @@ class YtWatchActivity : AppCompatActivity() {
         tbox.addView(tv(i?.name ?: c?.name ?: "", 19f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
         val meta = listOfNotNull(i?.uploaderName?.let { "@$it" },
             i?.likeCount?.takeIf { it >= 0 }?.let { Num.short(it) + " отметок «Нравится»" },
-            i?.viewCount?.takeIf { it >= 0 }?.let { Num.short(it) + " просмотров" }, i?.textualUploadDate).joinToString("   ")
+            i?.viewCount?.takeIf { it >= 0 }?.let { Num.short(it) + " просмотров" }, Ago.text(i?.textualUploadDate)).joinToString("   ")
         val metaRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(6f), 0, 0) }
         metaRow.addView(tv(meta, 13f, 0xFFAAAAAA.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
         metaRow.addView(tv("  ещё", 13f, bold = true))
@@ -1338,7 +1338,7 @@ class YtWatchActivity : AppCompatActivity() {
         val id = YouTube.videoId(c.uri) ?: return null
         val i = info
         return YouTube.Vid("https://www.youtube.com/watch?v=$id", i?.name ?: c.name, i?.uploaderName.orEmpty(), i?.uploaderUrl.orEmpty(),
-            "https://i.ytimg.com/vi/$id/hqdefault.jpg", (svc?.durationMs ?: 0) / 1000, i?.viewCount ?: -1, 0, i?.textualUploadDate.orEmpty())
+            "https://i.ytimg.com/vi/$id/hqdefault.jpg", (svc?.durationMs ?: 0) / 1000, i?.viewCount ?: -1, 0, Ago.text(i?.textualUploadDate).orEmpty())
     }
 
     private fun share() {

@@ -161,7 +161,7 @@ object YouTube {
         i.url, i.name, i.uploaderName.orEmpty(), i.uploaderUrl.orEmpty(), best(i.thumbnails),
         i.duration, i.viewCount,
         runCatching { i.uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L }.getOrDefault(0L),
-        i.textualUploadDate.orEmpty(),
+        com.kino.app.ui.Ago.text(i.textualUploadDate).orEmpty(),
         best(i.uploaderAvatars)
     )
 
@@ -307,7 +307,7 @@ object YouTube {
             val raw = c.commentText?.content.orEmpty()
             val txt = if (android.os.Build.VERSION.SDK_INT >= 24) android.text.Html.fromHtml(raw, android.text.Html.FROM_HTML_MODE_LEGACY).toString()
                 else @Suppress("DEPRECATION") android.text.Html.fromHtml(raw).toString()
-            Comment(c.uploaderName.orEmpty(), txt.trim(), c.likeCount, c.textualUploadDate.orEmpty(), best(c.uploaderAvatars))
+            Comment(c.uploaderName.orEmpty(), txt.trim(), c.likeCount, com.kino.app.ui.Ago.text(c.textualUploadDate).orEmpty(), best(c.uploaderAvatars))
         }
     }
 
