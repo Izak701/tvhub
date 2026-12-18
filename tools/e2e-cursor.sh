@@ -22,5 +22,5 @@ for i in 1 2 3 4; do adb shell input keyevent KEYCODE_DPAD_DOWN; done
 shot c2_moved 1
 adb shell input keyevent KEYCODE_DPAD_CENTER; shot c3_tap 2
 adb shell input keyevent KEYCODE_BACK; shot c4_off 2
-adb logcat -d | grep -E "KeysDbg|Cursor|keys|AndroidRuntime" | head -80 > $OUT/cursor_log.txt
+adb logcat -d | grep -E "KeysDbg|AndroidRuntime" | head -120 > $OUT/cursor_log.txt
 cat $OUT/cursor_log.txt
