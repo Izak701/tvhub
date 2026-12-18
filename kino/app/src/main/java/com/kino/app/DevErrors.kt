@@ -29,7 +29,9 @@ import android.widget.Toast
  * Перед отправкой из текста вырезаются ссылки с параметрами (подписи потоков), cookies, токены и пароли.
  */
 object DevErrors {
-    class Err(val time: Long, val tag: String, val msg: String, var count: Int, var context: String, val sig: String)
+    class Err(val time: Long, val tag: String, val msg: String, var count: Int, var context: String, val sig: String) {
+        @Volatile var sent = false   // уже ушла в gist (автоотправка)
+    }
 
     private const val MAX = 100
     val list = ArrayList<Err>()          // новые сверху
@@ -114,6 +116,34 @@ object DevErrors {
 
     private val LINE = Regex("""^\S+\s+\S+\s+\d+\s+\d+\s+([VDIWEF])\s+([^:]+?)\s*:\s?(.*)$""")
 
+    // ---------------- автоотправка в gist ----------------
+    // Новые ошибки копятся и через 10 минут после первой уходят в gist одной пачкой (kino-errors.txt), очищенные [clean].
+    fun autoGist(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("dev_auto_gist", true)
+    private val autoRun = Runnable { flushAuto() }
+    private var autoQueued = false
+
+    private fun scheduleAuto() {
+        if (autoQueued || !autoGist(app) || !com.kino.app.data.Cloud.signedIn()) return
+        autoQueued = true
+        main.postDelayed(autoRun, 10 * 60_000L)
+    }
+
+    /** Отправить всё неотправленное сейчас (и из меню «Отправить сейчас»). */
+    fun flushAuto(done: ((Boolean) -> Unit)? = null) {
+        autoQueued = false
+        if (!::app.isInitialized) return
+        val batch = list.filter { !it.sent }.reversed()   // по порядку: старые сверху
+        if (batch.isEmpty() || !com.kino.app.data.Cloud.signedIn()) { done?.invoke(batch.isEmpty()); return }
+        val text = batch.joinToString("\n\n========\n\n") { report(app, it) }
+        Thread {
+            val ok = runCatching { com.kino.app.data.Cloud.addErrorReport("Автоотправка: ${batch.size} шт.\n\n" + text) }.isSuccess
+            main.post {
+                if (ok) batch.forEach { it.sent = true } else scheduleAuto()   // нет сети — попробуем через 10 минут
+                done?.invoke(ok)
+            }
+        }.start()
+    }
+
     /** Ошибка не из журнала: вылет прошлого запуска, зависание экрана. */
     fun external(tag: String, msg: String) { if (::app.isInitialized && enabled(app)) add(tag, msg) }
 
@@ -124,13 +154,14 @@ object DevErrors {
             val now = System.currentTimeMillis()
             val same = list.firstOrNull { it.sig == sig }
             if (same != null) {
-                same.count++
+                same.count++; same.sent = false
                 if (now - same.time < 60_000) return@post   // повтор той же ошибки — не мельтешить, только счётчик
                 list.remove(same)
             }
             val e = Err(now, tag, msg, same?.count ?: 1, ctx, sig)
             list.add(0, e); while (list.size > MAX) list.removeAt(list.lastIndex)
             banner(e)
+            scheduleAuto()
         }
     }
 
@@ -227,6 +258,7 @@ object DevErrors {
         .replace(Regex("""(?i)\b(token|access_token|refresh_token|password|pass|pwd|key|sig|signature|sid|ssid|hsid|apisid|sapisid|secure-[13]psid\w*|login_info)\s*[=:]\s*[^\s&;,"']+"""), "$1=…")
         .replace(Regex("""(?i)bearer\s+[A-Za-z0-9._\-]+"""), "Bearer …")
         .replace(Regex("""\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"""), "…")
+        .replace(Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"""), "…@…")   // адреса почты
 
     private fun toGist(a: Activity, text: String) {
         if (!com.kino.app.data.Cloud.signedIn()) { Toast.makeText(a, "Нет входа в GitHub (Ещё → Синхронизация) — поделитесь или скопируйте", Toast.LENGTH_LONG).show(); return }

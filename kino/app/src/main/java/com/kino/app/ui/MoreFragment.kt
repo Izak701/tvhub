@@ -1016,6 +1016,10 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 prefs.getBoolean("dev_errors", true)) { prefs.edit().putBoolean("dev_errors", it).apply(); com.kino.app.DevErrors.refresh() }
             row(this, R.drawable.ic_history, cDev, "Пойманные ошибки", "За этот запуск: ${com.kino.app.DevErrors.list.size}")
                 .view.setOnClickListener { com.kino.app.DevErrors.showAll(requireActivity()) }
+            switchRow(this, R.drawable.ic_code, cDev, "Отправлять в gist сами", "Раз в 10 минут новые ошибки — в ваш gist (kino-errors.txt), без паролей, cookies и e-mail. Нужен вход в GitHub (Синхронизация)",
+                prefs.getBoolean("dev_auto_gist", true)) { prefs.edit().putBoolean("dev_auto_gist", it).apply() }
+            row(this, R.drawable.ic_history, cDev, "Отправить ошибки в gist сейчас", "Неотправленных: ${com.kino.app.DevErrors.list.count { !it.sent }}")
+                .view.setOnClickListener { com.kino.app.DevErrors.flushAuto { ok -> if (isAdded) { say(if (ok) "Отправлено в gist" else "Не отправилось — нет входа в GitHub или сети"); build() } } }
         }
         group(r).apply {
             val rt = Runtime.getRuntime()
