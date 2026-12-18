@@ -19,11 +19,11 @@ shot c0_start 1
 adb shell input keyevent KEYCODE_BACK; sleep 1
 k KEY_F1; sleep 2; shot c05_f1 0
 adb shell am start -n $PKG/.MainActivity --es keys_action cursor; shot c1_cursor 3
-for i in 1 2 3 4 5 6; do k KEY_RIGHT; done
-for i in 1 2 3 4; do k KEY_DOWN; done
+for i in 1 2 3 4 5 6; do adb shell input keyevent KEYCODE_DPAD_RIGHT; done
+for i in 1 2 3 4; do adb shell input keyevent KEYCODE_DPAD_DOWN; done
 adb shell input keyevent KEYCODE_DPAD_LEFT; adb shell input keyevent KEYCODE_DPAD_LEFT
 shot c2_moved 1
-k KEY_ENTER; shot c3_tap 2
-k KEY_ESC; shot c4_off 2
+adb shell input keyevent KEYCODE_DPAD_CENTER; shot c3_tap 2
+adb shell input keyevent KEYCODE_BACK; shot c4_off 2
 adb logcat -d | grep -E "KeysDbg|AndroidRuntime" | head -120 > $OUT/cursor_log.txt
 cat $OUT/cursor_log.txt
