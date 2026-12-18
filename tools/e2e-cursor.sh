@@ -14,13 +14,14 @@ adb shell settings put secure enabled_accessibility_services $PKG/$PKG.LauncherA
 adb shell settings put secure accessibility_enabled 1
 adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 sleep 8
-adb shell dumpsys accessibility | grep -iE "tvlauncher|Bound services|enabled" | head -10
+adb shell dumpsys accessibility | grep -iE "tvlauncher|Bound services|enabled|flags|filter" | cut -c1-400 | head -20
 shot c0_start 1
 adb shell input keyevent KEYCODE_BACK; sleep 1
 k KEY_F1; sleep 2; shot c05_f1 0
 adb shell am start -n $PKG/.MainActivity --es keys_action cursor; shot c1_cursor 3
 for i in 1 2 3 4 5 6; do k KEY_RIGHT; done
 for i in 1 2 3 4; do k KEY_DOWN; done
+adb shell input keyevent KEYCODE_DPAD_LEFT; adb shell input keyevent KEYCODE_DPAD_LEFT
 shot c2_moved 1
 k KEY_ENTER; shot c3_tap 2
 k KEY_ESC; shot c4_off 2
