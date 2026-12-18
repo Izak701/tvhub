@@ -1812,7 +1812,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 else if (currentFocus === seek) { togglePlay(); scheduleHide(); return true }
             // YouTube: ▼ — следующее видео, ▲ — предыдущее (как лента в приложении YouTube)
             // YouTube: ▼ — панель «Дальше» (очередь и похожие), выбираете сами
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (!controlsVisible && ytFeed()) { showNextPanel(null); return true } else if (!controlsVisible) { setControls(true); return true }
+            // как YouTube на ТВ: ▼ — сначала панель с кнопками; ▼ с нижнего ряда кнопок — «Дальше» (очередь и похожие)
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (!controlsVisible) { setControls(true); return true }
+                else if (ytFeed() && currentFocus.let { f -> f == null || f.focusSearch(View.FOCUS_DOWN).let { n -> n == null || n === f || !n.isShown } }) { showNextPanel(null); return true }
             KeyEvent.KEYCODE_DPAD_UP -> if (!controlsVisible) { setControls(true); return true }
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO ->
                 if (!controlsVisible) { setControls(true); return true }

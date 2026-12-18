@@ -500,6 +500,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
         group(r).apply {
             row(this, R.drawable.ic_info, cGray, "Как добавлять ссылки", null).view.setOnClickListener { info("Как добавлять ссылки", HELP) }
             row(this, R.drawable.ic_list, cGray, "Форматы и кодеки", null).view.setOnClickListener { info("Форматы", formats()) }
+            row(this, R.drawable.ic_info, cGray, "Сообщить об ошибке", "Письмо разработчику с описанием и журналом (без паролей и cookies)")
+                .view.setOnClickListener { com.kino.app.BugReport.open(requireActivity()) }
         }
 
         // ---------- дополнительно: редко нужное (каталог, аккаунты TMDB/Trakt, справка) ----------

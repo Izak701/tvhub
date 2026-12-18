@@ -150,6 +150,10 @@ class YtTvActivity : AppCompatActivity() {
         root.addView(railBox, FrameLayout.LayoutParams(collapsedW, -1))
         setContentView(root)
         buildRail()
+        // вход: фокус сразу на ролик, меню слева свёрнуто (раньше фокус, пока грузится лента, падал в меню и оно раскрывалось).
+        // ← — меню, как в YouTube на ТВ. Не загрузилось за 5 с — меню снова доступно.
+        rail.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        ui.postDelayed({ unlockRail() }, 5000)
         val ch = intent.getStringExtra("channel")
         when {
             ch != null && ch.contains("list=") -> go(Page.Playlist(YtPlaylist.idOf(ch)))
@@ -201,8 +205,22 @@ class YtTvActivity : AppCompatActivity() {
             setOnFocusChangeListener { _, _ -> ui.post { syncRail() } }
         }
         rail.addView(set, LinearLayout.LayoutParams(-1, -2))
+        val chain = railItems.map { it.second } + set
+        chain.forEach { if (it.id == View.NO_ID) it.id = View.generateViewId() }
+        chain.forEachIndexed { i, v ->
+            v.nextFocusUpId = chain.getOrNull(i - 1)?.id ?: v.id      // с верхнего пункта вверх — никуда
+            v.nextFocusDownId = chain.getOrNull(i + 1)?.id ?: v.id    // с «Настроек» вниз — никуда
+            // ▼/▲ с пульта — по цепочке; меню в прокрутке, пункт под фокусом сам прокручивается в вид
+            v.setOnKeyListener { _, k, e ->
+                if (e.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                val to = when (k) { KeyEvent.KEYCODE_DPAD_DOWN -> chain.getOrNull(i + 1); KeyEvent.KEYCODE_DPAD_UP -> chain.getOrNull(i - 1); else -> return@setOnKeyListener false }
+                to?.requestFocus(); true
+            }
+        }
         syncRail()
     }
+
+    private fun unlockRail() { if (::rail.isInitialized) rail.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }
 
     private fun railFocused() = currentFocus?.let { f -> var p: View? = f; while (p != null) { if (p === rail) return@let true; p = p.parent as? View }; false } == true
 
@@ -239,6 +257,7 @@ class YtTvActivity : AppCompatActivity() {
     }
 
     private fun focusRail() {
+        unlockRail()
         val cur = stack.firstOrNull() ?: Page.Home
         (railItems.firstOrNull { sameSection(it.first, cur) }?.second ?: railItems.first().second).requestFocus()
     }
@@ -250,7 +269,7 @@ class YtTvActivity : AppCompatActivity() {
             val kids = (0 until list.childCount).map { list.getChildAt(it) }
             val f = kids.filter { (it as? ViewGroup)?.getChildAt(0)?.tag != "chips" }.firstNotNullOfOrNull { firstFocusable(it) }
                 ?: if (tries == 0) kids.firstNotNullOfOrNull { firstFocusable(it) } else null   // ролики ещё не разложены — ждём их
-            if (f != null) { f.requestFocus(); keepFocus(8) } else if (tries > 0) focusContent(tries - 1)
+            if (f != null) { f.requestFocus(); keepFocus(8); unlockRail() } else if (tries > 0) focusContent(tries - 1) else unlockRail()
         }, 80)
     }
 
@@ -411,7 +430,7 @@ class YtTvActivity : AppCompatActivity() {
                 if (my != token || isFinishing) return@post
                 r.onSuccess { l -> set(l.ifEmpty { listOf(Row.Empty("Здесь пока ничего нет")) })
                     if (focus || firstLoad || stack.size > 1 || !railFocused()) { if (p is Page.Channel) focusChip(1, 0) else focusContent() }; firstLoad = false }
-                    .onFailure { e -> set(listOf(Row.Empty("Не загрузилось: ${e.message}"))) }
+                    .onFailure { e -> set(listOf(Row.Empty("Не загрузилось: ${e.message}"))); unlockRail() }
             }
         }.start()
         when (p) {
