@@ -44,8 +44,34 @@ object Keys {
         "ok" to "нажать (как ОК)",
         "up" to "стрелка ↑", "down" to "стрелка ↓", "left" to "стрелка ←", "right" to "стрелка →",
         "cursor" to "курсор-мышь: вкл / выкл",
+        "vol_up" to "громче", "vol_down" to "тише", "vol_show" to "показать громкость",
+        "clean" to "очистить память",
         "app" to "открыть приложение…"
     )
+
+    /** Значок действия (в меню «Управление»). */
+    val ICONS = mapOf(
+        "def" to "↺", "none" to "⛔", "voice" to "🎙", "kino" to "🎬", "kino_search" to "🔎", "apps" to "▦", "tune" to "🎨",
+        "settings" to "⚙", "home" to "🏠", "back" to "↩", "recents" to "🗂", "play" to "⏯", "next" to "⏭", "prev" to "⏮",
+        "ff" to "⏩", "rew" to "⏪", "iptv" to "📺", "mute" to "🔇", "power" to "⏻", "saver" to "🌙", "ok" to "🆗",
+        "up" to "⬆", "down" to "⬇", "left" to "⬅", "right" to "➡", "cursor" to "🖱", "vol_up" to "🔊", "vol_down" to "🔉",
+        "vol_show" to "🎚", "clean" to "🧹", "app" to "📱")
+
+    /** Действия по группам — так их легче найти. */
+    private val GROUPS = listOf(
+        "Навигация" to listOf("ok", "back", "home", "up", "down", "left", "right", "recents", "cursor"),
+        "Видео и звук" to listOf("play", "next", "prev", "ff", "rew", "vol_up", "vol_down", "mute", "vol_show"),
+        "Приложения" to listOf("kino", "kino_search", "voice", "apps", "iptv", "app"),
+        "Система" to listOf("power", "clean", "settings", "tune", "saver"),
+        "Особое" to listOf("def", "none"))
+    private const val C_NAV = 0xFF2962FF.toInt()
+    private const val C_MEDIA = 0xFFE53935.toInt()
+    private const val C_APP = 0xFF43A047.toInt()
+    private const val C_SYS = 0xFF8E24AA.toInt()
+    private const val C_ETC = 0x55FFFFFF
+    private fun groupColor(g: String) = when (g) { "Навигация" -> C_NAV; "Видео и звук" -> C_MEDIA; "Приложения" -> C_APP; "Система" -> C_SYS; else -> C_ETC }
+    private fun iconOf(a: String) = if (a.startsWith("app:")) "📱" else ICONS[a] ?: "•"
+    private fun colorOf(a: String) = if (a.startsWith("app:")) C_APP else GROUPS.firstOrNull { a in it.second }?.first?.let { groupColor(it) } ?: C_ETC
 
     /** Стрелки и ОК не трогаем: без них не выйти из меню. */
     private val LOCKED = setOf(
@@ -126,6 +152,9 @@ object Keys {
         return kind + (d.name?.takeIf { it.isNotBlank() }?.let { " «$it»" } ?: "")
     }
 
+    /** Как Kino сам понимает геймпад: A — ОК, B — назад, X — пауза. Совпадает с настройкой — отдаём кнопку Kino. */
+    private val KINO_PAD = mapOf(KeyEvent.KEYCODE_BUTTON_A to "ok", KeyEvent.KEYCODE_BUTTON_B to "back", KeyEvent.KEYCODE_BUTTON_X to "play")
+
     // двойное нажатие: первое отпускание ждёт второе 300 мс
     private var pendingSingle: Runnable? = null
     private var pendingCode = 0
@@ -149,6 +178,8 @@ object Keys {
         val la = long(s, code)
         val da = double(s, code)
         if (sa == "def" && la == "def" && da == "def") return false
+        // Kino сам понимает геймпад (A — ОК/пауза, B — назад…): кнопки «как пульт» отдаём ему как есть
+        if (s.fgPkg == KINO && la == "def" && da == "def" && KINO_PAD[code] == sa) return false
         if (e.action == KeyEvent.ACTION_DOWN) {
             if (e.repeatCount == 0) {
                 downCode = code
@@ -247,7 +278,12 @@ object Keys {
             a == "iptv" -> home(s, "iptv")
             a == "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
             a == "power" -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
-            a == "ok" -> if (!Cursor.clickFocused(s)) logI("ОК: нет элемента в фокусе")
+            // ОК: нажать то, что в фокусе; фокуса нет (видео на весь экран) — пауза/продолжить, как ОК пульта в плеере
+            a == "ok" -> if (!Cursor.clickFocused(s)) media(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            a == "vol_up" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+            a == "vol_down" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+            a == "vol_show" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+            a == "clean" -> clean(s)
             a == "up" -> Cursor.moveFocus(s, android.view.View.FOCUS_UP)
             a == "down" -> Cursor.moveFocus(s, android.view.View.FOCUS_DOWN)
             a == "left" -> Cursor.moveFocus(s, android.view.View.FOCUS_LEFT)
@@ -262,6 +298,20 @@ object Keys {
     }
 
     const val KINO = "com.kino.app"
+
+    /** Очистить память: закрыть фоновые приложения (кроме того, что на экране, Kino, Пульта и Передачи) и показать, сколько освободилось. */
+    private fun clean(s: LauncherAccessibilityService) {
+        val am = s.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        fun avail() = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem shr 20
+        val before = avail()
+        val keep = setOf(s.packageName, s.fgPkg, KINO, "com.example.pult", "com.example.peredacha", "com.example.spectrum")
+        val pm = s.packageManager
+        val q = listOf(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))
+        q.flatMap { runCatching { pm.queryIntentActivities(it, 0) }.getOrDefault(emptyList()) }.map { it.activityInfo.packageName }.distinct()
+            .filter { it !in keep }.forEach { runCatching { am.killBackgroundProcesses(it) } }
+        toast(s, "Очищаю память…")
+        h.postDelayed({ val d = avail() - before; toast(s, if (d > 0) L.f("Освобождено ≈ {} МБ", d) else L.t("Память уже свободна")) }, 1500)
+    }
 
     fun kinoSearch(c: Context, q: String?): Boolean {
         val i = Intent("com.kino.app.SEARCH").setPackage(KINO)
@@ -291,29 +341,31 @@ object Keys {
         val entries = ArrayList<MenuEntry>()
         val acts = ArrayList<() -> Unit>()
         fun add(e: MenuEntry, f: () -> Unit) { entries += e; acts += f }
+        fun ic(icon: String, color: Int, t: String, sub: String?, danger: Boolean = false, f: () -> Unit) =
+            add(MenuEntry(L.t(t), sub, danger = danger, icon = icon, iconColor = color), f)
         fun head(t: String) = add(MenuEntry(L.t(t), header = true)) {}
-        if (!on) add(MenuEntry(L.t("⚠ Включить службу лаунчера"), L.t("без неё кнопки и курсор работают только на главном экране лаунчера"), danger = true)) { openA11y(a) }
+        if (!on) ic("⚠", 0xFFE53935.toInt(), "Включить службу лаунчера", L.t("без неё кнопки и курсор работают только на главном экране лаунчера"), danger = true) { openA11y(a) }
         head("Кнопки")
-        add(MenuEntry(L.t("➕ Настроить кнопку"), L.t("нажмите её на пульте, клавиатуре или геймпаде — затем выберите действие"))) { learnKey(a) }
-        for (code in list) add(MenuEntry(keyName(code), summary(a, code))) { keyMenu(a, code) }
+        ic("➕", C_NAV, "Настроить кнопку", L.t("нажмите её на пульте, клавиатуре или геймпаде — затем выберите действие")) { learnKey(a) }
+        for (code in list) ic(keyIcon(code), 0x33FFFFFF, keyName(code), summary(a, code)) { keyMenu(a, code) }
         head("Готовые наборы")
-        add(MenuEntry(L.t("Под мой пульт"), L.t("▦ — приложения, ☰ долго — Kino, ↩ долго — домой"))) { preset(a) }
-        add(MenuEntry(L.t("Геймпад как пульт"), L.t("A — ОК, B — назад, X — пауза, Y — голос, Start — домой, Select — курсор, L1/R1 — перемотка"))) { gamepadPreset(a) }
+        ic("📡", C_APP, "Под мой пульт", L.t("▦ — приложения, ☰ долго — Kino, ↩ долго — домой")) { preset(a) }
+        ic("🎮", C_APP, "Геймпад как пульт", L.t("A — ОК, B — назад, X — пауза, Y — голос, Start — домой, Select — курсор, L1/R1 — перемотка")) { gamepadPreset(a) }
         head("Курсор-мышь")
-        add(MenuEntry(L.t("Показать курсор сейчас"), L.t("стрелки — двигать, ОК — нажать (держать — долгое), край — прокрутка, «Назад» — выйти"))) {
+        ic("🖱", C_NAV, "Показать курсор сейчас", L.t("стрелки — двигать, ОК — нажать (держать — долгое), край — прокрутка, «Назад» — выйти")) {
             val s = LauncherAccessibilityService.inst
             if (s == null) openA11y(a) else { UiDialogs.dismissCurrent(); Cursor.show(s) }
         }
-        add(MenuEntry(L.t("Кнопка для курсора"), L.t("назначьте любой кнопке действие «курсор-мышь» (в наборе геймпада — Select)"))) { learnKey(a) }
-        add(MenuEntry(L.t("Скорость курсора"), Cursor.speedName(a))) {
+        ic("🎯", C_NAV, "Кнопка для курсора", L.t("назначьте любой кнопке действие «курсор-мышь» (в наборе геймпада — Select)")) { learnKey(a) }
+        ic("⚡", C_NAV, "Скорость курсора", Cursor.speedName(a)) {
             UiDialogs.pick(a, L.t("Скорость курсора"), listOf(L.t("медленно"), L.t("обычно"), L.t("быстро")), Cursor.speed(a) - 1) { i -> Cursor.setSpeed(a, i + 1) }
         }
-        add(MenuEntry(L.t("Мышь и клавиатура"), L.t("USB/Bluetooth мышь работает сразу; кнопки клавиатуры и мыши настраиваются так же — «Настроить кнопку»"))) { learnKey(a) }
+        ic("⌨", C_NAV, "Мышь и клавиатура", L.t("USB/Bluetooth мышь работает сразу; кнопки клавиатуры и мыши настраиваются так же — «Настроить кнопку»")) { learnKey(a) }
         head("Голос")
-        add(MenuEntry(L.t("Как говорить"), L.t("«открой YouTube», «найди Интерстеллар», «настройки»"))) { voiceHelp(a) }
-        add(MenuEntry(L.t("Микрофон для голосового поиска"), VoiceActivity.modeName(a))) { VoiceActivity.chooseMic(a) }
-        add(MenuEntry(L.t("Проверка микрофона"), L.t("почему голос не слышит — уровень звука, микрофоны, кнопка"))) { a.startActivity(Intent(a, MicCheckActivity::class.java)) }
-        if (list.isNotEmpty()) add(MenuEntry(L.t("Сбросить все кнопки"), L.t("все кнопки снова как на заводе"), danger = true)) {
+        ic("🗣", C_APP, "Как говорить", L.t("«открой YouTube», «найди Интерстеллар», «настройки»")) { voiceHelp(a) }
+        ic("🎙", C_APP, "Микрофон для голосового поиска", VoiceActivity.modeName(a)) { VoiceActivity.chooseMic(a) }
+        ic("🩺", C_APP, "Проверка микрофона", L.t("почему голос не слышит — уровень звука, микрофоны, кнопка")) { a.startActivity(Intent(a, MicCheckActivity::class.java)) }
+        if (list.isNotEmpty()) add(MenuEntry(L.t("Сбросить все кнопки"), L.t("все кнопки снова как на заводе"), danger = true, icon = "🗑", iconColor = 0xFFE53935.toInt())) {
             val keep = p(a).getInt("cursor_speed", 2)
             p(a).edit().clear().putBoolean("mig_mic", true).putInt("cursor_speed", keep).apply()
         }
@@ -336,16 +388,28 @@ object Keys {
         UiDialogs.pick(a, L.t("Нажмите кнопку на пульте, клавиатуре или геймпаде…"), listOf(L.t("Отмена (ОК)")), -1) { learn = null }
     }
 
+    private fun keyIcon(code: Int): String = when {
+        KeyEvent.isGamepadButton(code) -> "🎮"
+        code in MEDIA -> "⏯"
+        code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE -> "🔊"
+        code == KeyEvent.KEYCODE_BACK -> "↩"
+        code == KeyEvent.KEYCODE_HOME -> "🏠"
+        code == KeyEvent.KEYCODE_MENU -> "☰"
+        code == KeyEvent.KEYCODE_SEARCH || code == KeyEvent.KEYCODE_VOICE_ASSIST || code == KeyEvent.KEYCODE_ASSIST -> "🎙"
+        code == KeyEvent.KEYCODE_POWER -> "⏻"
+        else -> "⌨"
+    }
+
     private fun keyMenu(a: Activity, code: Int) {
         UiDialogs.screen { keyMenu(a, code) }
-        val items = listOf(
-            L.t("Одно нажатие: ") + actName(a, short(a, code)),
-            L.t("Долгое нажатие: ") + actName(a, long(a, code)),
-            L.t("Двойное нажатие: ") + actName(a, double(a, code)),
-            L.t("Как было (убрать настройку)")
-        )
         val dev = learnDevice.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-        UiDialogs.pick(a, keyName(code) + dev, items, -1) { w ->
+        val s = short(a, code); val l = long(a, code); val d = double(a, code)
+        val entries = listOf(
+            MenuEntry(L.t("Одно нажатие"), actName(a, s), icon = iconOf(s), iconColor = colorOf(s)),
+            MenuEntry(L.t("Долгое нажатие"), actName(a, l), icon = iconOf(l), iconColor = colorOf(l)),
+            MenuEntry(L.t("Двойное нажатие"), actName(a, d), icon = iconOf(d), iconColor = colorOf(d)),
+            MenuEntry(L.t("Как было (убрать настройку)"), danger = true, icon = "↺", iconColor = 0x55FFFFFF))
+        UiDialogs.menuEx(a, keyName(code) + dev, entries) { w ->
             when (w) {
                 0 -> pickAction(a, keyName(code) + L.t(" — одно нажатие")) { v -> set(a, "s_$code", v) }
                 1 -> pickAction(a, keyName(code) + L.t(" — долгое нажатие")) { v -> set(a, "l_$code", v) }
@@ -379,9 +443,14 @@ object Keys {
     }
 
     private fun pickAction(a: Activity, title: String, done: (String) -> Unit) {
-        val ids = ACTIONS.keys.toList()
-        UiDialogs.pick(a, title, ids.map { L.t(ACTIONS[it]!!) }, -1) { i ->
-            if (ids[i] != "app") { done(ids[i]); return@pick }
+        val entries = ArrayList<MenuEntry>(); val ids = ArrayList<String?>()
+        for ((g, list) in GROUPS) {
+            entries += MenuEntry(L.t(g), header = true); ids += null
+            for (id in list) { entries += MenuEntry(L.t(ACTIONS[id] ?: id), icon = ICONS[id], iconColor = groupColor(g)); ids += id }
+        }
+        UiDialogs.menuEx(a, title, entries) { i ->
+            val id = ids[i] ?: return@menuEx
+            if (id != "app") { done(id); return@menuEx }
             val pm = a.packageManager
             val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
             val q2 = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

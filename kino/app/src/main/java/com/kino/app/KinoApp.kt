@@ -35,7 +35,7 @@ class KinoApp : Application() {
                 com.kino.app.ui.WebPlayerActivity.prevScreen = a.javaClass.name
                 com.kino.app.ui.WebPlayerActivity.prevVk = a.intent?.getBooleanExtra("vk", false) == true
             }
-            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) { runCatching { com.kino.app.ui.Gamepad.attach(a) } }
             override fun onActivityStarted(a: android.app.Activity) {}
             override fun onActivityPaused(a: android.app.Activity) {}
             override fun onActivityStopped(a: android.app.Activity) {}

@@ -182,7 +182,9 @@ class LauncherAccessibilityService : AccessibilityService() {
     @Volatile private var lastKey = SystemClock.uptimeMillis()
     /** Kino: видео грузится или идёт (без звука ещё) — считаем, что экран занят */
     fun keepAwake() { lastKey = SystemClock.uptimeMillis() }
-    private var fgPkg = ""
+    /** Приложение на экране (для «Управления»: в Kino геймпад работает сам). */
+    var fgPkg = ""
+        private set
     private var fgCls = ""
 
     /** Заставка на экране, а видео снова играет (кнопка гарнитуры, «Продолжить» с телефона) — убираем заставку. */
