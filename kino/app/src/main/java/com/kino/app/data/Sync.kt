@@ -583,13 +583,18 @@ object Sync {
 
         // сначала пометки об удалении — чтобы удалённое не вернулось с другого устройства
         var rec = Repo.mergeDeleted(o.optJSONObject("deleted"))
+        // указатель «ключ → запись» один раз, а не перебор всей истории на каждую запись с другого устройства (было 400×400)
+        val byUri = HashMap<String, Repo.Recent>(); val byKey = HashMap<String, Repo.Recent>()
+        Repo.recent.forEach { r -> byUri.putIfAbsent(r.uri, r); byKey.putIfAbsent(Repo.recentKey(r.uri, r.page), r) }
         o.optJSONArray("recent").objects().forEach {
             val u = it.optString("u"); val t = it.optLong("t")
             if (u.isBlank()) return@forEach
             val p = it.optString("p")
             if (Repo.isDeleted(u, p, t)) return@forEach
-            val cur = Repo.recent.firstOrNull { r -> r.uri == u || Repo.recentKey(r.uri, r.page) == Repo.recentKey(u, p) }
-            if (cur == null) { Repo.recent += Repo.Recent(u, it.optString("n"), t, it.optString("p"), it.optString("e"), it.optString("v")); rec = true }
+            val k = Repo.recentKey(u, p)
+            val cur = byUri[u] ?: byKey[k]
+            if (cur == null) { val n = Repo.Recent(u, it.optString("n"), t, it.optString("p"), it.optString("e"), it.optString("v"))
+                Repo.recent += n; byUri[u] = n; byKey[k] = n; rec = true }
             else if (t > cur.time) { cur.time = t; cur.name = it.optString("n", cur.name)
                 it.optString("e").takeIf { e -> e.isNotBlank() }?.let { e -> cur.ep = e }; it.optString("v").takeIf { v -> v.isNotBlank() }?.let { v -> cur.voice = v }; rec = true }
         }
