@@ -1239,7 +1239,7 @@ class MainActivity : Activity() {
         }
         add(L.t("Главный экран"), if (isDefaultLauncher()) L.t("этот лаунчер уже главный") else L.t("сделать этот лаунчер главным")) { requestHome() }
         add(L.t("Кнопка «Домой»"), homeKeyLabel()) { showHomeKeyMenu() }
-        add(L.t("Кнопки пульта и голос"), Keys.label(this)) { Keys.menu(this) }
+        add(L.t("Управление: пульт, клавиатура, геймпад"), Keys.label(this)) { Keys.menu(this) }
         add(L.t("Заставка"), timeLabel(prefs.getInt("saver_min", 0))) { showSaverMenu() }
         add(L.t("Таймер сна"), sleepLabel()) { showSleepMenu() }
         add(L.t("Автозапуск лаунчера"), if (prefs.getBoolean("launcher_boot", true)) L.t("включён") else L.t("выключен")) { toggleLauncherBoot() }

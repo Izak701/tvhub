@@ -72,6 +72,7 @@ class LauncherAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         inst = null
+        Cursor.hide(this)
         h.removeCallbacks(saverCheck)
         return super.onUnbind(intent)
     }
