@@ -224,7 +224,10 @@ class LauncherAccessibilityService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         lastKey = SystemClock.uptimeMillis()
         // ошибка в переназначении кнопок не должна ронять лаунчер
-        if (runCatching { Keys.onKey(this, event) }.getOrDefault(false)) return true
+        if (Cursor.active) android.util.Log.i("KeysDbg", "service key ${KeyEvent.keyCodeToString(event.keyCode)} a=${event.action}")
+        val r = runCatching { Keys.onKey(this, event) }
+        r.exceptionOrNull()?.let { android.util.Log.e("KeysDbg", "onKey failed", it) }
+        if (r.getOrDefault(false)) return true
         if (event.keyCode != KeyEvent.KEYCODE_HOME || !enabled()) return false
         if (event.action == KeyEvent.ACTION_UP) {
             lastHome = SystemClock.uptimeMillis()

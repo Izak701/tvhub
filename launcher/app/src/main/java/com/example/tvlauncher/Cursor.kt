@@ -83,6 +83,7 @@ object Cursor {
     fun onKey(s: AccessibilityService, e: KeyEvent): Boolean {
         if (!active || Build.VERSION.SDK_INT < 24) return false
         val c = e.keyCode
+        android.util.Log.i("KeysDbg", "cursor key ${KeyEvent.keyCodeToString(c)} a=${e.action} at $x,$y")
         val d = dm(s)
         val step = d.density * (6f + 6f * speed(s)) * (1f + minOf(e.repeatCount, 24) / 6f)   // держите — ускоряется
         when {
