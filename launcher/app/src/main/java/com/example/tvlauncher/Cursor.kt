@@ -42,6 +42,14 @@ object Cursor {
 
     private fun dm(c: Context) = c.resources.displayMetrics
 
+    private var arrow: View? = null
+    private var svc: AccessibilityService? = null
+
+    /**
+     * Курсор — это прозрачное окно на весь экран, которое забирает себе кнопки (пульт, клавиатура, геймпад)
+     * и движения стиков/крестовины, но пропускает касания насквозь. Так курсор слушается кнопок, даже если
+     * Android не отдаёт их службе (раньше курсор появлялся, но не двигался). Нажатия — жестом службы в точку курсора.
+     */
     fun show(s: AccessibilityService) {
         if (Build.VERSION.SDK_INT < 24) { toast(s, "Курсор работает с Android 7"); return }
         if (active) return
@@ -49,28 +57,84 @@ object Cursor {
         val d = dm(s)
         if (x == 0f && y == 0f) { x = d.widthPixels / 2f; y = d.heightPixels / 2f }
         val size = (36 * d.density).toInt()
-        val v = Arrow(s)
-        val lp = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = this@Cursor.x.toInt(); y = this@Cursor.y.toInt() }
-        if (runCatching { wm.addView(v, lp) }.isFailure) { toast(s, "Не удалось показать курсор"); return }
-        view = v; active = true
-        toast(s, "Курсор: стрелки — двигать, ОК — нажать, «Назад» — выйти")
+        val a = Arrow(s)
+        val root = object : android.widget.FrameLayout(s) {
+            override fun dispatchKeyEvent(e: KeyEvent): Boolean = handle(s, e) || super.dispatchKeyEvent(e)
+            override fun dispatchGenericMotionEvent(e: android.view.MotionEvent): Boolean = stick(s, e) || super.dispatchGenericMotionEvent(e)
+        }.apply { isFocusable = true; isFocusableInTouchMode = true }
+        root.addView(a, android.widget.FrameLayout.LayoutParams(size, size))
+        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            // без NOT_FOCUSABLE: окно получает кнопки; NOT_TOUCHABLE — касания (и наши жесты) проходят к приложению под ним
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
+        if (runCatching { wm.addView(root, lp) }.isFailure) { toast(s, "Не удалось показать курсор"); return }
+        view = root; arrow = a; svc = s; active = true
+        place(s)
+        root.post { root.requestFocus() }
+        toast(s, "Курсор: стрелки или стик — двигать, ОК — нажать, «Назад» — выйти")
     }
 
     fun hide(s: Context) {
         val v = view
-        view = null; active = false
+        view = null; arrow = null; active = false
+        tick.let { h.removeCallbacks(it) }; vx = 0f; vy = 0f
         if (v != null) runCatching { (s.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) }
     }
 
-    private fun place(s: Context) {
-        val v = view ?: return
-        val lp = v.layoutParams as? WindowManager.LayoutParams ?: return
-        lp.x = x.toInt(); lp.y = y.toInt()
-        runCatching { (s.getSystemService(Context.WINDOW_SERVICE) as WindowManager).updateViewLayout(v, lp) }
+    private fun place(@Suppress("UNUSED_PARAMETER") s: Context) {
+        val a = arrow ?: return
+        a.translationX = x; a.translationY = y
     }
+
+    // ---- стики и крестовина геймпада (движения, не кнопки) ----
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private var vx = 0f
+    private var vy = 0f
+    private val tick = object : Runnable {
+        override fun run() {
+            val s = svc ?: return
+            if (!active || (vx == 0f && vy == 0f)) return
+            val d = dm(s)
+            val k = d.density * (4f + 4f * speed(s))
+            move(s, vx * k, vy * k)
+            h.postDelayed(this, 16)
+        }
+    }
+
+    private fun axis(e: android.view.MotionEvent, a: Int): Float { val v = e.getAxisValue(a); return if (kotlin.math.abs(v) < 0.18f) 0f else v }
+
+    private fun stick(s: AccessibilityService, e: android.view.MotionEvent): Boolean {
+        if (e.action != android.view.MotionEvent.ACTION_MOVE) return false
+        // любой стик или крестовина: что отклонено сильнее
+        val xs = listOf(axis(e, android.view.MotionEvent.AXIS_X), axis(e, android.view.MotionEvent.AXIS_Z), axis(e, android.view.MotionEvent.AXIS_HAT_X))
+        val ys = listOf(axis(e, android.view.MotionEvent.AXIS_Y), axis(e, android.view.MotionEvent.AXIS_RZ), axis(e, android.view.MotionEvent.AXIS_HAT_Y))
+        val nx = xs.maxByOrNull { kotlin.math.abs(it) } ?: 0f
+        val ny = ys.maxByOrNull { kotlin.math.abs(it) } ?: 0f
+        val was = vx != 0f || vy != 0f
+        vx = nx * kotlin.math.abs(nx); vy = ny * kotlin.math.abs(ny)   // плавнее у центра, быстрее у края
+        if (!was && (vx != 0f || vy != 0f)) { h.removeCallbacks(tick); h.post(tick) }
+        return true
+    }
+
+    private fun move(s: AccessibilityService, dx: Float, dy: Float) {
+        val d = dm(s)
+        val nx = x + dx; val ny = y + dy
+        val maxX = d.widthPixels - 2f; val maxY = d.heightPixels - 2f
+        if (ny < 0 || ny > maxY || nx < 0 || nx > maxX) scrollThrottled(s, dx, dy)
+        x = nx.coerceIn(0f, maxX); y = ny.coerceIn(0f, maxY)
+        place(s)
+    }
+
+    private var lastScroll = 0L
+    private fun scrollThrottled(s: AccessibilityService, dx: Float, dy: Float) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastScroll < 350) return
+        lastScroll = now; scroll(s, dx, dy)
+    }
+
+    /** Кнопка со службы (если Android отдаёт кнопки ей) — то же, что в окне курсора. */
+    fun onKey(s: AccessibilityService, e: KeyEvent): Boolean = active && handle(s, e)
 
     private val UP = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W)
     private val DOWN = setOf(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S)
@@ -79,8 +143,8 @@ object Cursor {
     private val OK = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_SPACE)
     private val EXIT = setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ESCAPE)
 
-    /** Кнопка в режиме курсора. true — наша (системе не отдаём). */
-    fun onKey(s: AccessibilityService, e: KeyEvent): Boolean {
+    /** Кнопка в режиме курсора. true — наша. */
+    private fun handle(s: AccessibilityService, e: KeyEvent): Boolean {
         if (!active || Build.VERSION.SDK_INT < 24) return false
         val c = e.keyCode
         val d = dm(s)
@@ -90,12 +154,7 @@ object Cursor {
                 if (e.action != KeyEvent.ACTION_DOWN) return true
                 val dx = if (c in LEFT) -step else if (c in RIGHT) step else 0f
                 val dy = if (c in UP) -step else if (c in DOWN) step else 0f
-                val nx = x + dx; val ny = y + dy
-                val maxX = d.widthPixels - 2f; val maxY = d.heightPixels - 2f
-                // упёрлись в край — прокрутить страницу в ту сторону
-                if (ny < 0 || ny > maxY || nx < 0 || nx > maxX) scroll(s, dx, dy)
-                x = nx.coerceIn(0f, maxX); y = ny.coerceIn(0f, maxY)
-                place(s)
+                move(s, dx, dy)   // упёрлись в край — страница прокручивается в ту сторону
                 return true
             }
             c in OK -> {
@@ -103,6 +162,7 @@ object Cursor {
                 if (e.action == KeyEvent.ACTION_UP) tap(s, x, y, if (e.eventTime - okDownAt > 600) 800L else 60L)
                 return true
             }
+            Keys.short(s, c) == "cursor" -> { if (e.action == KeyEvent.ACTION_UP) { hide(s); toast(s, "Курсор выключен") }; return true }   // та же кнопка, что включила
             c in EXIT -> { if (e.action == KeyEvent.ACTION_UP) { hide(s); toast(s, "Курсор выключен") }; return true }
         }
         return false   // остальные кнопки (громкость и т.п.) — как обычно
