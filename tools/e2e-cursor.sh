@@ -14,7 +14,9 @@ adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 sleep 8
 adb shell dumpsys accessibility | grep -iE "tvlauncher|Bound services|enabled" | head -10
 shot c0_start 1
-adb shell input keyevent KEYCODE_F1; shot c1_cursor 2
+adb shell input keyevent KEYCODE_BACK; sleep 1
+adb shell input keyevent KEYCODE_F1; sleep 2
+adb shell am start -n $PKG/.MainActivity --es keys_action cursor; shot c1_cursor 3
 for i in 1 2 3 4 5 6; do adb shell input keyevent KEYCODE_DPAD_RIGHT; done
 for i in 1 2 3 4; do adb shell input keyevent KEYCODE_DPAD_DOWN; done
 shot c2_moved 1

@@ -444,6 +444,7 @@ class MainActivity : Activity() {
             "apps" -> handler.postDelayed({ showAllApps() }, 300)
             "tune" -> handler.postDelayed({ showTuneMenu() }, 300)
             "iptv" -> handler.postDelayed({ openIptv() }, 300)
+            "cursor" -> handler.postDelayed({ LauncherAccessibilityService.inst?.let { Cursor.show(it) } }, 300)
         }
         handleImport(intent)
         setHeaderHidden(false)
