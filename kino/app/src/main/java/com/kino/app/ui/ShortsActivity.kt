@@ -639,7 +639,7 @@ class ShortsActivity : AppCompatActivity() {
                 val desc = i.description?.content.orEmpty()
                 val txt: CharSequence = if (i.description?.type?.name == "HTML") androidx.core.text.HtmlCompat.fromHtml(desc, 0) else desc
                 t.text = android.text.SpannableStringBuilder().append(i.name).append("\n\n")
-                    .append(listOfNotNull(i.likeCount.takeIf { it >= 0 }?.let { "👍 " + Num.short(it) }, i.viewCount.takeIf { it >= 0 }?.let { Num.short(it) + " просмотров" }, i.textualUploadDate).joinToString(" · "))
+                    .append(listOfNotNull(i.likeCount.takeIf { it >= 0 }?.let { "👍 " + Num.short(it) }, i.viewCount.takeIf { it >= 0 }?.let { Num.short(it) + " просмотров" }, Ago.text(i.textualUploadDate)).joinToString(" · "))
                     .append("\n\n").append(txt)
             }
         }.start()

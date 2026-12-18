@@ -392,7 +392,8 @@ class YouTubeActivity : AppCompatActivity() {
             itemAnimator = null
             adapter = this@YouTubeActivity.adapter
         }
-        val cols = if (tv) tvCols() else maxOf(1, ((resources.displayMetrics.widthPixels - railW) / resources.displayMetrics.density / 300f).toInt())
+        // планшет — как YouTube на планшете: 3 колонки в горизонтали (~960 dp), 2 в вертикали; телефон — как было
+        val cols = if (tv) tvCols() else maxOf(1, ((resources.displayMetrics.widthPixels - railW) / resources.displayMetrics.density / (if (tabletRail) 270f else 300f)).toInt())
         phoneOneCol = !tv && cols == 1
         val span = cols * 6   // ролик — 6 частей, канал-кружок — 2 (ТВ) / 2 (телефон: по 3 в ряд при 1 колонке)
         grid.layoutManager = GridLayoutManager(this, span).apply {

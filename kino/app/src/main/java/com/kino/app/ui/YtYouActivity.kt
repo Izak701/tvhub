@@ -62,7 +62,9 @@ class YtYouActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = 0xFF2A0D0D.toInt(); window.navigationBarColor = BG
         WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = false
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
+        // планшет — как YouTube на планшете: разделы в колонке слева, библиотека сеткой
+        val root = LinearLayout(this).apply { orientation = if (tablet) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; setBackgroundColor(BG) }
+        if (tablet) root.addView(railNav(), LinearLayout.LayoutParams(px(76f), -1))
         // фон с оттенком сверху — как у «Вы» в YouTube
         val frame = FrameLayout(this)
         frame.addView(View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF2A0D0D.toInt(), 0xFF1A0B0B.toInt(), BG)) },
@@ -77,9 +79,12 @@ class YtYouActivity : AppCompatActivity() {
             addView(scroll, ViewGroup.LayoutParams(-1, -1))
         }
         frame.addView(swipe, FrameLayout.LayoutParams(-1, -1))
-        root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(View(this).apply { setBackgroundColor(0x1AFFFFFF) }, LinearLayout.LayoutParams(-1, px(1f)))
-        root.addView(bottomNav(), LinearLayout.LayoutParams(-1, -2))
+        if (tablet) root.addView(frame, LinearLayout.LayoutParams(0, -1, 1f))
+        else {
+            root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+            root.addView(View(this).apply { setBackgroundColor(0x1AFFFFFF) }, LinearLayout.LayoutParams(-1, px(1f)))
+            root.addView(bottomNav(), LinearLayout.LayoutParams(-1, -2))
+        }
         setContentView(root)
         build()
     }
@@ -99,6 +104,28 @@ class YtYouActivity : AppCompatActivity() {
         YtChannelActivity.navTo = to
         startActivity(Intent(this, YouTubeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
+    }
+
+    private val tablet by lazy { resources.configuration.smallestScreenWidthDp >= 600 && !isTv(this) }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::libList.isInitialized) paintLib()   // число колонок библиотеки — по новой ширине
+    }
+
+    /** Планшет: колонка разделов слева (значок + подпись), «Вы» — выбрано. */
+    private fun railNav() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setBackgroundColor(BG); setPadding(0, px(12f), 0, px(8f))
+        for ((ic, d, n) in listOf(Triple(R.drawable.ic_yt_home_outline, "Главная", "home"), Triple(R.drawable.ic_shorts, "Shorts", "shorts"),
+            Triple(R.drawable.ic_yt_account, "Вы", ""))) {
+            addView(LinearLayout(this@YtYouActivity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isClickable = true; isFocusable = true
+                setPadding(0, px(14f), 0, px(12f)); contentDescription = d
+                addView(ImageView(this@YtYouActivity).apply { setImageResource(ic); setColorFilter(Color.WHITE) }, LinearLayout.LayoutParams(px(24f), px(24f)))
+                addView(tv(d, 10.5f, if (n.isEmpty()) WHITE else GRAY, bold = n.isEmpty()).apply { gravity = Gravity.CENTER; setPadding(0, px(4f), 0, 0) })
+                setOnClickListener { if (n.isNotEmpty()) nav(n) else ScrollTop.toTop(content.parent as? View) }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6f) })
+        }
     }
 
     private fun bottomNav() = LinearLayout(this).apply {
@@ -253,6 +280,7 @@ class YtYouActivity : AppCompatActivity() {
         libList.removeAllViews()
         val l = if (chip == 2) libs.filter { it.playlist } else libs
         if (l.isEmpty()) { libList.addView(ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) }, LinearLayout.LayoutParams(px(32f), px(32f)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(24f) }); return }
+        if (tablet) { paintLibGrid(l); return }
         val w = px(148f)
         l.forEach { x ->
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16f), px(8f), px(8f), px(8f)); isClickable = true
@@ -275,6 +303,43 @@ class YtYouActivity : AppCompatActivity() {
             background = GradientDrawable().apply { setColor(CHIP); cornerRadius = px(10f).toFloat() } }, LinearLayout.LayoutParams(px(56f), px(56f)))
         add.addView(tv("Новый плейлист", 17f, medium = true).apply { setPadding(px(16f), 0, 0, 0) })
         libList.addView(add)
+    }
+
+    /** Планшет: плейлисты карточками в несколько колонок (обложка сверху, название и подпись снизу), как в YouTube на планшете. */
+    private fun paintLibGrid(l: List<Lib>) {
+        val cols = (resources.configuration.screenWidthDp - 76 - 24) / 220
+        val n = cols.coerceIn(2, 6)
+        val gap = px(12f)
+        val all = l.map { it as Lib? } + null   // null — «Новый плейлист»
+        all.chunked(n).forEach { chunk ->
+            val row = LinearLayout(this).apply { setPadding(px(16f) - gap / 2, 0, px(16f) - gap / 2, gap) }
+            chunk.forEach { x ->
+                val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(gap / 2, 0, gap / 2, 0); isClickable = true; isFocusable = true
+                    background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, null) }
+                val w = ((resources.displayMetrics.widthPixels - px(76f + 32f)) / n) - gap
+                if (x == null) {
+                    card.addView(FrameLayout(this).apply { background = GradientDrawable().apply { setColor(CHIP); cornerRadius = px(12f).toFloat() }
+                        addView(ImageView(this@YtYouActivity).apply { setImageResource(R.drawable.ic_add); setColorFilter(WHITE); scaleType = ImageView.ScaleType.CENTER },
+                            FrameLayout.LayoutParams(-1, -1)) }, LinearLayout.LayoutParams(-1, w * 9 / 16))
+                    card.addView(tv("Новый плейлист", 15f, medium = true).apply { setPadding(0, px(8f), 0, 0) })
+                    card.setOnClickListener { createPlaylist() }
+                } else {
+                    card.addView(thumb(x.thumb, w, -1, x.badge, true), LinearLayout.LayoutParams(-1, w * 9 / 16 + px(5f)))
+                    val t = LinearLayout(this).apply { gravity = Gravity.TOP; setPadding(0, px(8f), 0, 0) }
+                    val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    c.addView(tv(x.title, 15f, medium = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                    c.addView(tv(x.sub, 13f, GRAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                    t.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
+                    t.addView(dots { libMenu(x) }.apply { contentDescription = "Действия: ${x.title}" }, LinearLayout.LayoutParams(px(32f), px(32f)))
+                    card.addView(t)
+                    card.setOnClickListener { x.open() }
+                    card.setOnLongClickListener { libMenu(x); true }
+                }
+                row.addView(card, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            repeat(n - chunk.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            libList.addView(row)
+        }
     }
 
     private fun libMenu(x: Lib) {

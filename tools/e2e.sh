@@ -70,6 +70,7 @@ adb shell am force-stop $PKG; scr reset
 adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'Big Buck Bunny 60fps 4K' --ei index 0"
 sleep 25; echo "сверху: $(adb shell dumpsys activity activities | grep -m1 mResumedActivity)"; shot 25g_yt_watch_tablet 2
 adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; shot 25h_yt_home_tablet 20
+adb shell am start -W -n $PKG/.ui.YtYouActivity >/dev/null; shot 25i_yt_you_tablet 12
 adb shell am force-stop $PKG
 adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; scr reset
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
