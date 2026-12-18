@@ -1065,7 +1065,16 @@ class PlaybackService : Service() {
             "data" -> return lowestIndex(q)
         }
         val pref = prefs().getInt("qualityH", 0)
-        if (pref <= 0) return 0
+        if (pref <= 0) {
+            // слабое устройство (проектор): «лучшее» = не выше экрана. Больше экран не покажет, а 4K/1440p — это
+            // VP9/AV1 без аппаратного декодера: рывки, нагрев и нехватка памяти. 1080p и ниже — H.264 (аппаратно).
+            if (!com.kino.app.data.DeviceTier.strong(this)) {
+                val dm = resources.displayMetrics
+                val cap = maxOf(720, minOf(1080, minOf(dm.widthPixels, dm.heightPixels)))
+                q.withIndex().filter { it.value.height in 1..cap }.maxByOrNull { it.value.height }?.let { return it.index }
+            }
+            return 0
+        }
         val i = q.indexOfFirst { it.height in 1..pref }
         return if (i >= 0) i else q.lastIndex
     }

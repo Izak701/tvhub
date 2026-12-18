@@ -16,7 +16,8 @@ class KinoApp : Application() {
         com.kino.app.ui.home.Covers.init(this)
         com.kino.app.data.AdBlock.init(this)
         // первый браузер в Kino открывался на полсекунды дольше: движок WebView подгружаем заранее, когда приложение простаивает
-        android.os.Looper.myQueue().addIdleHandler {
+        // слабое устройство (проектор, 1 ГБ): движок WebView заранее не грузим — это 60–100 МБ, их отняли бы у плеера
+        if (com.kino.app.data.DeviceTier.strong(this)) android.os.Looper.myQueue().addIdleHandler {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 runCatching { android.webkit.WebView(this).destroy() }
             }, 3000)
@@ -59,4 +60,16 @@ class KinoApp : Application() {
         com.kino.app.data.NewEpisodes.schedule(this)
         com.kino.app.data.Background.start(this) // на ТВ — ждать видео с телефона
     }
+
+    /**
+     * Android просит отдать память (мало свободной, приложение ушло в фон): сбрасываем то, что легко загрузить заново.
+     * На 1 ГБ (проектор) иначе система закрывает Kino целиком — и плеер в фоне, и «ждать видео с телефона».
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ImageLoader.trim(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) runCatching { com.kino.app.player.YouTube.forgetCaches() }
+    }
+
+    override fun onLowMemory() { super.onLowMemory(); onTrimMemory(TRIM_MEMORY_COMPLETE) }
 }

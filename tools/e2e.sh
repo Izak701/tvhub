@@ -51,6 +51,7 @@ key KEYCODE_BACK KEYCODE_BACK; sleep 2
 echo "== 4. Плеер: другое видео YouTube (короткое)"
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
 shot 24_yt2_25s 25
+adb shell dumpsys meminfo com.kino.app > $OUT/meminfo_kino_play.txt 2>/dev/null   # сколько памяти во время YouTube
 echo "== 4c. YouTube в режиме ТВ (кнопки как в YouTube для Android TV) и телефона"
 adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
 adb push tools/e2e-uimode.sh /data/local/tmp/uimode.sh >/dev/null
