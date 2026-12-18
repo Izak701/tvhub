@@ -41,6 +41,9 @@ object Keys {
         "mute" to "без звука",
         "power" to "меню питания",
         "saver" to "заставка",
+        "ok" to "нажать (как ОК)",
+        "up" to "стрелка ↑", "down" to "стрелка ↓", "left" to "стрелка ←", "right" to "стрелка →",
+        "cursor" to "курсор-мышь: вкл / выкл",
         "app" to "открыть приложение…"
     )
 
@@ -65,6 +68,7 @@ object Keys {
 
     fun short(c: Context, code: Int) = p(c).getString("s_$code", "def") ?: "def"
     fun long(c: Context, code: Int) = p(c).getString("l_$code", "def") ?: "def"
+    fun double(c: Context, code: Int) = p(c).getString("d_$code", "def") ?: "def"
     fun codes(c: Context): List<Int> = p(c).all.keys.mapNotNull { it.substringAfter('_').toIntOrNull() }.distinct().sorted()
 
     fun keyName(code: Int): String = when (code) {
@@ -80,6 +84,19 @@ object Keys {
         KeyEvent.KEYCODE_VOLUME_UP -> "Громче"
         KeyEvent.KEYCODE_VOLUME_DOWN -> "Тише"
         KeyEvent.KEYCODE_POWER -> "Питание"
+        KeyEvent.KEYCODE_BUTTON_A -> "Геймпад A"
+        KeyEvent.KEYCODE_BUTTON_B -> "Геймпад B"
+        KeyEvent.KEYCODE_BUTTON_X -> "Геймпад X"
+        KeyEvent.KEYCODE_BUTTON_Y -> "Геймпад Y"
+        KeyEvent.KEYCODE_BUTTON_L1 -> "Геймпад L1"
+        KeyEvent.KEYCODE_BUTTON_R1 -> "Геймпад R1"
+        KeyEvent.KEYCODE_BUTTON_L2 -> "Геймпад L2"
+        KeyEvent.KEYCODE_BUTTON_R2 -> "Геймпад R2"
+        KeyEvent.KEYCODE_BUTTON_THUMBL -> "Геймпад: нажатие левого стика"
+        KeyEvent.KEYCODE_BUTTON_THUMBR -> "Геймпад: нажатие правого стика"
+        KeyEvent.KEYCODE_BUTTON_START -> "Геймпад Start"
+        KeyEvent.KEYCODE_BUTTON_SELECT -> "Геймпад Select"
+        KeyEvent.KEYCODE_BUTTON_MODE -> "Геймпад: центральная кнопка"
         else -> KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_").lowercase().replace('_', ' ')
     }
 
@@ -93,6 +110,25 @@ object Keys {
 
     /** Ждём кнопку для настройки. */
     @Volatile var learn: ((Int) -> Unit)? = null
+    /** С какого устройства пришла последняя нажатая при настройке кнопка: «Пульт», «Геймпад «…»», «Клавиатура». */
+    @Volatile var learnDevice: String = ""
+
+    fun deviceName(e: KeyEvent): String {
+        val d = e.device ?: return L.t("пульт")
+        val src = d.sources
+        val kind = when {
+            src and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD ||
+                src and android.view.InputDevice.SOURCE_JOYSTICK == android.view.InputDevice.SOURCE_JOYSTICK -> L.t("геймпад")
+            src and android.view.InputDevice.SOURCE_MOUSE == android.view.InputDevice.SOURCE_MOUSE -> L.t("мышь")
+            d.keyboardType == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC -> L.t("клавиатура")
+            else -> L.t("пульт")
+        }
+        return kind + (d.name?.takeIf { it.isNotBlank() }?.let { " «$it»" } ?: "")
+    }
+
+    // двойное нажатие: первое отпускание ждёт второе 300 мс
+    private var pendingSingle: Runnable? = null
+    private var pendingCode = 0
 
     private var downCode = 0
     private var longDone = false
@@ -103,13 +139,16 @@ object Keys {
         val code = e.keyCode
         learn?.let { cb ->
             if (code in LOCKED) return false
-            if (e.action == KeyEvent.ACTION_UP) { learn = null; h.post { cb(code) } }
+            if (e.action == KeyEvent.ACTION_UP) { learn = null; learnDevice = deviceName(e); h.post { cb(code) } }
             return true
         }
+        // режим курсора-мыши: стрелки двигают курсор, ОК — нажатие, «Назад» — выход
+        if (Cursor.active && Cursor.onKey(s, e)) return true
         if (code in LOCKED) return false
         val sa = short(s, code)
         val la = long(s, code)
-        if (sa == "def" && la == "def") return false
+        val da = double(s, code)
+        if (sa == "def" && la == "def" && da == "def") return false
         if (e.action == KeyEvent.ACTION_DOWN) {
             if (e.repeatCount == 0) {
                 downCode = code
@@ -128,7 +167,17 @@ object Keys {
         if (e.action == KeyEvent.ACTION_UP && code == downCode) {
             longTask?.let { h.removeCallbacks(it) }
             longTask = null
-            if (!longDone) doAction(s, sa, code)
+            if (longDone) return true
+            if (da == "def") { doAction(s, sa, code); return true }
+            // есть действие на двойное: второе нажатие в течение 300 мс — двойное, иначе — обычное
+            val ps = pendingSingle
+            if (ps != null && pendingCode == code) { h.removeCallbacks(ps); pendingSingle = null; doAction(s, da, code) }
+            else {
+                ps?.let { h.removeCallbacks(it); it.run() }
+                val r = Runnable { pendingSingle = null; doAction(s, sa, code) }
+                pendingSingle = r; pendingCode = code
+                h.postDelayed(r, 300)
+            }
         }
         return true
     }
@@ -198,6 +247,12 @@ object Keys {
             a == "iptv" -> home(s, "iptv")
             a == "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
             a == "power" -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
+            a == "ok" -> if (!Cursor.clickFocused(s)) logI("ОК: нет элемента в фокусе")
+            a == "up" -> Cursor.moveFocus(s, android.view.View.FOCUS_UP)
+            a == "down" -> Cursor.moveFocus(s, android.view.View.FOCUS_DOWN)
+            a == "left" -> Cursor.moveFocus(s, android.view.View.FOCUS_LEFT)
+            a == "right" -> Cursor.moveFocus(s, android.view.View.FOCUS_RIGHT)
+            a == "cursor" -> h.post { Cursor.toggle(s) }
             a == "saver" -> if (ClockSaver.active(s)) ClockSaver.launch(s) else SpectrumSaver.launch(s)
             a.startsWith("app:") -> {
                 val pkg = a.removePrefix("app:")
@@ -222,51 +277,99 @@ object Keys {
 
     fun label(c: Context): String {
         val n = codes(c).size
-        return if (n == 0) L.t("как на заводе") else L.f("настроено кнопок: {}", n)
+        return if (n == 0) L.t("пульт, клавиатура, геймпад, курсор-мышь") else L.f("настроено кнопок: {}", n)
     }
 
+    /**
+     * «Управление»: всё про кнопки в одном месте, по шагам.
+     * 1) служба включена? 2) нажмите кнопку — увидите, что это и с какого устройства; 3) три строки: коротко / долго / дважды.
+     */
     fun menu(a: Activity) {
         UiDialogs.screen { menu(a) }
+        val on = LauncherAccessibilityService.inst != null
         val list = codes(a)
         val entries = ArrayList<MenuEntry>()
         val acts = ArrayList<() -> Unit>()
-        entries += MenuEntry(L.t("Настроить кнопку"), L.t("нажмите её на пульте — увидите её имя")); acts += { learnKey(a) }
-        entries += MenuEntry(L.t("Под мой пульт"), L.t("▦ — приложения, ☰ долго — Kino, ↩ долго — домой")); acts += { preset(a) }
-        if (list.isNotEmpty()) entries += MenuEntry(L.t("Кнопки"), header = true).also { acts += {} }
-        for (code in list) {
-            entries += MenuEntry(keyName(code), L.t("коротко: ") + actName(a, short(a, code)) + " · " + L.t("долго: ") + actName(a, long(a, code)))
-            acts += { keyMenu(a, code) }
+        fun add(e: MenuEntry, f: () -> Unit) { entries += e; acts += f }
+        fun head(t: String) = add(MenuEntry(L.t(t), header = true)) {}
+        if (!on) add(MenuEntry(L.t("⚠ Включить службу лаунчера"), L.t("без неё кнопки и курсор работают только на главном экране лаунчера"), danger = true)) { openA11y(a) }
+        head("Кнопки")
+        add(MenuEntry(L.t("➕ Настроить кнопку"), L.t("нажмите её на пульте, клавиатуре или геймпаде — затем выберите действие"))) { learnKey(a) }
+        for (code in list) add(MenuEntry(keyName(code), summary(a, code))) { keyMenu(a, code) }
+        head("Готовые наборы")
+        add(MenuEntry(L.t("Под мой пульт"), L.t("▦ — приложения, ☰ долго — Kino, ↩ долго — домой"))) { preset(a) }
+        add(MenuEntry(L.t("Геймпад как пульт"), L.t("A — ОК, B — назад, X — пауза, Y — голос, Start — домой, Select — курсор, L1/R1 — перемотка"))) { gamepadPreset(a) }
+        head("Курсор-мышь")
+        add(MenuEntry(L.t("Показать курсор сейчас"), L.t("стрелки — двигать, ОК — нажать (держать — долгое), край — прокрутка, «Назад» — выйти"))) {
+            val s = LauncherAccessibilityService.inst
+            if (s == null) openA11y(a) else { UiDialogs.dismissCurrent(); Cursor.show(s) }
         }
-        entries += MenuEntry(L.t("Голос"), header = true).also { acts += {} }
-        entries += MenuEntry(L.t("Как говорить"), L.t("«открой YouTube», «найди Интерстеллар», «настройки»")); acts += { voiceHelp(a) }
-        entries += MenuEntry(L.t("Микрофон для голосового поиска"), VoiceActivity.modeName(a)); acts += { VoiceActivity.chooseMic(a) }
-        entries += MenuEntry(L.t("Проверка микрофона"), L.t("почему голос не слышит — уровень звука, микрофоны, кнопка")); acts += { a.startActivity(Intent(a, MicCheckActivity::class.java)) }
-        if (list.isNotEmpty()) { entries += MenuEntry(L.t("Сбросить все кнопки"), danger = true); acts += { p(a).edit().clear().apply() } }
-        UiDialogs.menuEx(a, L.t("Кнопки пульта"), entries) { i -> acts[i]() }
+        add(MenuEntry(L.t("Кнопка для курсора"), L.t("назначьте любой кнопке действие «курсор-мышь» (в наборе геймпада — Select)"))) { learnKey(a) }
+        add(MenuEntry(L.t("Скорость курсора"), Cursor.speedName(a))) {
+            UiDialogs.pick(a, L.t("Скорость курсора"), listOf(L.t("медленно"), L.t("обычно"), L.t("быстро")), Cursor.speed(a) - 1) { i -> Cursor.setSpeed(a, i + 1) }
+        }
+        add(MenuEntry(L.t("Мышь и клавиатура"), L.t("USB/Bluetooth мышь работает сразу; кнопки клавиатуры и мыши настраиваются так же — «Настроить кнопку»"))) { learnKey(a) }
+        head("Голос")
+        add(MenuEntry(L.t("Как говорить"), L.t("«открой YouTube», «найди Интерстеллар», «настройки»"))) { voiceHelp(a) }
+        add(MenuEntry(L.t("Микрофон для голосового поиска"), VoiceActivity.modeName(a))) { VoiceActivity.chooseMic(a) }
+        add(MenuEntry(L.t("Проверка микрофона"), L.t("почему голос не слышит — уровень звука, микрофоны, кнопка"))) { a.startActivity(Intent(a, MicCheckActivity::class.java)) }
+        if (list.isNotEmpty()) add(MenuEntry(L.t("Сбросить все кнопки"), L.t("все кнопки снова как на заводе"), danger = true)) {
+            val keep = p(a).getInt("cursor_speed", 2)
+            p(a).edit().clear().putBoolean("mig_mic", true).putInt("cursor_speed", keep).apply()
+        }
+        UiDialogs.menuEx(a, L.t("Управление: пульт, клавиатура, геймпад, мышь"), entries) { i -> acts[i]() }
     }
 
+    private fun openA11y(a: Activity) {
+        Toast.makeText(a, L.t("Найдите «Лаунчер» и включите. Служба только перехватывает кнопки и нажимает на экран по вашей команде; ничего не записывает и никуда не отправляет."), Toast.LENGTH_LONG).show()
+        runCatching { a.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    }
+
+    private fun summary(c: Context, code: Int): String = listOf(
+        L.t("коротко: ") + actName(c, short(c, code)),
+        L.t("долго: ") + actName(c, long(c, code)),
+        L.t("дважды: ") + actName(c, double(c, code))).joinToString(" · ")
+
     private fun learnKey(a: Activity) {
-        if (LauncherAccessibilityService.inst == null) {
-            Toast.makeText(a, L.t("Включите службу лаунчера в «Специальных возможностях»"), Toast.LENGTH_LONG).show(); return
-        }
+        if (LauncherAccessibilityService.inst == null) { openA11y(a); return }
         learn = { code -> UiDialogs.dismissCurrent(); if (!a.isFinishing) keyMenu(a, code) }
-        UiDialogs.pick(a, L.t("Нажмите кнопку на пульте…"), listOf(L.t("Отмена (ОК)")), -1) { learn = null }
+        UiDialogs.pick(a, L.t("Нажмите кнопку на пульте, клавиатуре или геймпаде…"), listOf(L.t("Отмена (ОК)")), -1) { learn = null }
     }
 
     private fun keyMenu(a: Activity, code: Int) {
         UiDialogs.screen { keyMenu(a, code) }
         val items = listOf(
-            L.t("Коротко: ") + actName(a, short(a, code)),
-            L.t("Долго: ") + actName(a, long(a, code)),
-            L.t("Как было (убрать)")
+            L.t("Одно нажатие: ") + actName(a, short(a, code)),
+            L.t("Долгое нажатие: ") + actName(a, long(a, code)),
+            L.t("Двойное нажатие: ") + actName(a, double(a, code)),
+            L.t("Как было (убрать настройку)")
         )
-        UiDialogs.pick(a, keyName(code) + " · " + code, items, -1) { w ->
+        val dev = learnDevice.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+        UiDialogs.pick(a, keyName(code) + dev, items, -1) { w ->
             when (w) {
-                0 -> pickAction(a, keyName(code) + L.t(" — коротко")) { v -> set(a, "s_$code", v) }
-                1 -> pickAction(a, keyName(code) + L.t(" — долго")) { v -> set(a, "l_$code", v) }
-                else -> p(a).edit().remove("s_$code").remove("l_$code").apply()
+                0 -> pickAction(a, keyName(code) + L.t(" — одно нажатие")) { v -> set(a, "s_$code", v) }
+                1 -> pickAction(a, keyName(code) + L.t(" — долгое нажатие")) { v -> set(a, "l_$code", v) }
+                2 -> pickAction(a, keyName(code) + L.t(" — двойное нажатие")) { v -> set(a, "d_$code", v) }
+                else -> p(a).edit().remove("s_$code").remove("l_$code").remove("d_$code").apply()
             }
         }
+    }
+
+    /** Геймпад как пульт: кнопки — действия пульта (стрелки — крестовина или левый стик, их Android понимает сам). */
+    private fun gamepadPreset(a: Activity) {
+        val e = p(a).edit()
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_A}", "ok")
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_B}", "back")
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_X}", "play")
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_Y}", "voice")
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_START}", "home")
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_SELECT}", "cursor")
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_THUMBR}", "cursor")
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_L1}", "rew")
+        e.putString("s_${KeyEvent.KEYCODE_BUTTON_R1}", "ff")
+        e.putString("l_${KeyEvent.KEYCODE_BUTTON_START}", "apps")
+        e.apply()
+        Toast.makeText(a, L.t("Готово: A — ОК, B — назад, Select — курсор. Любую кнопку можно перенастроить"), Toast.LENGTH_LONG).show()
     }
 
     private fun set(c: Context, k: String, v: String) {
