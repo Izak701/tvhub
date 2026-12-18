@@ -52,13 +52,24 @@ object Sites {
         val del = deleted(ctx)
         val have = all(ctx)
         PRESETS.forEach { p ->
-            val flag = "preset_" + p.url
+            val flag = "preset_v2_" + p.url   // v2: в 4.59 проверяем ещё раз — раньше вместо ссылки могла стоять плитка приложения HDrezka
             if (sp.getBoolean(flag, false)) return@forEach
             sp.edit().putBoolean(flag, true).apply()
             val host = android.net.Uri.parse(p.url).host.orEmpty().removePrefix("www.")
             // уже есть этот сайт (любое зеркало rezka) или его удаляли — не трогаем
             if (p.url in del || have.any { s -> android.net.Uri.parse(s.url).host.orEmpty().contains("rezka") || s.url.contains(host) }) return@forEach
             put(ctx, p)
+        }
+    }
+
+    /** Вернуть встроенные закладки, даже если их удаляли (кнопка «Вернуть плитки как было»). */
+    fun restorePresets(ctx: Context) {
+        val sp = prefs(ctx)
+        val have = all(ctx)
+        PRESETS.forEach { p ->
+            sp.edit().putBoolean("preset_v2_" + p.url, true).apply()
+            if (have.any { it.url == p.url }) return@forEach
+            put(ctx, p)   // put снимает и пометку удаления (вернётся и на других устройствах)
         }
     }
 

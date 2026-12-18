@@ -24,9 +24,13 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 161
-        versionName = "4.58"
+        versionCode = 162
+        versionName = "4.59"
+        // адрес для «Сообщить об ошибке» — из секрета GitHub KINO_BUG_EMAIL (в коде репозитория его нет)
+        buildConfigField("String", "BUG_EMAIL", "\"" + (System.getenv("KINO_BUG_EMAIL") ?: "").replace("\"", "") + "\"")
     }
+
+    buildFeatures { buildConfig = true }
 
     // x86 (эмуляторы) не нужен — общий APK остаётся ~50 МБ, а не 95
     packaging { jniLibs { excludes += listOf("lib/x86/**", "lib/x86_64/**") } }

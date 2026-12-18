@@ -52,6 +52,21 @@ enum class CardKind { POSTER, WIDE, TILE }
 data class HomeRow(val title: String, val kind: CardKind, val items: List<HomeItem>)
 
 object HomeData {
+    /**
+     * Плитки «Сайты и закреплённое»: встроенный YouTube, сайты (в т.ч. встроенная ссылка HDrezka) и установленные приложения
+     * (Anixart и т.п.). Любую можно сдвинуть или убрать; порядок и скрытые — в [Tiles].
+     */
+    fun tiles(ctx: Context, kids: Boolean = com.kino.app.data.Profiles.kids()): List<HomeItem> {
+        val all = (if (kids) emptyList() else listOf(HomeItem.Action("youtube", "YouTube", R.drawable.ic_youtube, "Подписки, поиск, каналы — в плеере Kino"))) +
+            // главная страница YouTube как «сайт» не нужна — есть встроенный YouTube (плитка выше)
+            Sites.all(ctx).filter { (!kids || com.kino.app.data.Profiles.kidsAllowed(it.url)) && !isYoutubeHome(it.url) }.map { HomeItem.Site(it) } +
+            // установленные приложения (Anixart…) — плитками рядом с сайтами. HDrezka — не приложением, а встроенной ссылкой на сайт
+            (if (kids) emptyList() else com.kino.app.ui.ExtApps.installed(ctx)
+                .filter { a -> listOf("rezka", "резка").none { w -> a.pkg.lowercase().contains(w) || a.label.lowercase().contains(w) } }
+                .map { HomeItem.Action("ext:" + it.pkg, it.label, R.drawable.ic_play, "Открыть приложение") })
+        return Tiles.arrange(ctx, all)
+    }
+
     fun rows(ctx: Context, tv: Boolean): List<HomeRow> {
         val out = mutableListOf<HomeRow>()
         val titles = Repo.titles
@@ -87,12 +102,7 @@ object HomeData {
             if (sh.items.isNotEmpty() && sh.cat in show) out += HomeRow(sh.title, CardKind.POSTER, sh.items.map { HomeItem.News(it) })
         }
 
-        val sites = (if (kids) emptyList() else listOf(HomeItem.Action("youtube", "YouTube", R.drawable.ic_youtube, "Подписки, поиск, каналы — в плеере Kino"))) +
-            // главная страница YouTube как «сайт» не нужна — есть встроенный YouTube (плитка выше)
-            Sites.all(ctx).filter { (!kids || com.kino.app.data.Profiles.kidsAllowed(it.url)) && !isYoutubeHome(it.url) }.map { HomeItem.Site(it) } +
-            // установленные Anixart / HDrezka — плитками рядом с сайтами
-            (if (kids) emptyList() else com.kino.app.ui.ExtApps.installed(ctx).map { HomeItem.Action("ext:" + it.pkg, it.label, R.drawable.ic_play, "Открыть приложение") }) +
-            HomeItem.Action("add_site", "Добавить сайт", R.drawable.ic_add, "Ссылка на сайт или папку")
+        val sites = tiles(ctx, kids) + HomeItem.Action("add_site", "Добавить сайт", R.drawable.ic_add, "Ссылка на сайт или папку")
         if ("sites" in show) out += HomeRow("Сайты и закреплённое", CardKind.TILE, sites)
 
         val quick = mutableListOf<HomeItem>(
@@ -295,7 +305,42 @@ object HomeActions {
         }
     }
 
+    /** Общие пункты для любой плитки «Сайты и закреплённое»: сдвинуть, убрать, вернуть как было. */
+    private fun tileOpts(a: Activity, item: HomeItem, refresh: () -> Unit): List<Pair<String, () -> Unit>> {
+        val key = Tiles.key(item) ?: return emptyList()
+        val keys = HomeData.tiles(a).mapNotNull { Tiles.key(it) }
+        val i = keys.indexOf(key)
+        val out = mutableListOf<Pair<String, () -> Unit>>()
+        if (i > 0) out += "◀  Сдвинуть левее" to { Tiles.move(a, keys, key, -1); refresh() }
+        if (i in 0 until keys.lastIndex) out += "▶  Сдвинуть правее" to { Tiles.move(a, keys, key, 1); refresh() }
+        return out
+    }
+
+    private fun resetTilesOpt(a: Activity, refresh: () -> Unit): Pair<String, () -> Unit> = "↺  Вернуть плитки как было" to {
+        MaterialAlertDialogBuilder(a).setTitle("Вернуть плитки как было?")
+            .setMessage("Вернутся YouTube, HDrezka и приложения, которые вы убирали, и исходный порядок. Добавленные вами сайты останутся.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Вернуть") { _, _ -> Tiles.reset(a); refresh() }.show()
+        Unit
+    }
+
     fun long(a: Activity, item: HomeItem, move: (() -> Unit)? = null, refresh: () -> Unit) {
+        // встроенный YouTube и приложения (Anixart…): сдвинуть, убрать, открыть
+        if (item is HomeItem.Action && (item.id == "youtube" || item.id.startsWith("ext:"))) {
+            val opts = mutableListOf<Pair<String, () -> Unit>>("▶  Открыть" to { click(a, item, refresh) })
+            opts += tileOpts(a, item, refresh)
+            opts += "🗑  Убрать с главной" to {
+                MaterialAlertDialogBuilder(a).setTitle("Убрать «${item.label}»?")
+                    .setMessage("Плитка исчезнет с главной Kino. Вернуть — долгое нажатие на любую плитку → «Вернуть плитки как было».")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Убрать") { _, _ -> Tiles.hide(a, Tiles.key(item)!!); refresh() }.show()
+                Unit
+            }
+            opts += resetTilesOpt(a, refresh)
+            if (move != null) opts += "↕  Переместить ряд" to move
+            MaterialAlertDialogBuilder(a).setTitle(item.label).setItems(opts.map { it.first }.toTypedArray()) { _, w -> opts[w].second() }.show()
+            return
+        }
         when (item) {
             is HomeItem.Video -> recentMenu(a, item.r, refresh)
             is HomeItem.Site -> {
@@ -311,6 +356,8 @@ object HomeActions {
                     "✎  Изменить" to { siteDialog(a, s, refresh) },
                     "🌐  Открыть в браузере" to { a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", s.url)) },
                     "📁  Открыть как папку" to { a.startActivity(Intent(a, SiteActivity::class.java).putExtra("url", s.url).putExtra("name", s.name)) })
+                opts.addAll(0, tileOpts(a, item, refresh))
+                opts += resetTilesOpt(a, refresh)
                 if (move != null) opts += "↕  Переместить ряд" to move
                 MaterialAlertDialogBuilder(a).setTitle(s.name).setItems(opts.map { it.first }.toTypedArray()) { _, w -> opts[w].second() }.show()
             }
@@ -705,7 +752,7 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
             adapter = RowAdapter(row.kind, tv,
                 onClick = { HomeActions.click(act, it) { refresh() } },
                 // у плиток сайтов — сразу меню (удалить, изменить…), «Переместить ряд» — там же
-                onLong = { if (it is HomeItem.Site) HomeActions.long(act, it, { startMove(row.title, it) }) { refresh() } else startMove(row.title, it) },
+                onLong = { if (Tiles.key(it) != null) HomeActions.long(act, it, { startMove(row.title, it) }) { refresh() } else startMove(row.title, it) },
                 onFocus = { item ->
                     onFocusItem(item)
                     // первый ряд — показать шапку целиком
@@ -864,4 +911,42 @@ internal fun isYoutubeHome(url: String): Boolean {
     val u = android.net.Uri.parse(url.trim())
     val host = u.host.orEmpty().lowercase().removePrefix("www.").removePrefix("m.")
     return host == "youtube.com" && u.path.orEmpty().trim('/').isEmpty() && u.query.isNullOrBlank()
+}
+
+/**
+ * Порядок и скрытые плитки «Сайты и закреплённое» (на этом устройстве).
+ * Ключ: «youtube», «ext:пакет», «site:адрес». Новые плитки, которых нет в порядке, — в конце, как были.
+ */
+object Tiles {
+    private fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    fun key(item: HomeItem): String? = when (item) {
+        is HomeItem.Site -> "site:" + item.s.url
+        is HomeItem.Action -> if (item.id == "youtube" || item.id.startsWith("ext:")) item.id else null
+        else -> null
+    }
+
+    private fun order(c: Context): List<String> = prefs(c).getString("tiles_order", "").orEmpty().split('\n').filter { it.isNotBlank() }
+    private fun hidden(c: Context): Set<String> = prefs(c).getStringSet("tiles_hidden", emptySet()).orEmpty()
+
+    fun arrange(c: Context, items: List<HomeItem>): List<HomeItem> {
+        val h = hidden(c); val o = order(c)
+        return items.filter { key(it) !in h }.withIndex()
+            .sortedBy { (i, it) -> o.indexOf(key(it)).let { k -> if (k >= 0) k else o.size + i } }.map { it.value }
+    }
+
+    fun move(c: Context, keys: List<String>, key: String, d: Int) {
+        val l = keys.toMutableList(); val i = l.indexOf(key); val j = i + d
+        if (i < 0 || j !in l.indices) return
+        l.removeAt(i); l.add(j, key)
+        prefs(c).edit().putString("tiles_order", l.joinToString("\n")).apply()
+    }
+
+    fun hide(c: Context, key: String) = prefs(c).edit().putStringSet("tiles_hidden", hidden(c) + key).apply()
+
+    /** «Как было»: порядок по умолчанию, скрытые и встроенная ссылка HDrezka — обратно. */
+    fun reset(c: Context) {
+        prefs(c).edit().remove("tiles_order").remove("tiles_hidden").apply()
+        Sites.restorePresets(c)
+    }
 }

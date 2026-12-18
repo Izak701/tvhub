@@ -86,6 +86,8 @@ jobs:
 
       - name: Сборка
         if: steps.has.outputs.ok
+        env:
+          KINO_BUG_EMAIL: ${{ secrets.KINO_BUG_EMAIL }}   # адрес для «Сообщить об ошибке» в Kino (не в коде)
         run: gradle -p "${{ matrix.dir }}" :app:assembleRelease --stacktrace
 
       - name: Проверка совместимости со старыми Android
