@@ -31,16 +31,28 @@ object Repo {
     fun recentKey(uri: String, page: String): String =
         if (page.startsWith("http")) "p:" + page.substringBefore('#').trimEnd('/') else "u:" + bare(uri)
 
+    // ключ считается для каждой записи истории много раз (синхронизация, избранное, главная) — регулярное выражение
+    // собираем один раз и помним последние ответы: на проекторе сотни вызовов подряд вешали экран больше 6 секунд
+    private val YT_ID = Regex("""(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{6,})""")
+    private val bareCache = object : LinkedHashMap<String, String>(512, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>?) = size > 3000
+    }
+
     /**
      * Ссылка без одноразовых параметров. У YouTube видео задаётся параметром (watch?v=…),
      * его оставляем — иначе все ролики считались бы одним и в истории оставался только последний.
      */
     fun bare(uri: String): String {
-        if (com.kino.app.player.YouTube.isYoutube(uri)) {
-            val id = Regex("""(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{6,})""").find(uri)?.groupValues?.get(1)
-            if (id != null) return "youtube:$id"
+        synchronized(bareCache) { bareCache[uri] }?.let { return it }
+        val r = run {
+            if (com.kino.app.player.YouTube.isYoutube(uri)) {
+                val id = YT_ID.find(uri)?.groupValues?.get(1)
+                if (id != null) return@run "youtube:$id"
+            }
+            uri.substringBefore('?').substringBefore('#')
         }
-        return uri.substringBefore('?').substringBefore('#')
+        synchronized(bareCache) { bareCache[uri] = r }
+        return r
     }
 
     fun touchRecent(uri: String, name: String, page: String = "") {
