@@ -55,9 +55,10 @@ class TvMainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         com.kino.app.CrashLog.offer(this)
         if (savedInstanceState == null && com.kino.app.ui.UiMode.get(this) != "phone") com.kino.app.WhatsNew.check(this)
+        if (com.kino.app.ui.UiMode.get(this) != "phone") com.kino.app.ui.Splash.maybeShow(this, savedInstanceState)
         // выбран режим телефона — открываем телефонный интерфейс
         if (savedInstanceState == null && com.kino.app.ui.UiMode.get(this) == "phone" && intent.action == Intent.ACTION_MAIN) {
-            startActivity(Intent(this, com.kino.app.ui.MainActivity::class.java).putExtra("tab", "main")); finish(); return
+            startActivity(Intent(this, com.kino.app.ui.MainActivity::class.java).putExtra("tab", "main").putExtra("splash", true)); finish(); return
         }
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION

@@ -23,6 +23,17 @@ class VideoBg(private val act: Activity, private val root: FrameLayout, private 
 
     companion object {
         fun file(c: Context) = File(c.filesDir, "bg.mp4")
+
+        /** Скопировать видео к себе и включить фон «Видео». Вызывать не в главном потоке. */
+        fun importFrom(c: Context, uri: Uri): Boolean = runCatching {
+            val dst = file(c)
+            val tmp = File(c.filesDir, "bg.mp4.tmp")
+            (c.contentResolver.openInputStream(uri) ?: error("no stream")).use { i -> tmp.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
+            if (tmp.length() < 1024) error("empty")
+            dst.delete()
+            if (!tmp.renameTo(dst)) error("rename")
+            c.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit().putString("bg", "video").apply()
+        }.isSuccess
     }
 
     private var tv: TextureView? = null

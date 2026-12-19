@@ -31,8 +31,9 @@ class MainActivity : AppCompatActivity() {
         com.kino.app.CrashLog.offer(this)
         if (savedInstanceState == null) com.kino.app.WhatsNew.check(this)
         val launched = savedInstanceState == null && intent.action == Intent.ACTION_MAIN && !intent.hasExtra("tab")
-        if (launched && UiMode.chosen(this) && isTv(this)) { openTvHome(); return }
-        if (launched && !UiMode.chosen(this)) UiMode.askFirstRun(this) { tv -> if (tv) openTvHome() else if (autoTv(this)) recreate() }
+        if (launched && UiMode.chosen(this) && isTv(this)) { openTvHome(splash = true); return }
+        if (UiMode.chosen(this)) Splash.maybeShow(this, savedInstanceState)
+        if (launched && !UiMode.chosen(this)) UiMode.askFirstRun(this) { tv -> if (tv) openTvHome(splash = true) else if (autoTv(this)) recreate() }
         onBackPressedDispatcher.addCallback(this, backStep)
         val bottom = findViewById<BottomNavigationView>(R.id.bottomNav)
         // на ТВ — то же меню слева, что и на главной ТВ (TvRail), на телефоне — снизу
@@ -100,8 +101,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openTvHome() {
-        startActivity(Intent(this, com.kino.app.ui.tv.TvMainActivity::class.java)
+    private fun openTvHome(splash: Boolean = false) {
+        startActivity(Intent(this, com.kino.app.ui.tv.TvMainActivity::class.java).putExtra("splash", splash)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }

@@ -81,6 +81,8 @@ class MainActivity : Activity() {
         const val REQ_ADMIN = 102
         const val REQ_AUDIO = 201
         const val REQ_STORAGE = 301
+        const val REQ_VIDEO = 311
+        const val REQ_VIDEO_PERM = 312
         const val REQ_EXPORT = 103
         const val REQ_HOME = 105
         const val REQ_M3U = 401
@@ -1290,7 +1292,7 @@ class MainActivity : Activity() {
     private fun currentBgIndex(): Int {
         val bg = prefs.getString("bg", "preset:0") ?: "preset:0"
         if (bg == "image") return bgCount()
-        if (bg == "video") return bgCount() + 1
+        if (bg == "video") return bgCount() + 2
         return if (bg.startsWith("preset:")) bg.substring(7).toIntOrNull() ?: 0 else 0
     }
 
@@ -1300,13 +1302,16 @@ class MainActivity : Activity() {
         val items = ArrayList<GridItem>()
         for (i in 0 until bgCount()) items.add(GridItem(bgLabel(i), bgDrawable(i, tw)))
         items.add(GridItem(L.t("Своя картинка"), ColorDrawable(0xFF2B2D31.toInt()), true))
+        items.add(GridItem(L.t("Своё видео…"), ColorDrawable(0xFF1A1030.toInt()), true))
         val hasVideo = VideoBg.file(this).exists()
-        if (hasVideo) items.add(GridItem(L.t("Видео из Kino"), ColorDrawable(0xFF1A1030.toInt()), true))
+        if (hasVideo) items.add(GridItem(L.t("Видео (последнее)"), ColorDrawable(0xFF24123A.toInt()), false))
         UiDialogs.grid(this, L.t("Фон"), items, currentBgIndex()) { i ->
             if (i < bgCount()) {
                 prefs.edit().putString("bg", "preset:${i}").apply()
                 applyBackground()
-            } else if (i == bgCount() + 1 && hasVideo) {
+            } else if (i == bgCount() + 1) {
+                pickVideo()
+            } else if (i == bgCount() + 2 && hasVideo) {
                 prefs.edit().putString("bg", "video").apply()
                 applyBackground()
                 videoBg?.play()
@@ -1454,6 +1459,41 @@ class MainActivity : Activity() {
         PhotoPicker(this).show({ uri -> importImage(uri) }, { systemPickImage() })
     }
 
+    /** Видеофон: свой выбор из памяти/флешки (системное окно на ТВ часто показывает только фото). */
+    private fun pickVideo() {
+        val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(perm), REQ_VIDEO_PERM)
+            return
+        }
+        PhotoPicker(this, video = true).show({ uri -> importVideo(uri) }, { systemPickVideo() })
+    }
+
+    private fun systemPickVideo() {
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            i.addCategory(Intent.CATEGORY_OPENABLE)
+            i.type = "video/*"
+            startActivityForResult(i, REQ_VIDEO)
+        } catch (e: Throwable) {
+            Toast.makeText(this, L.t("На этом устройстве нет выбора файлов"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importVideo(uri: Uri) {
+        Toast.makeText(this, L.t("Ставлю видеофон…"), Toast.LENGTH_SHORT).show()
+        Thread {
+            val ok = VideoBg.importFrom(applicationContext, uri)
+            runOnUiThread {
+                if (ok) {
+                    applyBackground()
+                    videoBg?.play()
+                    Toast.makeText(this, L.t("Видеофон установлен"), Toast.LENGTH_SHORT).show()
+                } else Toast.makeText(this, L.t("Не удалось поставить видеофон"), Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
     private fun systemPickImage() {
         try {
             val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -1469,6 +1509,10 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (CloudLite.onResult(this, requestCode, resultCode, data)) return
+        if (requestCode == REQ_VIDEO) {
+            if (resultCode == RESULT_OK) data?.data?.let { importVideo(it) }
+            return
+        }
         if (requestCode == REQ_M3U) {
             if (resultCode == RESULT_OK) data?.data?.let { iptv?.importFile(it) }
             return
@@ -2029,6 +2073,11 @@ class MainActivity : Activity() {
         if (requestCode == REQ_STORAGE) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) pickImage()
             else systemPickImage()
+            return
+        }
+        if (requestCode == REQ_VIDEO_PERM) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) pickVideo()
+            else systemPickVideo()
             return
         }
         if (requestCode == REQ_AUDIO) {
