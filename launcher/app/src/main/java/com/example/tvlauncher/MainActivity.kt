@@ -233,6 +233,8 @@ class MainActivity : Activity() {
     private lateinit var netIcon: ImageView
     private lateinit var btIcon: ImageView
     private lateinit var mainCol: View
+    private var videoBg: VideoBg? = null
+    private var swallowUp = -1
     private lateinit var iptvHost: FrameLayout
     private var iptv: IptvPanel? = null
     private val iptvOpen: Boolean get() = ::iptvHost.isInitialized && iptvHost.visibility == View.VISIBLE
@@ -317,6 +319,7 @@ class MainActivity : Activity() {
         netIcon = findViewById(R.id.netIcon)
         btIcon = findViewById(R.id.btIcon)
         mainCol = findViewById(R.id.mainCol)
+        videoBg = VideoBg(this, root as android.widget.FrameLayout, mainCol)
         iptvHost = findViewById(R.id.iptvHost)
         speedText = findViewById(R.id.speedText)
         dateDay = findViewById(R.id.dateDay)
@@ -394,6 +397,7 @@ class MainActivity : Activity() {
             }, 2500)
         }
         refresh()
+        if (videoBg?.active == true && !iptvOpen) videoBg?.play()
         applyKeepOn()
         resetSaverTimer()
         applyEqLook()
@@ -431,6 +435,7 @@ class MainActivity : Activity() {
         updateClockActive()
         moveData = null
         iptv?.release()
+        videoBg?.pause()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -447,6 +452,7 @@ class MainActivity : Activity() {
             "cursor" -> handler.postDelayed({ LauncherAccessibilityService.inst?.let { Cursor.show(it) } }, 300)
         }
         handleImport(intent)
+        if (intent?.getBooleanExtra("video_bg", false) == true) applyBackground()
         setHeaderHidden(false)
         scroll.scrollTo(0, 0)
         focusFirst()
@@ -461,6 +467,14 @@ class MainActivity : Activity() {
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         cancelAutostart()
+        if (videoBg?.intro == true && !UiDialogs.isShowing()) {
+            if (e.action == KeyEvent.ACTION_DOWN) { videoBg?.skip(); swallowUp = e.keyCode }
+            return true
+        }
+        if (swallowUp != -1 && e.keyCode == swallowUp) {
+            if (e.action == KeyEvent.ACTION_UP) swallowUp = -1
+            return true
+        }
         if (saverShown) {
             if (e.action == KeyEvent.ACTION_DOWN) hideSaver()
             return true
@@ -1163,6 +1177,7 @@ class MainActivity : Activity() {
     private fun bgName(): String {
         val bg = prefs.getString("bg", "preset:0") ?: "preset:0"
         if (bg == "image") return L.t("своя картинка")
+        if (bg == "video") return L.t("видео из Kino")
         val i = if (bg.startsWith("preset:")) bg.substring(7).toIntOrNull() ?: 0 else 0
         return bgLabel(i).lowercase()
     }
@@ -1275,6 +1290,7 @@ class MainActivity : Activity() {
     private fun currentBgIndex(): Int {
         val bg = prefs.getString("bg", "preset:0") ?: "preset:0"
         if (bg == "image") return bgCount()
+        if (bg == "video") return bgCount() + 1
         return if (bg.startsWith("preset:")) bg.substring(7).toIntOrNull() ?: 0 else 0
     }
 
@@ -1284,10 +1300,16 @@ class MainActivity : Activity() {
         val items = ArrayList<GridItem>()
         for (i in 0 until bgCount()) items.add(GridItem(bgLabel(i), bgDrawable(i, tw)))
         items.add(GridItem(L.t("Своя картинка"), ColorDrawable(0xFF2B2D31.toInt()), true))
+        val hasVideo = VideoBg.file(this).exists()
+        if (hasVideo) items.add(GridItem(L.t("Видео из Kino"), ColorDrawable(0xFF1A1030.toInt()), true))
         UiDialogs.grid(this, L.t("Фон"), items, currentBgIndex()) { i ->
             if (i < bgCount()) {
                 prefs.edit().putString("bg", "preset:${i}").apply()
                 applyBackground()
+            } else if (i == bgCount() + 1 && hasVideo) {
+                prefs.edit().putString("bg", "video").apply()
+                applyBackground()
+                videoBg?.play()
             } else {
                 pickImage()
             }
@@ -1387,6 +1409,11 @@ class MainActivity : Activity() {
         try {
             val layers = ArrayList<Drawable>()
             val bg = prefs.getString("bg", "preset:0") ?: "preset:0"
+            if (bg == "video" && VideoBg.file(this).exists()) {
+                videoBg?.attach(prefs.getInt("bright", 100).coerceIn(10, 100))
+                return
+            }
+            videoBg?.detach()
             var done = false
             if (bg == "image") {
                 val f = File(filesDir, "bg.jpg")

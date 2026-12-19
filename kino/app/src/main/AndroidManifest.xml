@@ -25,6 +25,7 @@
 
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- «Открыть в Anixart / HDrezka»: видеть установленные приложения с ярлыком -->
@@ -227,6 +228,17 @@
             android:name=".data.RecentProvider"
             android:authorities="com.kino.app.recent"
             android:exported="true" />
+
+        <service
+            android:name=".player.VideoWallpaperService"
+            android:exported="true"
+            android:label="Kino — видеообои"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data android:name="android.service.wallpaper" android:resource="@xml/video_wallpaper" />
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

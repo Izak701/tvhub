@@ -2453,6 +2453,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             add(MItem(R.drawable.ic_tv, "Продолжить на другом устройстве") { handoff() })
             add(MItem(R.drawable.ic_people, if (com.kino.app.player.Together.role.isEmpty()) "Смотреть вместе…" else "Выйти из совместного просмотра") { togetherMenu() })
             if (s.streamUrl()?.startsWith("http") == true) add(MItem(R.drawable.ic_download, "Скачать") { download() })
+            // видео как обои: телефон — живые обои, ТВ — видеофон лаунчера
+            if (!com.kino.app.player.YouTube.isYoutube(it.uri)) {
+                val src = s.streamUrl()?.takeIf { u -> u.startsWith("http") } ?: it.uri
+                val tvMode = isTv()
+                add(MItem(R.drawable.ic_image, if (tvMode) "Сделать фоном лаунчера" else "Сделать обоями") {
+                    com.kino.app.player.VideoWallpaper.set(this@PlayerActivity, src, s.referer, tvMode) })
+            }
         }
         sections += "Открыть иначе" to buildList {
             if (it.uri.startsWith("http")) add(MItem(R.drawable.ic_globe, "В веб-плеере") {
