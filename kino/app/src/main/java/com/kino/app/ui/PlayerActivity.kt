@@ -2457,6 +2457,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (!com.kino.app.player.YouTube.isYoutube(it.uri)) {
                 val src = s.streamUrl()?.takeIf { u -> u.startsWith("http") } ?: it.uri
                 val tvMode = isTv()
+                add(MItem(R.drawable.ic_tv, "Сделать заставкой Kino") { Splash.set(this@PlayerActivity, src, s.referer) })
                 add(MItem(R.drawable.ic_image, if (tvMode) "Сделать фоном лаунчера" else "Сделать обоями") {
                     com.kino.app.player.VideoWallpaper.set(this@PlayerActivity, src, s.referer, tvMode) })
             }

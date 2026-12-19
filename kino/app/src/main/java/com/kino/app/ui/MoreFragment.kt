@@ -470,6 +470,23 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 .view.setOnClickListener { confirm("Отключиться от главного устройства?") { S.unpair(); build() } }
         }
 
+        // ---------- заставка при запуске ----------
+        section(r, "Заставка")
+        group(r).apply {
+            val has = Splash.exists(ctx)
+            switchRow(this, R.drawable.ic_tv, cGreen, "Видео при запуске Kino",
+                if (has) "ОК или тап — пропустить" else "Откройте видео → ⋯ → «Сделать заставкой Kino»",
+                has && Splash.enabled(ctx)) { on ->
+                if (on && !Splash.exists(ctx)) {
+                    android.widget.Toast.makeText(ctx, "Сначала выберите видео: откройте его → ⋯ → «Сделать заставкой Kino»", android.widget.Toast.LENGTH_LONG).show()
+                    build()
+                } else Splash.setEnabled(ctx, on)
+            }
+            if (has) row(this, R.drawable.ic_image, cGreen, "Убрать заставку", "Удалить видео из Kino").view.setOnClickListener {
+                confirm("Удалить заставку?") { Splash.remove(ctx); build() }
+            }
+        }
+
         // ---------- обновления ----------
         section(r, "Обновления")
         group(r).apply {
