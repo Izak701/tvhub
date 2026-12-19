@@ -965,7 +965,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         Ui.add(col, pushBtn, 12f)
         Ui.hint(col, L.f("Экран телефона: {}. {}", up.text(), up.why))
         if (!isPc) Ui.add(col, Ui.button(this, if (gameOn) L.t("Остановить игру на устройстве") else L.t("🎮 Игра на устройстве")) { toggleGame() }, 12f)
-        if (!isPc) Ui.hint(col, L.t("Подключите геймпад к телефону по Bluetooth и запустите игру. Картинка и звук пойдут на устройство с минимальной задержкой, а нажатия обрабатывает сам телефон. Качество, звук и соединение — в Настройках."))
+        if (!isPc) Ui.hint(col, L.t("Подключите геймпад к телефону по Bluetooth и запустите игру. Картинка и звук пойдут на устройство с минимальной задержкой, а нажатия обрабатывает сам телефон. Качество, звук и соединение — в Настройках.\n\nЧтобы погасить экран телефона и играть дальше (например, на зарядке): при запуске в окне записи выберите «Одно приложение» → игру, а в игре опустите шторку и нажмите «Погасить экран» в уведомлении Пульта. Двойное касание — включить. Кнопку питания не нажимайте: Android тогда останавливает игру."))
         Ui.add(col, Ui.button(this, L.t("Ошибки и журнал")) { startActivity(Intent(this, DiagActivity::class.java)) }, 12f)
         Ui.add(col, Ui.button(this, L.t("Настройки")) { startActivity(Intent(this, SettingsActivity::class.java)) }, 12f)
         Ui.add(col, Ui.button(this, L.t("Отключиться")) { link.send(P.BYE); link.close() }, 12f)
@@ -975,6 +975,7 @@ class ControlActivity : Activity(), PadView.PadSink {
 
     private fun stopPush() {
         Dbg.log("показ экрана телефона остановлен")
+        ScreenOff.hide(this)
         pushOn = false
         gameOn = false
         p2pWait = null
@@ -1001,6 +1002,15 @@ class ControlActivity : Activity(), PadView.PadSink {
         if (need.isNotEmpty() && !gamePermAsked) {
             gamePermAsked = true
             requestPermissions(need.toTypedArray(), REQ_GAME)
+            return
+        }
+        if (!ScreenOff.canShow(this) && !p.getBoolean("asked_overlay", false)) {
+            p.edit().putBoolean("asked_overlay", true).apply()
+            Ui.confirm(this, L.t("Гасить экран во время игры?"),
+                L.t("Чтобы погасить экран телефона, а игра продолжалась на проекторе, Пульту нужно разрешение «Поверх других приложений». Потом нажмите «🎮 Игра на устройстве» ещё раз."),
+                L.t("Разрешить"), L.t("Не сейчас"), {
+                    Ui.startSafe(this, Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))) {}
+                }, { pendingGame = true; togglePush() })
             return
         }
         pendingGame = true

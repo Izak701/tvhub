@@ -291,6 +291,7 @@ class CaptureService : Service() {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         const val ACTION_STOP = "stop"
+        const val ACTION_DARK = "dark"
 
         fun start(ctx: Context, code: Int, data: Intent) {
             val i = Intent(ctx, CaptureService::class.java)
@@ -309,7 +310,13 @@ class CaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_DARK) {
+            if (!ScreenOff.show(this)) android.widget.Toast.makeText(this,
+                L.t("Разрешите Пульту «Поверх других приложений» (Настройки → Приложения → Пульт)"), android.widget.Toast.LENGTH_LONG).show()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
+            ScreenOff.hide(this)
             Session.capture?.release()
             Session.capture = null
             stopForeground(true)
@@ -326,6 +333,9 @@ class CaptureService : Service() {
         n.setContentTitle(L.t("Пульт: показ экрана разрешён")).setContentText(L.t("Экран можно передавать на подключённое устройство"))
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setShowWhen(false)
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_lock_power_off, L.t("Погасить экран"),
+                android.app.PendingIntent.getService(this, 22, Intent(this, CaptureService::class.java).setAction(ACTION_DARK),
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_delete, L.t("Остановить"),
                 android.app.PendingIntent.getService(this, 21, Intent(this, CaptureService::class.java).setAction(ACTION_STOP),
                     android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)).build())
@@ -349,6 +359,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        ScreenOff.hide(this)
         Session.capture?.release()
         Session.capture = null
         super.onDestroy()
