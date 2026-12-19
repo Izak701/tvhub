@@ -1139,7 +1139,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         if (pushOn) {
             gameOn = game
             cap.onResize = { nw, nh -> try { pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", nw).put("h", nh).toString()) } catch (e: Throwable) {} }
-            cap.followRotation(land())
+            cap.followRotation(cap.isLand())
             if (game && getSharedPreferences("pult", MODE_PRIVATE).getInt("game_snd", 0) == 0) {
                 val ok = android.os.Build.VERSION.SDK_INT >= 29 && GameAudio.capture(this, cap.projection, pl)
                 if (!ok) Ui.toast(this, L.t("Звук записать нельзя — он остаётся на телефоне"))
