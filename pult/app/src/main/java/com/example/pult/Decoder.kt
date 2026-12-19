@@ -23,6 +23,15 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
     @Volatile
     var error = ""
 
+    /** Кадр пришлось выбросить — дальше картинка будет с квадратами, пока не придёт ключевой кадр. */
+    @Volatile
+    var onNeedKey: (() -> Unit)? = null
+
+    private fun lost() {
+        gotKey = false
+        onNeedKey?.invoke()
+    }
+
     fun start() {
         try {
             val f = MediaFormat.createVideoFormat("video/avc", w.coerceAtLeast(16), h.coerceAtLeast(16))
@@ -63,11 +72,12 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
         }
         try {
             val i = c.dequeueInputBuffer(4_000)
-            if (i < 0) return
+            if (i < 0) { lost(); return }
             val b = c.getInputBuffer(i) ?: return
             b.clear()
             if (data.size > b.capacity()) {
                 c.queueInputBuffer(i, 0, 0, 0, 0)
+                lost()
                 return
             }
             b.put(data)

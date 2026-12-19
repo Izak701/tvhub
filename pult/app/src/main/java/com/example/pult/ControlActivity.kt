@@ -280,6 +280,15 @@ class ControlActivity : Activity(), PadView.PadSink {
     private var vib = true
     private val REQ_PROJ = 77
     private var pendingPush = false
+
+    // игра на устройстве: геймпад у телефона, экран и звук телефона — на устройство
+    private val REQ_GAME = 79
+    private var pendingGame = false
+    private var gameOn = false
+    private var gamePermAsked = false
+    /** Куда идёт экран телефона: основное соединение или прямое по Wi‑Fi Direct. */
+    private var pushLink: Link? = null
+    private var p2pWait: ((String) -> Unit)? = null
     private var full = false
     private var floatHide: Runnable? = null
 
@@ -952,6 +961,8 @@ class ControlActivity : Activity(), PadView.PadSink {
         val pushBtn = Ui.button(this, if (pushOn) L.t("Остановить показ моего экрана") else L.t("Показать мой экран на устройстве")) { togglePush() }
         Ui.add(col, pushBtn, 12f)
         Ui.hint(col, L.f("Экран телефона: {}. {}", up.text(), up.why))
+        if (!isPc) Ui.add(col, Ui.button(this, if (gameOn) L.t("Остановить игру на устройстве") else L.t("🎮 Игра на устройстве")) { toggleGame() }, 12f)
+        if (!isPc) Ui.hint(col, L.t("Подключите геймпад к телефону по Bluetooth и запустите игру. Картинка и звук пойдут на устройство с минимальной задержкой, а нажатия обрабатывает сам телефон. Качество, звук и соединение — в Настройках."))
         Ui.add(col, Ui.button(this, L.t("Ошибки и журнал")) { startActivity(Intent(this, DiagActivity::class.java)) }, 12f)
         Ui.add(col, Ui.button(this, L.t("Настройки")) { startActivity(Intent(this, SettingsActivity::class.java)) }, 12f)
         Ui.add(col, Ui.button(this, L.t("Отключиться")) { link.send(P.BYE); link.close() }, 12f)
@@ -959,11 +970,47 @@ class ControlActivity : Activity(), PadView.PadSink {
         content.addView(sv, FrameLayout.LayoutParams(-1, -1))
     }
 
+    private fun stopPush() {
+        pushOn = false
+        gameOn = false
+        p2pWait = null
+        GameAudio.stopCapture()
+        Session.capture?.stopEncode()
+        val pl = pushLink ?: link
+        pushLink = null
+        if (pl.alive) pl.send(P.PUSH_REQ, JSONObject().put("on", false).toString())
+        if (pl !== link) {
+            ui.postDelayed({ pl.close() }, 300)
+            Direct.leave(this)
+        }
+    }
+
+    private fun toggleGame() {
+        if (gameOn) { stopPush(); select(tab); return }
+        if (pushOn) stopPush()
+        val p = getSharedPreferences("pult", MODE_PRIVATE)
+        val need = ArrayList<String>()
+        if (android.os.Build.VERSION.SDK_INT >= 29 && p.getInt("game_snd", 0) == 0 &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) need += android.Manifest.permission.RECORD_AUDIO
+        if (android.os.Build.VERSION.SDK_INT >= 29 && p.getInt("game_net", 0) == 0 && !Direct.allowed(this)) need += Direct.permissions()
+        if (need.isNotEmpty() && !gamePermAsked) {
+            gamePermAsked = true
+            requestPermissions(need.toTypedArray(), REQ_GAME)
+            return
+        }
+        pendingGame = true
+        togglePush()
+    }
+
+    override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(req, perms, res)
+        if (req == REQ_GAME) toggleGame()
+    }
+
     private fun togglePush() {
         if (pushOn) {
-            pushOn = false
-            Session.capture?.stopEncode()
-            link.send(P.PUSH_REQ, JSONObject().put("on", false).toString())
+            stopPush()
             select(tab)
             return
         }
@@ -976,6 +1023,7 @@ class ControlActivity : Activity(), PadView.PadSink {
             Session.askAt = System.currentTimeMillis()
             Ui.startSafe(this, m.createScreenCaptureIntent(), REQ_PROJ) {
                 pendingPush = false
+                pendingGame = false
                 Ui.toast(this, L.t("На этом устройстве нельзя записать экран"))
             }
         }
@@ -1033,26 +1081,129 @@ class ControlActivity : Activity(), PadView.PadSink {
         if (req == REQ_PROJ && res == RESULT_OK && data != null) {
             CaptureService.start(this, res, data)
             ui.postDelayed({ if (pendingPush) startPush() }, 700)
-        } else pendingPush = false
+        } else if (req == REQ_PROJ) {
+            pendingPush = false
+            pendingGame = false
+        }
     }
 
     private fun startPush() {
         pendingPush = false
         val cap = Session.capture
         if (cap == null) {
+            pendingGame = false
             Ui.toast(this, L.t("Разрешение на показ экрана не получено"))
             return
         }
-        val up = Plan.fromJson(info.getJSONObject("up"))
-        link.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", up.w).put("h", up.h).toString())
-        val st = Streamer(link, P.PUSH, cap)
+        if (!pendingGame) {
+            beginPush(link, Plan.fromJson(info.getJSONObject("up")), false)
+            return
+        }
+        pendingGame = false
+        val p = getSharedPreferences("pult", MODE_PRIVATE)
+        val plan = gamePlan(p.getInt("game_q", 0))
+        if (p.getInt("game_net", 0) == 0 && android.os.Build.VERSION.SDK_INT >= 29) {
+            Ui.toast(this, L.t("Соединяюсь с устройством напрямую (Wi‑Fi Direct)…"))
+            openDirect { l ->
+                if (isFinishing || !link.alive) { l?.close(); return@openDirect }
+                if (l == null) Ui.toast(this, L.t("Напрямую не вышло — игра идёт через роутер"))
+                beginPush(l ?: link, plan, true)
+            }
+        } else beginPush(link, plan, true)
+    }
+
+    /** Игра: 720p 60 кадров/с (по умолчанию) или 1080p 30 — по короткой стороне экрана телефона. */
+    private fun gamePlan(q: Int): Plan {
+        val short = if (q == 1) 1080 else 720
+        val fps = if (q == 1) 30 else 60
+        val dm = resources.displayMetrics
+        val s = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
+        val f = minOf(1f, short.toFloat() / s)
+        val w = maxOf(16, (dm.widthPixels * f).toInt() / 16 * 16)
+        val h = maxOf(16, (dm.heightPixels * f).toInt() / 16 * 16)
+        return Plan(w, h, fps, if (q == 1) 10000 else 8000, L.t("игровой режим"))
+    }
+
+    private fun beginPush(pl: Link, up: Plan, game: Boolean) {
+        val cap = Session.capture
+        if (cap == null || !cap.ready) {
+            Ui.toast(this, L.t("Разрешение на показ экрана не получено"))
+            if (pl !== link) { pl.close(); Direct.leave(this) }
+            return
+        }
+        pushLink = pl
+        pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", up.w).put("h", up.h).toString())
+        // в игре держим в очереди не больше 2 кадров: лучше пропустить кадр, чем отстать
+        val st = Streamer(pl, P.PUSH, cap, if (game) 2 else 6)
         pushOn = cap.startEncode(up.w, up.h, up.fps, up.kbps, st::sink)
         if (pushOn) {
-            cap.onResize = { nw, nh -> try { link.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", nw).put("h", nh).toString()) } catch (e: Throwable) {} }
+            gameOn = game
+            cap.onResize = { nw, nh -> try { pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", nw).put("h", nh).toString()) } catch (e: Throwable) {} }
             cap.followRotation(land())
+            if (game && getSharedPreferences("pult", MODE_PRIVATE).getInt("game_snd", 0) == 0) {
+                val ok = android.os.Build.VERSION.SDK_INT >= 29 && GameAudio.capture(this, cap.projection, pl)
+                if (!ok) Ui.toast(this, L.t("Звук записать нельзя — он остаётся на телефоне"))
+            }
+            if (game) Dbg.log("игра: ${up.w}x${up.h} ${up.fps} к/с ${up.kbps} кбит/с, " + if (pl === link) "через роутер" else "Wi‑Fi Direct")
+        } else {
+            pushLink = null
+            if (pl !== link) { pl.close(); Direct.leave(this) }
+            Ui.toast(this, L.t("Не удалось запустить передачу экрана: ") + cap.lastError)
         }
-        if (!pushOn) Ui.toast(this, L.t("Не удалось запустить передачу экрана: ") + cap.lastError)
         if (tab >= 0) select(tab)
+    }
+
+    /** Своя группа Wi‑Fi Direct → устройство входит в неё → второе соединение по ней. null — не вышло. */
+    private fun openDirect(done: (Link?) -> Unit) {
+        var finished = false
+        val fin = { l: Link? ->
+            ui.post {
+                if (finished) { l?.close() } else {
+                    finished = true
+                    p2pWait = null
+                    if (l == null) Direct.leave(this)
+                    done(l)
+                }
+            }
+        }
+        ui.postDelayed({ fin(null) }, 20_000)
+        Direct.host(this) { ssid, pass ->
+            if (ssid == null || pass == null) { fin(null); return@host }
+            p2pWait = { ip -> if (ip.isEmpty()) fin(null) else Thread { fin(sideConnect(ip)) }.start() }
+            link.send(P.P2P, JSONObject().put("ssid", ssid).put("pass", pass).toString())
+        }
+    }
+
+    private fun sideConnect(ip: String): Link? = try {
+        val s = java.net.Socket()
+        s.connect(java.net.InetSocketAddress(ip, P.PORT), 4000)
+        s.tcpNoDelay = true
+        s.soTimeout = 8000
+        val l = Link(s)
+        val tok = getSharedPreferences("pult", MODE_PRIVATE).getString("tok_" + info.optString("ip"), "") ?: ""
+        l.sendDirect(P.HELLO, JSONObject().put("role", "controller").put("side", true).put("name", android.os.Build.MODEL).put("token", tok).toString().toByteArray())
+        val (t, p) = l.readFrame()
+        if (t != P.WELCOME || !JSONObject(String(p, Charsets.UTF_8)).optBoolean("ok")) {
+            s.close()
+            null
+        } else {
+            s.soTimeout = 0
+            l.onMsg = { type, _ -> if (type == P.KEYFRAME && pushOn) Session.capture?.requestKey() }
+            l.onClose = {
+                ui.post {
+                    if (gameOn && pushLink === l && !isFinishing) {
+                        Ui.toast(this, L.t("Прямое соединение с устройством пропало"))
+                        stopPush()
+                        if (tab >= 0) select(tab)
+                    }
+                }
+            }
+            l.start()
+            l
+        }
+    } catch (e: Throwable) {
+        Dbg.log("игра: прямое соединение не удалось: $e")
+        null
     }
 
     // ---------- входящие ----------
@@ -1085,6 +1236,10 @@ class ControlActivity : Activity(), PadView.PadSink {
                 }
             }
             P.KEYFRAME -> if (pushOn) Session.capture?.requestKey()
+            P.P2P -> {
+                val ip = try { JSONObject(String(p, Charsets.UTF_8)).optString("ip") } catch (e: Throwable) { "" }
+                ui.post { p2pWait?.invoke(ip) }
+            }
         }
     }
 
@@ -1101,10 +1256,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         pushing = false
         Tiles.refresh(this)
         stopVideo()
-        if (pushOn) {
-            Session.capture?.stopEncode()
-            if (link.alive) link.send(P.PUSH_REQ, JSONObject().put("on", false).toString())
-        }
+        if (pushOn) stopPush()
         if (Session.out === link) {
             link.send(P.BYE)
             link.close()

@@ -27,6 +27,9 @@ import kotlin.concurrent.thread
  * Разрешение на запись экрана выдаётся один раз; кодировщик можно пересоздавать с другими параметрами.
  */
 class Capture(private val ctx: Context, private val proj: MediaProjection) {
+    /** Нужна для захвата звука игры. */
+    val projection: MediaProjection get() = proj
+
     @Volatile
     var ready = true
 
@@ -236,13 +239,12 @@ class Capture(private val ctx: Context, private val proj: MediaProjection) {
 }
 
 /** Направляет кадры в соединение; если сеть не успевает — пропускает кадры до следующего ключевого. */
-class Streamer(private val link: Link, private val type: Int, private val cap: Capture) {
+class Streamer(private val link: Link, private val type: Int, private val cap: Capture, private val backlog: Int = 6) {
     @Volatile
     private var waitKey = false
 
     fun sink(data: ByteArray, key: Boolean) {
         if (waitKey && !key) return
-        val backlog = if (type == P.VIDEO) 6 else 6
         if (link.sendVideo(type, key, data, backlog)) {
             if (key) waitKey = false
         } else {

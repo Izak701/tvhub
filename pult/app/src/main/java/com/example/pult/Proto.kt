@@ -36,6 +36,8 @@ object P {
     const val KEY = 15         // utf8 — имя клавиши или кнопки
     const val OPEN = 17        // utf8 — «открыть скопированное»: ссылка → Kino/браузер на ТВ, текст → в буфер обмена ТВ и напечатать
     const val VOICE = 16       // utf8 — голосовая команда («открой YouTube», «найди Интерстеллар») → лаунчер на ТВ
+    const val AUDIO = 18       // PCM 48 кГц, стерео, 16 бит — звук игры с телефона на устройство
+    const val P2P = 19         // json: телефон → ssid, pass своей группы Wi‑Fi Direct; устройство → ip в этой группе ("" — не вышло)
 
     const val PING = 20
     const val PONG = 21
@@ -129,6 +131,13 @@ class Link(val sock: Socket) {
         p[0] = if (key) 1 else 0
         System.arraycopy(data, 0, p, 1, data.size)
         q.offer(frame(type, p))
+        return true
+    }
+
+    /** Звук и прочее, что можно потерять: если очередь забита, пакет выбрасываем — задержка не копится. */
+    fun sendLossy(type: Int, data: ByteArray, maxBacklog: Int): Boolean {
+        if (!alive || q.size > maxBacklog) return false
+        q.offer(frame(type, data))
         return true
     }
 
