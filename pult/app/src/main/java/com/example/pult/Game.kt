@@ -200,3 +200,65 @@ object GameAudio {
         try { t?.release() } catch (e: Throwable) {}
     }
 }
+
+/**
+ * «Погасить экран» во время игры: чёрное окно поверх игры. На AMOLED чёрные пиксели не светятся — экран как выключенный,
+ * а игра продолжает работать и идёт на проектор (если при записи выбрано «Одно приложение» — чужие окна в запись не попадают).
+ * Кнопку питания нажимать нельзя: Android тогда останавливает отрисовку игры.
+ */
+object ScreenOff {
+    private var view: android.widget.TextView? = null
+    private val ui = android.os.Handler(Looper.getMainLooper())
+
+    fun canShow(ctx: Context) = android.provider.Settings.canDrawOverlays(ctx)
+
+    val shown get() = view != null
+
+    fun show(ctx: Context): Boolean {
+        if (view != null) return true
+        if (!canShow(ctx)) return false
+        val app = ctx.applicationContext
+        val wm = app.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        return try {
+            val v = android.widget.TextView(app)
+            v.setBackgroundColor(android.graphics.Color.BLACK)
+            v.setTextColor(0xFF555555.toInt())
+            v.textSize = 15f
+            v.gravity = android.view.Gravity.CENTER
+            val hint = L.t("Экран погашен — игра идёт на проекторе\nДвойное касание — включить экран")
+            val clear = Runnable { v.text = "" } // через 3 с — полностью чёрный
+            fun showHint() { v.text = hint; ui.removeCallbacks(clear); ui.postDelayed(clear, 3000) }
+            showHint()
+            val gd = android.view.GestureDetector(app, object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: android.view.MotionEvent) = true
+                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { showHint(); return true }
+                override fun onDoubleTap(e: android.view.MotionEvent): Boolean { hide(app); return true }
+            })
+            v.setOnTouchListener { _, e -> gd.onTouchEvent(e); true }
+            @Suppress("DEPRECATION")
+            val type = if (Build.VERSION.SDK_INT >= 26) android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else android.view.WindowManager.LayoutParams.TYPE_PHONE
+            val lp = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT, type,
+                // не берём фокус — кнопки геймпада по-прежнему идут в игру; экран не гаснет сам
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                android.graphics.PixelFormat.OPAQUE
+            )
+            lp.screenBrightness = 0f
+            if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            wm.addView(v, lp)
+            view = v
+            Dbg.log("экран телефона погашен (игра продолжается)")
+            true
+        } catch (e: Throwable) {
+            Dbg.log("погасить экран не удалось: $e")
+            false
+        }
+    }
+
+    fun hide(ctx: Context) {
+        val v = view ?: return
+        view = null
+        try { (ctx.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).removeView(v) } catch (e: Throwable) {}
+    }
+}
