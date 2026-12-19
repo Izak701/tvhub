@@ -47,9 +47,31 @@ class Capture(private val ctx: Context, private val proj: MediaProjection) {
     private var config: ByteArray? = null
     private val main = Handler(Looper.getMainLooper())
 
+    private val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+
+    /** Экран телефона сейчас горизонтальный? Смотрим сам экран: HyperOS не всегда сообщает службе о повороте. */
+    fun isLand(): Boolean {
+        val d = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return false
+        val p = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        d.getRealSize(p)
+        return p.x > p.y
+    }
+
+    /** Повернули телефон (игра стала горизонтальной) — кадр поворачивается следом, без полос по краям. */
+    private val rotation = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+        override fun onDisplayChanged(id: Int) {
+            if (id == android.view.Display.DEFAULT_DISPLAY) try { followRotation(isLand()) } catch (e: Throwable) {}
+        }
+    }
+
     init {
+        dm.registerDisplayListener(rotation, main)
         proj.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
+                try { dm.unregisterDisplayListener(rotation) } catch (e: Throwable) {}
                 ready = false
                 stopEncode()
                 try {
@@ -224,6 +246,7 @@ class Capture(private val ctx: Context, private val proj: MediaProjection) {
     }
 
     fun release() {
+        try { dm.unregisterDisplayListener(rotation) } catch (e: Throwable) {}
         stopEncode()
         ready = false
         try {
