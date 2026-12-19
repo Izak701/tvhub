@@ -3,4 +3,5 @@
     <!-- поиск Android TV (searchable.xml требует строковые ресурсы) -->
     <string name="search_label">Kino</string>
     <string name="search_hint">Фильмы и сериалы в Kino</string>
+    <string name="wall_desc">Видео из Kino: играет при каждом показе экрана и замирает на последнем кадре</string>
 </resources>
