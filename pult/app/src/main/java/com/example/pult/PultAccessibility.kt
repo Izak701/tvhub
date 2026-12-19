@@ -781,9 +781,9 @@ class PultAccessibility : AccessibilityService() {
             try {
                 val root = FrameLayout(this)
                 root.setBackgroundColor(Color.BLACK)
+                // обычный SurfaceView (под окном, окно «прорезает» дыру) — так же, как у плееров.
+                // setZOrderOnTop на ТВ-чипах с отдельным видеослоем давал чёрный экран: видео оказывалось под нашим чёрным фоном
                 val sv = SurfaceView(this)
-                sv.setZOrderOnTop(true)
-                sv.holder.setFormat(PixelFormat.TRANSLUCENT)
                 val sw = screenW()
                 val sh = screenH()
                 val ar = w.toFloat() / hgt
@@ -796,6 +796,13 @@ class PultAccessibility : AccessibilityService() {
                 val flp = FrameLayout.LayoutParams(vw, vh)
                 flp.gravity = Gravity.CENTER
                 root.addView(sv, flp)
+                val note = android.widget.TextView(this)
+                note.setTextColor(Color.WHITE)
+                note.textSize = 18f
+                note.gravity = Gravity.CENTER
+                note.text = L.t("Жду картинку с телефона…")
+                root.addView(note, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+                viewerNote(note, 0)
                 sv.holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {
                         val d = VideoDecoder(holder.surface, w, hgt)
@@ -848,6 +855,27 @@ class PultAccessibility : AccessibilityService() {
                 askKey(d, n + 1)
             }
         }, 600)
+    }
+
+    /** Пока картинки нет — пишем на экране, что происходит, и через 5 с сообщаем на телефон. */
+    private fun viewerNote(note: android.widget.TextView, n: Int) {
+        h.postDelayed({
+            if (viewer == null || note.parent !== viewer) return@postDelayed
+            val d = decoder
+            if (d != null && d.shown > 0) { note.visibility = android.view.View.GONE; return@postDelayed }
+            val msg = when {
+                d == null -> L.t("Готовлю показ…")
+                d.error.isNotEmpty() -> d.error
+                d.fed == 0 -> L.t("Телефон пока не прислал ни одного кадра")
+                else -> L.f("Кадров получено: {}, но декодер ничего не показал", d.fed)
+            }
+            note.text = msg
+            if (n == 10) {
+                Dbg.log("показ экрана: через 5 с картинки нет — $msg")
+                try { Session.inc?.send(P.NOTICE, L.t("Проектор: ") + msg) } catch (e: Throwable) {}
+            }
+            viewerNote(note, n + 1)
+        }, 500)
     }
 
     fun viewerFeed(data: ByteArray, key: Boolean) {

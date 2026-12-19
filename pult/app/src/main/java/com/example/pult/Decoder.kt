@@ -34,12 +34,30 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
 
     fun start() {
         try {
-            val f = MediaFormat.createVideoFormat("video/avc", w.coerceAtLeast(16), h.coerceAtLeast(16))
-            if (Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            if (Build.VERSION.SDK_INT >= 23) f.setInteger(MediaFormat.KEY_PRIORITY, 0)
-            val c = MediaCodec.createDecoderByType("video/avc")
-            c.configure(f, surface, null, 0)
-            c.start()
+            var found: MediaCodec? = null
+            var last: Throwable? = null
+            // слабые ТВ-декодеры иногда не принимают «низкую задержку» или приоритет — тогда без них
+            for (fast in listOf(true, false)) {
+                val f = MediaFormat.createVideoFormat("video/avc", w.coerceAtLeast(16), h.coerceAtLeast(16))
+                f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (w * h * 3 / 2).coerceAtLeast(512 * 1024))
+                if (fast) {
+                    if (Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                    f.setInteger(MediaFormat.KEY_PRIORITY, 0)
+                }
+                val cc = MediaCodec.createDecoderByType("video/avc")
+                try {
+                    cc.configure(f, surface, null, 0)
+                    cc.start()
+                    found = cc
+                    Dbg.log("декодер: ${cc.name} запущен ${w}x${h}" + if (fast) "" else " (без режима низкой задержки)")
+                    break
+                } catch (e: Throwable) {
+                    last = e
+                    Dbg.log("декодер: настройка не принята (fast=$fast): $e")
+                    try { cc.release() } catch (x: Throwable) {}
+                }
+            }
+            val c: MediaCodec = found ?: throw (last ?: IllegalStateException("decoder"))
             codec = c
             running = true
             thread(isDaemon = true) {
