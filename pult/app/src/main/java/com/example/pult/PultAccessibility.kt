@@ -777,7 +777,7 @@ class PultAccessibility : AccessibilityService() {
 
     fun viewerStart(w: Int, hgt: Int) {
         h.post {
-            viewerStop()
+            viewerStop("новый размер картинки")
             try {
                 val root = FrameLayout(this)
                 root.setBackgroundColor(Color.BLACK)
@@ -868,7 +868,21 @@ class PultAccessibility : AccessibilityService() {
         h.postDelayed({
             if (viewer == null || note.parent !== viewer) return@postDelayed
             val d = decoder
-            if (d != null && d.shown > 0) { note.visibility = android.view.View.GONE; return@postDelayed }
+            if (d != null && d.shown > 0) {
+                // картинка шла и прервалась: пишем на экране, просим телефон продолжить
+                val stalled = System.currentTimeMillis() - d.lastFeed > 2500
+                if (stalled && note.visibility != android.view.View.VISIBLE) {
+                    Dbg.log("показ экрана: кадры перестали приходить (показано ${d.shown})")
+                    try { Session.inc?.send(P.NOTICE, L.t("Проектор: картинка с телефона перестала приходить")) } catch (e: Throwable) {}
+                }
+                if (stalled) {
+                    note.text = L.t("Картинка с телефона прервалась — жду…")
+                    note.visibility = android.view.View.VISIBLE
+                    if (n % 4 == 0) try { Session.inc?.send(P.KEYFRAME, byteArrayOf(1)) } catch (e: Throwable) {}
+                } else note.visibility = android.view.View.GONE
+                viewerNote(note, n + 1)
+                return@postDelayed
+            }
             val msg = when {
                 d == null -> L.t("Готовлю показ…")
                 d.error.isNotEmpty() -> d.error
@@ -888,7 +902,8 @@ class PultAccessibility : AccessibilityService() {
         decoder?.feed(data, key)
     }
 
-    fun viewerStop() {
+    fun viewerStop(why: String = "") {
+        if (viewer != null) Dbg.log("показ экрана: окно закрыто" + if (why.isEmpty()) "" else " — $why")
         val run = Runnable {
             try {
                 viewer?.let { wm.removeView(it) }
