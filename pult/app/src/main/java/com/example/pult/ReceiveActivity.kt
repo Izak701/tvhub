@@ -73,6 +73,11 @@ class ReceiveActivity : Activity() {
         refresh()
     }
 
+    override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(req, perms, res)
+        refresh()
+    }
+
     override fun onPause() {
         tick = false
         super.onPause()
@@ -106,6 +111,14 @@ class ReceiveActivity : Activity() {
             L.t("Нужно, чтобы управляющий телефон видел картинку этого устройства. Можно пропустить, если картинка не нужна.")) {
             if (!cap) askCapture()
         }, 8f)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val p2p = Direct.allowed(this)
+            Ui.add(steps, Ui.row(this, if (p2p) L.t("✓ Wi‑Fi Direct разрешён") else L.t("3. Разрешить Wi‑Fi Direct"),
+                if (p2p) L.t("готово") else L.t("нажмите"),
+                L.t("Для игр с телефона: прямое соединение без роутера, задержка меньше. Можно пропустить — тогда игра пойдёт через роутер.")) {
+                if (!p2p) requestPermissions(Direct.permissions(), 56)
+            }, 8f)
+        }
         Ui.add(steps, Ui.row(this, L.t("Новый PIN-код"), L.t("обновить"),
             L.t("Все ранее подключённые телефоны потеряют доступ и должны будут ввести новый PIN.")) {
             ServerService.newPin(this)

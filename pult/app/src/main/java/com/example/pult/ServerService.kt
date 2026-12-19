@@ -192,6 +192,18 @@ class ServerService : Service() {
                     .put("w", dm.widthPixels).put("h", dm.heightPixels).put("caps", caps.toJson()).toString().toByteArray()
             )
             sock.soTimeout = 0
+            if (o.optBoolean("side")) {
+                // второе соединение по Wi‑Fi Direct — только для картинки и звука игры, основное не трогаем
+                Dbg.log("игра: прямое соединение ${sock.inetAddress?.hostAddress}")
+                link.onMsg = { type, p -> onMsg(link, type, p) }
+                link.onClose = {
+                    PultAccessibility.inst?.viewerStop()
+                    GameAudio.stopPlay()
+                    Direct.leave(this)
+                }
+                link.start()
+                return
+            }
             Session.inc?.close()
             Session.inc = link
             link.onMsg = { type, p -> onMsg(link, type, p) }
@@ -210,6 +222,7 @@ class ServerService : Service() {
         Session.capture?.stopEncode()
         streamer = null
         PultAccessibility.inst?.viewerStop()
+        GameAudio.stopPlay()
     }
 
     private fun onMsg(link: Link, type: Int, p: ByteArray) {
@@ -291,7 +304,14 @@ class ServerService : Service() {
                     else a.viewerStart(o.optInt("w", 1280), o.optInt("h", 720))
                 } else {
                     a?.viewerStop()
+                    GameAudio.stopPlay()
                 }
+            }
+            P.AUDIO -> GameAudio.play(p)
+            P.P2P -> {
+                val o = JSONObject(String(p, Charsets.UTF_8))
+                if (!Direct.allowed(this)) link.send(P.NOTICE, L.t("Wi‑Fi Direct не разрешён на этом устройстве (Пульт → Принять управление). Игра пойдёт через роутер."))
+                Direct.join(this, o.optString("ssid"), o.optString("pass")) { ip -> link.send(P.P2P, JSONObject().put("ip", ip ?: "").toString()) }
             }
             P.PUSH -> {
                 if (p.size > 1) PultAccessibility.inst?.viewerFeed(p.copyOfRange(1, p.size), p[0].toInt() == 1)

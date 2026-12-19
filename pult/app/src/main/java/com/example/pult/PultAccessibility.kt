@@ -799,6 +799,14 @@ class PultAccessibility : AccessibilityService() {
                 sv.holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {
                         val d = VideoDecoder(holder.surface, w, hgt)
+                        var asked = 0L
+                        d.onNeedKey = {
+                            val now = System.currentTimeMillis()
+                            if (now - asked > 300) {
+                                asked = now
+                                try { Session.inc?.send(P.KEYFRAME, byteArrayOf(1)) } catch (e: Throwable) {}
+                            }
+                        }
                         d.start()
                         decoder = d
                         Dbg.log("показ экрана: окно готово, прошу ключевой кадр")
