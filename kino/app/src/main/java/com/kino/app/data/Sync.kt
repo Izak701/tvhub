@@ -599,8 +599,7 @@ object Sync {
                 it.optString("e").takeIf { e -> e.isNotBlank() }?.let { e -> cur.ep = e }; it.optString("v").takeIf { v -> v.isNotBlank() }?.let { v -> cur.voice = v }; rec = true }
         }
         if (rec) {
-            Repo.recent.sortByDescending { it.time }
-            while (Repo.recent.size > 400) Repo.recent.removeAt(Repo.recent.lastIndex)
+            with(Repo) { recent.sortSafe(compareByDescending { it.time }); recent.trimTo(400) }
             Repo.saveRecent()
         }
 

@@ -996,7 +996,7 @@ class YtTvActivity : AppCompatActivity() {
                 Tile(R.drawable.ic_delete, "Очистить историю в Kino", { "фильмы не тронет" }) { _ ->
                     androidx.appcompat.app.AlertDialog.Builder(this).setMessage("Удалить историю просмотров YouTube в Kino? История в аккаунте YouTube и фильмы не изменятся.")
                         .setNegativeButton("Отмена", null).setPositiveButton("Очистить") { _, _ ->
-                            Repo.recent.removeAll { YouTube.isYoutube(it.uri) }; Repo.saveRecent()
+                            with(Repo) { recent.removeWhere { YouTube.isYoutube(it.uri) } }; Repo.saveRecent()
                             Toast.makeText(this, "История YouTube в Kino очищена", Toast.LENGTH_SHORT).show() }.show() }),
             "Оформление" to listOf(
                 Tile(R.drawable.ic_layers, "Цвет подсветки", { GLOWS.firstOrNull { it.first == accent }?.second ?: "Свой" }) { _ ->
