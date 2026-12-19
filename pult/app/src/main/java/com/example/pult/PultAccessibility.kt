@@ -804,6 +804,9 @@ class PultAccessibility : AccessibilityService() {
                 root.addView(note, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
                 viewerNote(note, 0)
                 sv.holder.addCallback(object : SurfaceHolder.Callback {
+                    /** Декодер именно этого окна: старое окно закрывается с опозданием и не должно гасить новый. */
+                    var mine: VideoDecoder? = null
+
                     override fun surfaceCreated(holder: SurfaceHolder) {
                         val d = VideoDecoder(holder.surface, w, hgt)
                         var asked = 0L
@@ -815,6 +818,7 @@ class PultAccessibility : AccessibilityService() {
                             }
                         }
                         d.start()
+                        mine = d
                         decoder = d
                         Dbg.log("показ экрана: окно готово, прошу ключевой кадр")
                         askKey(d, 0)
@@ -822,8 +826,10 @@ class PultAccessibility : AccessibilityService() {
 
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        decoder?.stop()
-                        decoder = null
+                        val d = mine ?: return
+                        mine = null
+                        d.stop()
+                        if (decoder === d) decoder = null
                     }
                 })
                 val lp = WindowManager.LayoutParams(
