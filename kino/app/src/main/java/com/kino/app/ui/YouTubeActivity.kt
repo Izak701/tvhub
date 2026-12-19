@@ -555,7 +555,7 @@ class YouTubeActivity : AppCompatActivity() {
         items += YtSheet.Item(R.drawable.ic_delete, "Очистить историю YouTube") {
             MaterialAlertDialogBuilder(this).setMessage("Удалить историю просмотров YouTube в Kino? История фильмов не изменится.")
                 .setNegativeButton("Отмена", null).setPositiveButton("Очистить") { _, _ ->
-                    Repo.recent.removeAll { YouTube.isYoutube(it.uri) }; Repo.saveRecent()
+                    with(Repo) { recent.removeWhere { YouTube.isYoutube(it.uri) } }; Repo.saveRecent()
                     Toast.makeText(this, "История YouTube очищена", Toast.LENGTH_SHORT).show()
                     if (tab == Tab.HISTORY) show(Tab.HISTORY, fresh = true)
                 }.show()

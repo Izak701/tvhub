@@ -7,9 +7,11 @@ import java.io.File
 
 object Repo {
     private lateinit var dir: File
-    val titles = mutableListOf<Title>()
+    // Списки и словари ниже меняют сразу синхронизация, плеер и экраны — поэтому потокобезопасные
+    // (обычные падали «ConcurrentModificationException», если два изменения совпадали)
+    val titles: MutableList<Title> = java.util.concurrent.CopyOnWriteArrayList()
     /** Прогресс по URL серии. */
-    val progress = mutableMapOf<String, Progress>()
+    val progress: MutableMap<String, Progress> = java.util.concurrent.ConcurrentHashMap()
 
     /** История открытых файлов/ссылок (позиция — в progress). */
     /** page — страница сайта, с которой открыто видео (для «Открыть на сайте»). */
@@ -22,7 +24,7 @@ object Repo {
         if (r.ep == ep && r.voice == voice) return
         r.ep = ep; r.voice = voice; saveRecent()
     }
-    val recent = mutableListOf<Recent>()
+    val recent: MutableList<Recent> = java.util.concurrent.CopyOnWriteArrayList()
 
     /**
      * Одно и то же видео — одна запись в истории. Ссылки на поток с сайтов меняются при каждом открытии
@@ -59,10 +61,9 @@ object Repo {
         val old = recent.firstOrNull { it.uri == uri }
         val pg = page.ifBlank { old?.page.orEmpty() }
         val key = recentKey(uri, pg)
-        recent.removeAll { it.uri == uri || recentKey(it.uri, it.page) == key }
+        recent.removeWhere { it.uri == uri || recentKey(it.uri, it.page) == key }
         recent.add(0, Recent(uri, name, System.currentTimeMillis(), pg))
-        while (recent.size > 400)   // общая для Kino и YouTube — запас, чтобы YouTube не вытеснял фильмы
-        recent.removeAt(recent.lastIndex)
+        recent.trimTo(400)   // общая для Kino и YouTube — запас, чтобы YouTube не вытеснял фильмы
         saveRecent()
     }
 
@@ -104,7 +105,7 @@ object Repo {
      * Удалённое из истории (ключ видео → когда удалили; «*» — когда очистили всю историю).
      * Нужно, чтобы синхронизация с другими устройствами и облаком не возвращала удалённое обратно.
      */
-    val deleted = mutableMapOf<String, Long>()
+    val deleted: MutableMap<String, Long> = java.util.concurrent.ConcurrentHashMap()
 
     fun isDeleted(uri: String, page: String, time: Long): Boolean =
         (deleted["*"] ?: 0L) >= time || (deleted[recentKey(uri, page)] ?: 0L) >= time
@@ -114,7 +115,7 @@ object Repo {
         val r = recent.firstOrNull { it.uri == uri }
         val key = recentKey(uri, r?.page.orEmpty())
         deleted[key] = now
-        recent.removeAll { it.uri == uri || recentKey(it.uri, it.page) == key }
+        recent.removeWhere { it.uri == uri || recentKey(it.uri, it.page) == key }
         saveRecent(); saveDeleted()
     }
 
@@ -131,7 +132,7 @@ object Repo {
         var ch = false
         o.keys().forEach { k -> val t = o.optLong(k); if (t > (deleted[k] ?: 0L)) { deleted[k] = t; ch = true } }
         if (!ch) return false
-        recent.removeAll { isDeleted(it.uri, it.page, it.time) }
+        recent.removeWhere { isDeleted(it.uri, it.page, it.time) }
         saveDeleted(); saveRecent()
         return true
     }
@@ -140,9 +141,9 @@ object Repo {
     // Ключ — как у истории (страница сайта или ссылка без параметров): у сериала это вся страница, открываем последнюю серию.
     // Хранится отдельно от истории — не пропадает, когда историю чистят или она обрезается.
     class Fav(val r: Recent, val t: Long)
-    val favs = LinkedHashMap<String, Fav>()
+    val favs: MutableMap<String, Fav> = java.util.concurrent.ConcurrentHashMap()
     /** Убранные из избранного: ключ → когда (чтобы синхронизация не вернула). */
-    val favDel = mutableMapOf<String, Long>()
+    val favDel: MutableMap<String, Long> = java.util.concurrent.ConcurrentHashMap()
 
     private fun pageOf(uri: String) = recent.firstOrNull { it.uri == uri }?.page.orEmpty()
     fun isFav(uri: String, page: String = pageOf(uri)) = recentKey(uri, page) in favs
@@ -228,6 +229,7 @@ object Repo {
     }
 
     private fun load() {
+        flush(null)
         titles.clear(); progress.clear(); recent.clear(); deleted.clear(); favs.clear(); favDel.clear()
         runCatching {
             val f = file("titles.json")
@@ -240,8 +242,8 @@ object Repo {
             }
             // старые повторы: оставляем самую свежую запись каждого видео
             val seen = HashSet<String>()
-            recent.sortByDescending { it.time }
-            recent.retainAll { seen.add(recentKey(it.uri, it.page)) }
+            recent.sortSafe(compareByDescending { it.time })
+            recent.removeWhere { !seen.add(recentKey(it.uri, it.page)) }
         }
         runCatching {
             val f = file("favs.json")
@@ -261,10 +263,35 @@ object Repo {
         }
     }
 
+    // ---- запись на диск: в фоне, по очереди, только последняя версия каждого файла ----
+    // (раньше писали прямо в том потоке, что позвал, часто в главном: на медленной памяти проектора экран подвисал)
+    private val pending = LinkedHashMap<File, String>()
+    private val writeLock = Any()
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "repo-write") }
+
     private fun write(name: String, text: String) {
-        val tmp = file("$name.tmp")
-        tmp.writeText(text)
-        tmp.renameTo(file(name))
+        val f = file(name)   // путь — сейчас: после смены профиля запись уйдёт в файл старого профиля, как и должна
+        val queued = synchronized(pending) { pending.put(f, text) != null }
+        if (!queued) writer.execute { flush(f) }
+    }
+
+    /** Записать ждущее: [only] — один файл, null — все (перед чтением с диска). */
+    private fun flush(only: File?) = synchronized(writeLock) {
+        while (true) {
+            val f = synchronized(pending) { if (only != null) only.takeIf { it in pending } else pending.keys.firstOrNull() } ?: break
+            val text = synchronized(pending) { pending.remove(f) } ?: continue
+            runCatching { val tmp = File(f.path + ".tmp"); tmp.writeText(text); if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) } }
+                .onFailure { android.util.Log.w("KinoRepo", "не записан ${f.name}: $it") }
+            if (only != null) break
+        }
+    }
+
+    /** Убрать подходящие одним действием (Kotlin removeAll по шагам ломался, если список меняли в это время). */
+    fun <T> MutableList<T>.removeWhere(p: (T) -> Boolean): Boolean = filter(p).let { it.isNotEmpty() && removeAll(it) }
+    fun <T> MutableList<T>.trimTo(n: Int) { while (size > n) runCatching { removeAt(lastIndex) } }
+    /** Сортировка списка, которую не ломает Android 5–6 (там она шла через iterator.set — у потокобезопасного списка его нет). */
+    fun <T> MutableList<T>.sortSafe(c: Comparator<in T>) {
+        if (android.os.Build.VERSION.SDK_INT >= 24) sortWith(c) else { val s = sortedWith(c); clear(); addAll(s) }
     }
 
     fun save() = write("titles.json", JSONArray().apply { titles.forEach { put(it.toJson()) } }.toString())
@@ -282,7 +309,7 @@ object Repo {
     }
 
     fun delete(id: String) {
-        titles.removeAll { it.id == id }
+        titles.removeWhere { it.id == id }
         save()
     }
 

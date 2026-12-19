@@ -62,7 +62,12 @@ object Covers {
 
     private val pendingViews = HashMap<String, java.lang.ref.WeakReference<ImageView>>()
 
-    private fun cached(key: String): String? = prefs().getString(key, null)?.takeIf { it.isNotEmpty() }
+    /** Известная картинка. Кадр-обложку в кэше система или чистка могла удалить — тогда забываем его, и он соберётся заново. */
+    private fun cached(key: String): String? {
+        val v = prefs().getString(key, null)?.takeIf { it.isNotEmpty() } ?: return null
+        if (v.startsWith("file:") && !File(v.removePrefix("file:")).exists()) { prefs().edit().remove(key).apply(); return null }
+        return v
+    }
 
     private fun show(iv: ImageView, key: String, img: String) {
         if (img.startsWith("file:")) {
