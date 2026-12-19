@@ -26,8 +26,17 @@ object Dbg {
         }
     }
 
-    @Synchronized
+    /** Устройство пересылает свой журнал управляющему телефону — так причину видно в одном журнале. */
+    @Volatile
+    var forward: ((String) -> Unit)? = null
+
     fun log(s: String) {
+        write(s)
+        try { forward?.invoke(s) } catch (e: Throwable) {}
+    }
+
+    @Synchronized
+    private fun write(s: String) {
         val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
         val line = "${t} ${s}"
         lines.addLast(line)

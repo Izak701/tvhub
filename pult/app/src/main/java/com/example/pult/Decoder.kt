@@ -20,6 +20,10 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
     @Volatile
     var shown = 0
 
+    /** Когда пришёл последний кадр — чтобы заметить, что картинка прервалась. */
+    @Volatile
+    var lastFeed = 0L
+
     @Volatile
     var error = ""
 
@@ -100,6 +104,7 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
             }
             b.put(data)
             c.queueInputBuffer(i, 0, data.size, System.nanoTime() / 1000, 0)
+            lastFeed = System.currentTimeMillis()
             if (fed++ == 0) Dbg.log("декодер: получен первый кадр (${data.size} байт)")
         } catch (e: Throwable) {
             if (error.isEmpty()) {

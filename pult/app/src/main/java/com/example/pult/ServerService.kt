@@ -70,6 +70,10 @@ class ServerService : Service() {
     private var streamer: Streamer? = null
     private var fails = 0
 
+    /** Соединение, по которому сейчас идёт экран телефона: старое (оборвавшееся) не должно гасить новый показ. */
+    @Volatile
+    private var pushFrom: Link? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -197,8 +201,12 @@ class ServerService : Service() {
                 Dbg.log("игра: прямое соединение ${sock.inetAddress?.hostAddress}")
                 link.onMsg = { type, p -> onMsg(link, type, p) }
                 link.onClose = {
-                    PultAccessibility.inst?.viewerStop()
-                    GameAudio.stopPlay()
+                    Dbg.log("игра: прямое соединение закрыто")
+                    if (pushFrom === link) {
+                        pushFrom = null
+                        PultAccessibility.inst?.viewerStop("прямое соединение закрыто")
+                        GameAudio.stopPlay()
+                    }
                     Direct.leave(this)
                 }
                 link.start()
@@ -206,6 +214,7 @@ class ServerService : Service() {
             }
             Session.inc?.close()
             Session.inc = link
+            Dbg.forward = { s -> Session.inc?.sendLossy(P.LOG, s.toByteArray(Charsets.UTF_8), 40) }
             link.onMsg = { type, p -> onMsg(link, type, p) }
             link.onClose = { cleanup(link) }
             link.start()
@@ -221,7 +230,8 @@ class ServerService : Service() {
         if (Session.inc === link) Session.inc = null
         Session.capture?.stopEncode()
         streamer = null
-        PultAccessibility.inst?.viewerStop()
+        pushFrom = null
+        PultAccessibility.inst?.viewerStop("соединение с телефоном закрыто")
         GameAudio.stopPlay()
     }
 
@@ -301,20 +311,24 @@ class ServerService : Service() {
                 val a = PultAccessibility.inst
                 if (o.optBoolean("on")) {
                     if (a == null) link.send(P.NOTICE, L.t("Чтобы показать экран телефона, на этом устройстве нужна включённая служба «Пульт»."))
-                    else a.viewerStart(o.optInt("w", 1280), o.optInt("h", 720))
-                } else {
-                    a?.viewerStop()
+                    else {
+                        pushFrom = link
+                        a.viewerStart(o.optInt("w", 1280), o.optInt("h", 720))
+                    }
+                } else if (pushFrom === link || pushFrom == null) {
+                    pushFrom = null
+                    a?.viewerStop("телефон выключил показ")
                     GameAudio.stopPlay()
                 }
             }
-            P.AUDIO -> GameAudio.play(p)
+            P.AUDIO -> if (pushFrom === link) GameAudio.play(p)
             P.P2P -> {
                 val o = JSONObject(String(p, Charsets.UTF_8))
                 if (!Direct.allowed(this)) link.send(P.NOTICE, L.t("Wi‑Fi Direct не разрешён на этом устройстве (Пульт → Принять управление). Игра пойдёт через роутер."))
                 Direct.join(this, o.optString("ssid"), o.optString("pass")) { ip -> link.send(P.P2P, JSONObject().put("ip", ip ?: "").toString()) }
             }
             P.PUSH -> {
-                if (p.size > 1) PultAccessibility.inst?.viewerFeed(p.copyOfRange(1, p.size), p[0].toInt() == 1)
+                if (p.size > 1 && pushFrom === link) PultAccessibility.inst?.viewerFeed(p.copyOfRange(1, p.size), p[0].toInt() == 1)
             }
             P.PING -> link.send(P.PONG, p)
             P.BYE -> link.close()

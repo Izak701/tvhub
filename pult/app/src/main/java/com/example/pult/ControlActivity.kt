@@ -289,6 +289,9 @@ class ControlActivity : Activity(), PadView.PadSink {
     /** Куда идёт экран телефона: основное соединение или прямое по Wi‑Fi Direct. */
     private var pushLink: Link? = null
     private var p2pWait: ((String) -> Unit)? = null
+    private var lastGamePlan: Plan? = null
+    @Volatile
+    private var sidePong = 0L
     private var full = false
     private var floatHide: Runnable? = null
 
@@ -971,6 +974,7 @@ class ControlActivity : Activity(), PadView.PadSink {
     }
 
     private fun stopPush() {
+        Dbg.log("показ экрана телефона остановлен")
         pushOn = false
         gameOn = false
         p2pWait = null
@@ -1102,6 +1106,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         pendingGame = false
         val p = getSharedPreferences("pult", MODE_PRIVATE)
         val plan = gamePlan(p.getInt("game_q", 0))
+        lastGamePlan = plan
         if (p.getInt("game_net", 0) == 0 && android.os.Build.VERSION.SDK_INT >= 29) {
             Ui.toast(this, L.t("Соединяюсь с устройством напрямую (Wi‑Fi Direct)…"))
             openDirect { l ->
@@ -1174,6 +1179,20 @@ class ControlActivity : Activity(), PadView.PadSink {
         }
     }
 
+    /** Раз в секунду проверяем прямое соединение: 3,5 с без ответа — считаем оборванным (сам TCP это заметит через минуты). */
+    private fun sideBeat(l: Link) {
+        ui.postDelayed({
+            if (!l.alive || isFinishing) return@postDelayed
+            if (System.currentTimeMillis() - sidePong > 3500) {
+                Dbg.log("игра: прямое соединение не отвечает 3 с")
+                l.close()
+                return@postDelayed
+            }
+            l.send(P.PING, ByteBuffer.allocate(8).putLong(System.nanoTime()).array())
+            sideBeat(l)
+        }, 1000)
+    }
+
     private fun sideConnect(ip: String): Link? = try {
         val s = java.net.Socket()
         s.connect(java.net.InetSocketAddress(ip, P.PORT), 4000)
@@ -1188,17 +1207,26 @@ class ControlActivity : Activity(), PadView.PadSink {
             null
         } else {
             s.soTimeout = 0
-            l.onMsg = { type, _ -> if (type == P.KEYFRAME && pushOn) Session.capture?.requestKey() }
+            l.onMsg = { type, _ ->
+                if (type == P.PONG) sidePong = System.currentTimeMillis()
+                else if (type == P.KEYFRAME && pushOn) Session.capture?.requestKey()
+            }
             l.onClose = {
                 ui.post {
                     if (gameOn && pushLink === l && !isFinishing) {
-                        Ui.toast(this, L.t("Прямое соединение с устройством пропало"))
-                        stopPush()
-                        if (tab >= 0) select(tab)
+                        // прямое соединение оборвалось — игра продолжается через роутер, а не гаснет
+                        Dbg.log("игра: прямое соединение пропало — продолжаю через роутер")
+                        Direct.leave(this)
+                        if (link.alive) {
+                            Ui.toast(this, L.t("Wi‑Fi Direct пропал — продолжаю через роутер"))
+                            beginPush(link, lastGamePlan ?: gamePlan(0), true)
+                        } else stopPush()
                     }
                 }
             }
             l.start()
+            sidePong = System.currentTimeMillis()
+            ui.post { sideBeat(l) }
             l
         }
     } catch (e: Throwable) {
@@ -1236,6 +1264,7 @@ class ControlActivity : Activity(), PadView.PadSink {
                 }
             }
             P.KEYFRAME -> if (pushOn) Session.capture?.requestKey()
+            P.LOG -> Dbg.log("проектор: " + String(p, Charsets.UTF_8))
             P.P2P -> {
                 val ip = try { JSONObject(String(p, Charsets.UTF_8)).optString("ip") } catch (e: Throwable) { "" }
                 ui.post { p2pWait?.invoke(ip) }
