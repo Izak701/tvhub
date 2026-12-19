@@ -68,6 +68,11 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
         }.start()
     }
 
+    private val splashPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        Splash.set(requireActivity(), uri.toString(), "")
+    }
+
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
         val text = runCatching { com.kino.app.data.Backup.text(ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }) }
@@ -468,6 +473,30 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             }
             if (extra) row(this, R.drawable.ic_delete, cRed, "Отключиться от главного устройства", "Данные на этом устройстве останутся")
                 .view.setOnClickListener { confirm("Отключиться от главного устройства?") { S.unpair(); build() } }
+        }
+
+        // ---------- заставка при запуске ----------
+        section(r, "Заставка")
+        group(r).apply {
+            val has = Splash.exists(ctx)
+            switchRow(this, R.drawable.ic_tv, cGreen, "Видео при запуске Kino",
+                if (has) "ОК или тап — пропустить" else "Откройте видео → ⋯ → «Сделать заставкой Kino»",
+                has && Splash.enabled(ctx)) { on ->
+                if (on && !Splash.exists(ctx)) {
+                    android.widget.Toast.makeText(ctx, "Сначала выберите видео: откройте его → ⋯ → «Сделать заставкой Kino»", android.widget.Toast.LENGTH_LONG).show()
+                    build()
+                } else Splash.setEnabled(ctx, on)
+            }
+            row(this, R.drawable.ic_file_open, cGreen, if (has) "Заменить видео…" else "Выбрать видео…",
+                "Из памяти устройства или с флешки").view.setOnClickListener {
+                runCatching { splashPicker.launch(arrayOf("video/*")) }.onFailure {
+                    android.widget.Toast.makeText(ctx, "Нет окна выбора файлов. Откройте видео во вкладке «Файлы» → ⋯ → «Сделать заставкой Kino»",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            if (has) row(this, R.drawable.ic_image, cGreen, "Убрать заставку", "Удалить видео из Kino").view.setOnClickListener {
+                confirm("Удалить заставку?") { Splash.remove(ctx); build() }
+            }
         }
 
         // ---------- обновления ----------

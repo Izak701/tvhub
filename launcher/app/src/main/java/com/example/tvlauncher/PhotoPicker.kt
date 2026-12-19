@@ -29,8 +29,8 @@ import java.util.concurrent.Executors
 
 private class PhotoVH(val img: ImageView) : RecyclerView.ViewHolder(img)
 
-/** Свой выбор фото: сетка из памяти устройства и флешек, работает там, где системное окно выбора пустое. */
-class PhotoPicker(private val act: Activity) {
+/** Свой выбор фото (или видео): сетка из памяти устройства и флешек, работает там, где системное окно выбора пустое. */
+class PhotoPicker(private val act: Activity, private val video: Boolean = false) {
 
     private val dens = act.resources.displayMetrics.density
     private fun dp(v: Float) = (v * dens + 0.5f).toInt()
@@ -52,7 +52,10 @@ class PhotoPicker(private val act: Activity) {
     private fun queryMedia(): List<Uri> {
         val out = ArrayList<Uri>()
         try {
-            val base = if (Build.VERSION.SDK_INT >= 29)
+            val base = if (video) {
+                if (Build.VERSION.SDK_INT >= 29) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else if (Build.VERSION.SDK_INT >= 29)
                 MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
             else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             act.contentResolver.query(
@@ -80,7 +83,9 @@ class PhotoPicker(private val act: Activity) {
                     if (!f.name.startsWith(".") && f.name != "Android") walk(f, depth + 1)
                 } else {
                     val n = f.name.lowercase()
-                    if ((n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp")) &&
+                    val ok = if (video) (n.endsWith(".mp4") || n.endsWith(".mkv") || n.endsWith(".webm") || n.endsWith(".mov") || n.endsWith(".m4v"))
+                        else (n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp"))
+                    if (ok &&
                         seen.add(f.path)
                     ) out.add(Uri.fromFile(f))
                 }
@@ -96,7 +101,7 @@ class PhotoPicker(private val act: Activity) {
         return out
     }
 
-    private fun decode(uri: Uri): Bitmap? = try {
+    private fun decode(uri: Uri): Bitmap? = if (video) frame(uri) else try {
         val b = BitmapFactory.Options()
         b.inJustDecodeBounds = true
         act.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, b) }
@@ -106,6 +111,22 @@ class PhotoPicker(private val act: Activity) {
         o.inSampleSize = s
         o.inPreferredConfig = Bitmap.Config.RGB_565
         act.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+    } catch (e: Throwable) {
+        null
+    }
+
+    /** Превью видео: кадр ближе к концу (у заставок начало часто чёрное). */
+    private fun frame(uri: Uri): Bitmap? = try {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            if (uri.scheme == "file") r.setDataSource(uri.path) else r.setDataSource(act, uri)
+            val dur = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val f = r.getFrameAtTime(dur * 800, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: r.frameAtTime
+            f?.let { b ->
+                val s = 320f / maxOf(b.width, 1)
+                if (s < 1f) Bitmap.createScaledBitmap(b, 320, maxOf(1, (b.height * s).toInt()), true) else b
+            }
+        } finally { runCatching { r.release() } }
     } catch (e: Throwable) {
         null
     }
@@ -153,13 +174,13 @@ class PhotoPicker(private val act: Activity) {
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
         val title = TextView(act)
-        title.text = L.t("Выберите фото")
+        title.text = if (video) L.t("Выберите видео") else L.t("Выберите фото")
         title.textSize = 20f
         title.setTextColor(Color.WHITE)
         top.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         val info = TextView(act)
-        info.text = L.t("Фото не найдены. Нажмите «Искать в папках»")
+        info.text = if (video) L.t("Видео не найдены. Нажмите «Искать в папках»") else L.t("Фото не найдены. Нажмите «Искать в папках»")
         info.textSize = 14f
         info.setTextColor(0xB3FFFFFF.toInt())
         info.setPadding(0, dp(12f), 0, 0)

@@ -123,8 +123,7 @@ object VideoWallpaper {
         }.start()
     }
 
-    private fun copy(c: Context, uri: String, referer: String) {
-        val dst = file(c)
+    fun copy(c: Context, uri: String, referer: String, dst: File = file(c)) {
         val tmp = File(dst.parentFile, "in.tmp")
         val input = if (uri.startsWith("http")) {
             var u = URL(uri); var conn: HttpURLConnection
