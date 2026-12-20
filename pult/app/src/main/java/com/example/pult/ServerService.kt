@@ -313,6 +313,8 @@ class ServerService : Service() {
                     if (a == null) link.send(P.NOTICE, L.t("Чтобы показать экран телефона, на этом устройстве нужна включённая служба «Пульт»."))
                     else {
                         pushFrom = link
+                        Lat.on = o.optBoolean("stats")
+                        Lat.link = link
                         a.viewerStart(o.optInt("w", 1280), o.optInt("h", 720))
                     }
                 } else if (pushFrom === link || pushFrom == null) {
@@ -331,6 +333,8 @@ class ServerService : Service() {
                 if (p.size > 1 && pushFrom === link) PultAccessibility.inst?.viewerFeed(p.copyOfRange(1, p.size), p[0].toInt() == 1)
             }
             P.PING -> link.send(P.PONG, p)
+            P.PONG -> if (link === Lat.link) Lat.pong(p)
+            P.STAT -> if (link === pushFrom) Lat.enc = try { JSONObject(String(p, Charsets.UTF_8)).optDouble("enc", 0.0).toFloat() } catch (e: Throwable) { 0f }
             P.BYE -> link.close()
         }
     }

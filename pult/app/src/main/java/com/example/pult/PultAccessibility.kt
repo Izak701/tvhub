@@ -802,6 +802,15 @@ class PultAccessibility : AccessibilityService() {
                 note.gravity = Gravity.CENTER
                 note.text = L.t("Жду картинку с телефона…")
                 root.addView(note, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+                val stats = android.widget.TextView(this)
+                stats.setTextColor(Color.WHITE)
+                stats.setShadowLayer(4f, 0f, 0f, Color.BLACK)
+                stats.textSize = 13f
+                stats.visibility = if (Lat.on) android.view.View.VISIBLE else android.view.View.GONE
+                root.addView(stats, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(24, 16, 0, 0) })
+                statsView = stats
+                Lat.rtt = 0f
+                Lat.enc = 0f
                 viewerNote(note, 0)
                 sv.holder.addCallback(object : SurfaceHolder.Callback {
                     /** Декодер именно этого окна: старое окно закрывается с опозданием и не должно гасить новый. */
@@ -864,10 +873,20 @@ class PultAccessibility : AccessibilityService() {
     }
 
     /** Пока картинки нет — пишем на экране, что происходит, и через 5 с сообщаем на телефон. */
+    private var statsView: android.widget.TextView? = null
+    private var lastShown = 0
+
     private fun viewerNote(note: android.widget.TextView, n: Int) {
         h.postDelayed({
             if (viewer == null || note.parent !== viewer) return@postDelayed
             val d = decoder
+            val st = statsView
+            if (Lat.on && st != null && n % 2 == 0) {
+                Lat.ping()
+                val shown = d?.shown ?: 0
+                st.text = Lat.text(d?.decMs ?: 0f, (shown - lastShown).coerceAtLeast(0))
+                lastShown = shown
+            }
             if (d != null && d.shown > 0) {
                 // картинка шла и прервалась: пишем на экране, просим телефон продолжить
                 val stalled = System.currentTimeMillis() - d.lastFeed > 2500

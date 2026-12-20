@@ -1147,13 +1147,15 @@ class ControlActivity : Activity(), PadView.PadSink {
             return
         }
         pushLink = pl
-        pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", up.w).put("h", up.h).toString())
+        val stats = getSharedPreferences("pult", MODE_PRIVATE).getBoolean("lat_stats", false)
+        pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", up.w).put("h", up.h).put("stats", stats).toString())
         // в игре держим в очереди не больше 2 кадров: лучше пропустить кадр, чем отстать
         val st = Streamer(pl, P.PUSH, cap, if (game) 2 else 6)
-        pushOn = cap.startEncode(up.w, up.h, up.fps, up.kbps, st::sink)
+        pushOn = cap.startEncode(up.w, up.h, up.fps, up.kbps, st::sink, game)
         if (pushOn) {
             gameOn = game
-            cap.onResize = { nw, nh -> try { pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", nw).put("h", nh).toString()) } catch (e: Throwable) {} }
+            cap.onResize = { nw, nh -> try { pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", nw).put("h", nh).put("stats", stats).toString()) } catch (e: Throwable) {} }
+            if (stats) statLoop(pl)
             cap.followRotation(cap.isLand())
             if (game && getSharedPreferences("pult", MODE_PRIVATE).getInt("game_snd", 0) == 0) {
                 val ok = android.os.Build.VERSION.SDK_INT >= 29 && GameAudio.capture(this, cap.projection, pl)
@@ -1189,6 +1191,16 @@ class ControlActivity : Activity(), PadView.PadSink {
         }
     }
 
+    /** Замер задержки: раз в секунду сообщаем устройству, сколько кадр кодируется на телефоне. */
+    private fun statLoop(pl: Link) {
+        ui.postDelayed({
+            if (!pushOn || pushLink !== pl || !pl.alive) return@postDelayed
+            val enc = Session.capture?.encMs ?: 0f
+            pl.send(P.STAT, JSONObject().put("enc", enc.toDouble()).toString())
+            statLoop(pl)
+        }, 1000)
+    }
+
     /** Раз в секунду проверяем прямое соединение: 3,5 с без ответа — считаем оборванным (сам TCP это заметит через минуты). */
     private fun sideBeat(l: Link) {
         ui.postDelayed({
@@ -1217,8 +1229,9 @@ class ControlActivity : Activity(), PadView.PadSink {
             null
         } else {
             s.soTimeout = 0
-            l.onMsg = { type, _ ->
+            l.onMsg = { type, p ->
                 if (type == P.PONG) sidePong = System.currentTimeMillis()
+                else if (type == P.PING) l.send(P.PONG, p)
                 else if (type == P.KEYFRAME && pushOn) Session.capture?.requestKey()
             }
             l.onClose = {
@@ -1274,6 +1287,7 @@ class ControlActivity : Activity(), PadView.PadSink {
                 }
             }
             P.KEYFRAME -> if (pushOn) Session.capture?.requestKey()
+            P.PING -> link.send(P.PONG, p)
             P.LOG -> Dbg.log("проектор: " + String(p, Charsets.UTF_8))
             P.P2P -> {
                 val ip = try { JSONObject(String(p, Charsets.UTF_8)).optString("ip") } catch (e: Throwable) { "" }

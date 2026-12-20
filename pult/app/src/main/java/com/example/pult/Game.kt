@@ -262,3 +262,36 @@ object ScreenOff {
         try { (ctx.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).removeView(v) } catch (e: Throwable) {}
     }
 }
+
+/** Замер задержки на устройстве: кодирование (сообщает телефон), сеть (пинг), декодирование (сами). */
+object Lat {
+    @Volatile
+    var on = false
+
+    @Volatile
+    var enc = 0f
+
+    @Volatile
+    var rtt = 0f
+
+    @Volatile
+    var link: Link? = null
+
+    fun ping() {
+        try { link?.send(P.PING, java.nio.ByteBuffer.allocate(8).putLong(System.nanoTime()).array()) } catch (e: Throwable) {}
+    }
+
+    fun pong(p: ByteArray) {
+        if (p.size < 8) return
+        val ms = (System.nanoTime() - java.nio.ByteBuffer.wrap(p).long) / 1_000_000f
+        if (ms in 0f..5000f) rtt = if (rtt == 0f) ms else rtt * 0.7f + ms * 0.3f
+    }
+
+    /** ≈ кодирование + путь в одну сторону + декодирование + полкадра экрана (60 Гц). */
+    fun text(dec: Float, fps: Int): String {
+        val net = rtt / 2
+        val total = enc + net + dec + 8
+        return L.f("Задержка ≈ {} мс  ·  кодирование {} · сеть {} · декодер {}  ·  {} к/с",
+            total.toInt(), enc.toInt(), net.toInt(), dec.toInt(), fps)
+    }
+}

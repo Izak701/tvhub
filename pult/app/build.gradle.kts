@@ -25,8 +25,8 @@ android {
         applicationId = "com.example.pult"
         minSdk = 24
         targetSdk = 34
-        versionCode = 43
-        versionName = "3.21"
+        versionCode = 44
+        versionName = "3.22"
     }
     signingConfigs {
         if (keyProps != null) create("main") {
@@ -39,6 +39,9 @@ android {
     buildTypes {
         release {
             signingConfig = if (keyProps != null) signingConfigs.getByName("main") else signingConfigs.getByName("debug")
+            // R8: меньше и быстрее запускается; классы из манифеста (службы, плитки, приёмники) Android сохраняет сам
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
     compileOptions {

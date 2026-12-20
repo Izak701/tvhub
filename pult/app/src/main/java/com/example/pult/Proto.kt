@@ -39,6 +39,7 @@ object P {
     const val AUDIO = 18       // PCM 48 кГц, стерео, 16 бит — звук игры с телефона на устройство
     const val P2P = 19         // json: телефон → ssid, pass своей группы Wi‑Fi Direct; устройство → ip в этой группе ("" — не вышло)
 
+    const val STAT = 23        // json {"enc": мс} — телефон сообщает, сколько кодирует кадр (для замера задержки)
     const val LOG = 22         // utf8: строка журнала устройства → в журнал управляющего телефона
     const val PING = 20
     const val PONG = 21
