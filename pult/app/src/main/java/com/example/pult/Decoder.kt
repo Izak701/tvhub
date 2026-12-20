@@ -8,7 +8,17 @@ import kotlin.concurrent.thread
 
 /** Показ H.264 на поверхности с минимальной задержкой. */
 class VideoDecoder(private val surface: Surface, private val w: Int, private val h: Int) {
+    companion object {
+        /** Особые ключи чипа уже однажды подвесили декодер — больше их не ставим (до перезапуска Пульта). */
+        @Volatile
+        var vendorOff = false
+    }
+
     private var codec: MediaCodec? = null
+
+    /** Когда декодер последний раз выдал кадр (или запустился) — чтобы заметить, что он завис. */
+    @Volatile
+    private var lastOut = 0L
 
     @Volatile
     private var running = false
@@ -53,7 +63,7 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
                     f.setInteger(MediaFormat.KEY_PRIORITY, 0)
                 }
                 val cc = MediaCodec.createDecoderByType("video/avc")
-                if (fast) lowLatencyKeys(f, cc.name.lowercase())
+                if (fast && !vendorOff) lowLatencyKeys(f, cc.name.lowercase())
                 try {
                     cc.configure(f, surface, null, 0)
                     cc.start()
@@ -68,6 +78,7 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
             }
             val c: MediaCodec = found ?: throw (last ?: IllegalStateException("decoder"))
             codec = c
+            lastOut = System.currentTimeMillis()
             running = true
             thread(isDaemon = true) {
                 val info = MediaCodec.BufferInfo()
@@ -76,6 +87,7 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
                         val i = c.dequeueOutputBuffer(info, 10_000)
                         if (i >= 0) {
                             c.releaseOutputBuffer(i, true)
+                            lastOut = System.currentTimeMillis()
                             val ms = (System.nanoTime() / 1000 - info.presentationTimeUs) / 1000f
                             if (ms in 0f..1000f) decMs = if (decMs == 0f) ms else decMs * 0.9f + ms * 0.1f
                             if (shown++ == 0) Dbg.log("декодер: показан первый кадр")
@@ -118,6 +130,7 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
         if (!gotKey) {
             if (!key) return
             gotKey = true
+            lastOut = System.currentTimeMillis() // отсчёт зависания — с первого принятого ключевого кадра
         }
         try {
             val i = c.dequeueInputBuffer(4_000)
@@ -132,6 +145,13 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
             b.put(data)
             c.queueInputBuffer(i, 0, data.size, System.nanoTime() / 1000, 0)
             lastFeed = System.currentTimeMillis()
+            // кадры идут, а декодер 1,5 с ничего не показывает — завис: перезапускаем без особых ключей чипа
+            if (lastFeed - lastOut > 1500) {
+                Dbg.log("декодер завис (кадры идут, показа нет 1,5 с) — перезапускаю без особых ключей чипа")
+                vendorOff = true
+                restart()
+                return
+            }
             if (fed++ == 0) Dbg.log("декодер: получен первый кадр (${data.size} байт)")
         } catch (e: Throwable) {
             if (error.isEmpty()) {
@@ -139,6 +159,14 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
                 Dbg.log(error)
             }
         }
+    }
+
+    private fun restart() {
+        stop()
+        error = ""
+        gotKey = false
+        start()
+        onNeedKey?.invoke()
     }
 
     fun stop() {

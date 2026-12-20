@@ -91,7 +91,6 @@ class Capture(private val ctx: Context, private val proj: MediaProjection) {
     private var lastW = 0
     private var lastH = 0
     private var lastSink: ((ByteArray, Boolean) -> Unit)? = null
-    private var lastRefresh = false
 
     /** Сколько мс кадр проводит в кодировщике (от снимка экрана до готового кадра), сглаженно. */
     @Volatile
@@ -108,13 +107,12 @@ class Capture(private val ctx: Context, private val proj: MediaProjection) {
         if ((lastW > lastH) == land) return
         val nw = lastH
         val nh = lastW
-        if (startEncode(nw, nh, lastFps, lastKbps, sink, lastRefresh)) onResize?.invoke(nw, nh)
+        if (startEncode(nw, nh, lastFps, lastKbps, sink)) onResize?.invoke(nw, nh)
     }
 
-    /** refresh — игра: обновлять кадр по частям вместо большого ключевого кадра раз в секунду (если кодировщик умеет). */
-    fun startEncode(w: Int, h: Int, fps: Int, kbps: Int, sink: (ByteArray, Boolean) -> Unit, refresh: Boolean = false): Boolean {
+    fun startEncode(w: Int, h: Int, fps: Int, kbps: Int, sink: (ByteArray, Boolean) -> Unit): Boolean {
         stopEncode()
-        lastW = w; lastH = h; lastFps = fps; lastKbps = kbps; lastSink = sink; lastRefresh = refresh
+        lastW = w; lastH = h; lastFps = fps; lastKbps = kbps; lastSink = sink
         val surf = persistent ?: return false
         try {
             var cTmp: MediaCodec? = null
@@ -122,16 +120,13 @@ class Capture(private val ctx: Context, private val proj: MediaProjection) {
             for (level in 0..2) {
                 try {
                     val cc = MediaCodec.createEncoderByType("video/avc")
-                    val parts = level == 0 && refresh && try {
-                        cc.codecInfo.getCapabilitiesForType("video/avc").isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_IntraRefresh)
-                    } catch (e: Throwable) { false }
                     val f = MediaFormat.createVideoFormat("video/avc", w, h)
                     f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     f.setInteger(MediaFormat.KEY_BIT_RATE, kbps * 1000)
                     f.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                    // по частям: весь кадр обновляется за 1 с маленькими кусками, большой ключевой кадр — лишь раз в 10 с (и по запросу)
-                    f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, if (parts) 10 else 1)
-                    if (parts) f.setInteger(MediaFormat.KEY_INTRA_REFRESH_PERIOD, fps)
+                    // ключевой кадр каждую секунду: потерянный кадр в игре восстанавливается быстро.
+                    // (обновление по частям, 3.22, давало зависания на 3–4 с — убрано)
+                    f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                     if (level < 2) f.setInteger(MediaFormat.KEY_BITRATE_MODE, if (level == 0) MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR else MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                     f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 150_000L)
                     if (level == 0) {
@@ -147,7 +142,7 @@ class Capture(private val ctx: Context, private val proj: MediaProjection) {
                         throw e
                     }
                     cTmp = cc
-                    Dbg.log("кодировщик: ${cc.name}, настройка уровня ${level} принята (${w}x${h}, ${fps} fps, ${kbps} кбит/с)" + if (parts) ", обновление по частям" else "")
+                    Dbg.log("кодировщик: ${cc.name}, настройка уровня ${level} принята (${w}x${h}, ${fps} fps, ${kbps} кбит/с)")
                     break
                 } catch (e: Throwable) {
                     err = e.toString()

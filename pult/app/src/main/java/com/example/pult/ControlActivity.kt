@@ -1151,7 +1151,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", up.w).put("h", up.h).put("stats", stats).toString())
         // в игре держим в очереди не больше 2 кадров: лучше пропустить кадр, чем отстать
         val st = Streamer(pl, P.PUSH, cap, if (game) 2 else 6)
-        pushOn = cap.startEncode(up.w, up.h, up.fps, up.kbps, st::sink, game)
+        pushOn = cap.startEncode(up.w, up.h, up.fps, up.kbps, st::sink)
         if (pushOn) {
             gameOn = game
             cap.onResize = { nw, nh -> try { pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", nw).put("h", nh).put("stats", stats).toString()) } catch (e: Throwable) {} }
