@@ -334,7 +334,11 @@ class ServerService : Service() {
             }
             P.PING -> link.send(P.PONG, p)
             P.PONG -> if (link === Lat.link) Lat.pong(p)
-            P.STAT -> if (link === pushFrom) Lat.enc = try { JSONObject(String(p, Charsets.UTF_8)).optDouble("enc", 0.0).toFloat() } catch (e: Throwable) { 0f }
+            P.STAT -> if (link === pushFrom) try {
+                val o = JSONObject(String(p, Charsets.UTF_8))
+                Lat.enc = o.optDouble("enc", 0.0).toFloat()
+                Lat.kbps = o.optInt("kbps", 0)
+            } catch (e: Throwable) {}
             P.BYE -> link.close()
         }
     }

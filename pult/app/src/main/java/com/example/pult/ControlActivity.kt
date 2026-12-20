@@ -290,6 +290,13 @@ class ControlActivity : Activity(), PadView.PadSink {
     private var pushLink: Link? = null
     private var p2pWait: ((String) -> Unit)? = null
     private var lastGamePlan: Plan? = null
+
+    // подстройка битрейта под сеть: очередь растёт (ответ дольше 120 мс) — снижаем, сеть свободна — возвращаем
+    private var rateMax = 0
+    @Volatile
+    private var rateNow = 0
+    private var rateGood = 0
+    private var rateCut = 0L
     @Volatile
     private var sidePong = 0L
     private var full = false
@@ -1153,6 +1160,12 @@ class ControlActivity : Activity(), PadView.PadSink {
         val st = Streamer(pl, P.PUSH, cap, if (game) 2 else 6)
         pushOn = cap.startEncode(up.w, up.h, up.fps, up.kbps, st::sink)
         if (pushOn) {
+            // маленький буфер отправки: иначе в нём молча копятся секунды видео, если Wi‑Fi не успевает
+            try { pl.sock.sendBufferSize = 64 * 1024 } catch (e: Throwable) {}
+            rateMax = up.kbps
+            rateNow = up.kbps
+            rateGood = 0
+            rateLoop(pl)
             gameOn = game
             cap.onResize = { nw, nh -> try { pl.send(P.PUSH_REQ, JSONObject().put("on", true).put("w", nw).put("h", nh).put("stats", stats).toString()) } catch (e: Throwable) {} }
             if (stats) statLoop(pl)
@@ -1191,12 +1204,42 @@ class ControlActivity : Activity(), PadView.PadSink {
         }
     }
 
+    private fun rateLoop(pl: Link) {
+        ui.postDelayed({
+            if (!pushOn || pushLink !== pl || !pl.alive) return@postDelayed
+            pl.send(P.PING, ByteBuffer.allocate(8).putLong(System.nanoTime()).array())
+            rateLoop(pl)
+        }, 500)
+    }
+
+    /** Ответ на пинг по каналу видео: столько кадр стоит в очереди до устройства и обратно. */
+    private fun ratePong(p: ByteArray) {
+        if (p.size < 8 || rateMax <= 0) return
+        val sent = ByteBuffer.wrap(p).long
+        val rtt = (System.nanoTime() - sent) / 1_000_000
+        val now = System.currentTimeMillis()
+        val min = (rateMax / 6).coerceAtLeast(1000)
+        if (rtt > 120 && now - rateCut > 1000 && rateNow > min) {
+            rateNow = (rateNow * 0.7).toInt().coerceAtLeast(min)
+            rateCut = now
+            rateGood = 0
+            Session.capture?.setBitrate(rateNow)
+            Dbg.log("сеть не успевает (ответ $rtt мс) — битрейт ${rateNow} кбит/с")
+        } else if (rtt < 50) {
+            if (++rateGood >= 6 && rateNow < rateMax) {
+                rateNow = (rateNow * 1.1).toInt().coerceAtMost(rateMax)
+                rateGood = 0
+                Session.capture?.setBitrate(rateNow)
+            }
+        } else rateGood = 0
+    }
+
     /** Замер задержки: раз в секунду сообщаем устройству, сколько кадр кодируется на телефоне. */
     private fun statLoop(pl: Link) {
         ui.postDelayed({
             if (!pushOn || pushLink !== pl || !pl.alive) return@postDelayed
             val enc = Session.capture?.encMs ?: 0f
-            pl.send(P.STAT, JSONObject().put("enc", enc.toDouble()).toString())
+            pl.send(P.STAT, JSONObject().put("enc", enc.toDouble()).put("kbps", rateNow).toString())
             statLoop(pl)
         }, 1000)
     }
@@ -1230,7 +1273,10 @@ class ControlActivity : Activity(), PadView.PadSink {
         } else {
             s.soTimeout = 0
             l.onMsg = { type, p ->
-                if (type == P.PONG) sidePong = System.currentTimeMillis()
+                if (type == P.PONG) {
+                    sidePong = System.currentTimeMillis()
+                    if (pushLink === l) ui.post { ratePong(p) }
+                }
                 else if (type == P.PING) l.send(P.PONG, p)
                 else if (type == P.KEYFRAME && pushOn) Session.capture?.requestKey()
             }
@@ -1281,6 +1327,7 @@ class ControlActivity : Activity(), PadView.PadSink {
                 ui.post { Ui.toast(this, msg) }
             }
             P.PONG -> {
+                if (pushLink === link) ui.post { ratePong(p) }
                 if (p.size >= 8) {
                     rtt = (System.nanoTime() - ByteBuffer.wrap(p).long) / 1_000_000
                     ui.post { if (!videoOn) status.text = L.f("Подключено: {} · {} мс", info.optString("name"), rtt) }
