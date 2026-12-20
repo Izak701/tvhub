@@ -27,6 +27,10 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
     @Volatile
     var error = ""
 
+    /** Сколько мс кадр проводит в декодере (от получения до показа), сглаженно. */
+    @Volatile
+    var decMs = 0f
+
     /** Кадр пришлось выбросить — дальше картинка будет с квадратами, пока не придёт ключевой кадр. */
     @Volatile
     var onNeedKey: (() -> Unit)? = null
@@ -49,6 +53,7 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
                     f.setInteger(MediaFormat.KEY_PRIORITY, 0)
                 }
                 val cc = MediaCodec.createDecoderByType("video/avc")
+                if (fast) lowLatencyKeys(f, cc.name.lowercase())
                 try {
                     cc.configure(f, surface, null, 0)
                     cc.start()
@@ -71,6 +76,8 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
                         val i = c.dequeueOutputBuffer(info, 10_000)
                         if (i >= 0) {
                             c.releaseOutputBuffer(i, true)
+                            val ms = (System.nanoTime() / 1000 - info.presentationTimeUs) / 1000f
+                            if (ms in 0f..1000f) decMs = if (decMs == 0f) ms else decMs * 0.9f + ms * 0.1f
                             if (shown++ == 0) Dbg.log("декодер: показан первый кадр")
                         }
                     } catch (e: Throwable) {
@@ -82,6 +89,26 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
             running = false
             error = L.f("Не удалось запустить декодер: {}", e)
             Dbg.log(error)
+        }
+    }
+
+    /**
+     * Свои ключи «низкой задержки» у разных чипов (как в Moonlight): стандартный KEY_LOW_LATENCY
+     * включает не каждый декодер, без них слабые ТВ-чипы держат у себя по несколько кадров.
+     * Незнакомые ключи декодер просто пропускает; если не примет — ниже есть запасная настройка.
+     */
+    private fun lowLatencyKeys(f: MediaFormat, name: String) {
+        fun p(vararg s: String) = s.any { name.startsWith(it) }
+        if (p("omx.mtk", "c2.mtk", "omx.amlogic", "c2.amlogic")) f.setInteger("vdec-lowlatency", 1)
+        if (p("omx.amlogic", "c2.amlogic")) f.setInteger("vendor.low-latency.enable", 1)
+        if (p("omx.qcom", "c2.qti")) {
+            f.setInteger("vendor.qti-ext-dec-picture-order.enable", 1)
+            f.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+        }
+        if (p("omx.exynos", "c2.exynos")) f.setInteger("vendor.rtc-ext-dec-low-latency.enable", 1)
+        if (p("omx.hisi", "c2.hisi")) {
+            f.setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req", 1)
+            f.setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-rdy", -1)
         }
     }
 
