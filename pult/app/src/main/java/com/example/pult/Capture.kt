@@ -229,6 +229,16 @@ class Capture(private val ctx: Context, private val proj: MediaProjection) {
         }
     }
 
+    /** Сменить битрейт на ходу, без перезапуска кодировщика. */
+    fun setBitrate(kbps: Int) {
+        try {
+            val b = Bundle()
+            b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, kbps * 1000)
+            codec?.setParameters(b)
+        } catch (e: Throwable) {
+        }
+    }
+
     fun requestKey() {
         try {
             val b = Bundle()

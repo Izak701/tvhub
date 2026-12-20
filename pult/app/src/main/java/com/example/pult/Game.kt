@@ -275,6 +275,9 @@ object Lat {
     var rtt = 0f
 
     @Volatile
+    var kbps = 0
+
+    @Volatile
     var link: Link? = null
 
     fun ping() {
@@ -291,7 +294,7 @@ object Lat {
     fun text(dec: Float, fps: Int): String {
         val net = rtt / 2
         val total = enc + net + dec + 8
-        return L.f("Задержка ≈ {} мс  ·  кодирование {} · сеть {} · декодер {}  ·  {} к/с",
-            total.toInt(), enc.toInt(), net.toInt(), dec.toInt(), fps)
+        return L.f("Задержка ≈ {} мс  ·  кодирование {} · сеть {} · декодер {}  ·  {} к/с · {} Мбит/с",
+            total.toInt(), enc.toInt(), net.toInt(), dec.toInt(), fps, String.format("%.1f", kbps / 1000f))
     }
 }
