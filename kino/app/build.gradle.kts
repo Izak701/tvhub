@@ -24,8 +24,8 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 170
-        versionName = "4.67"
+        versionCode = 171
+        versionName = "4.68"
         // адрес для «Сообщить об ошибке» — из секрета GitHub KINO_BUG_EMAIL (в коде репозитория его нет)
         buildConfigField("String", "BUG_EMAIL", "\"" + (System.getenv("KINO_BUG_EMAIL") ?: "").replace("\"", "") + "\"")
     }
@@ -81,6 +81,6 @@ dependencies {
     implementation("androidx.media:media:1.7.0") // MediaSession + уведомление-плеер
     // VLC: почти все форматы видео/аудио/субтитров и сетевые протоколы
     implementation("org.videolan.android:libvlc-all:3.7.6")
-    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1") // YouTube → наш плеер
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.2") // YouTube → наш плеер
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }
