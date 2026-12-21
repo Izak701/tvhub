@@ -162,23 +162,25 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
     }
 
     private fun restart() {
-        stop()
+        stop(wait = true) // та же поверхность: новый декодер подключится, только когда старый отпустит её
         error = ""
         gotKey = false
         start()
         onNeedKey?.invoke()
     }
 
-    fun stop() {
+    /**
+     * На слабых ТВ-чипах MediaCodec.stop() может висеть секундами — в главном потоке это «экран не отвечает».
+     * Поэтому по умолчанию гасим декодер в фоне; wait = true — дождаться (перезапуск на той же поверхности).
+     */
+    fun stop(wait: Boolean = false) {
         running = false
-        try {
-            codec?.stop()
-        } catch (e: Throwable) {
-        }
-        try {
-            codec?.release()
-        } catch (e: Throwable) {
-        }
+        val c = codec ?: return
         codec = null
+        val kill = Runnable {
+            try { c.stop() } catch (e: Throwable) {}
+            try { c.release() } catch (e: Throwable) {}
+        }
+        if (wait) kill.run() else Thread(kill, "decoder-stop").apply { isDaemon = true }.start()
     }
 }
