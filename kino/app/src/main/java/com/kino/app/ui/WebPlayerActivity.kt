@@ -680,6 +680,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     private var findTries = 0
     private var bootTries = 0
     private var siteToast: Toast? = null
+    private var reloadedFor: String? = null
 
     private val findPlayer = object : Runnable {
         override fun run() {
@@ -689,7 +690,8 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
                 if (r?.contains("ok") == true) {
                     pagePlayer = true; updatePlayButton()
                     com.kino.app.Trail.add("web", "найдено окно плеера, stay=$stayOnSite")
-                    if (stayOnSite) startSiteFull()   // пришли смотреть — включаем сразу
+                    // пришли смотреть — включаем сами; сайту нужно время: сначала он может пересоздать окно плеера
+                    if (stayOnSite) web.postDelayed({ if (stayOnSite && pagePlayer && !siteFull && !isFinishing) startSiteFull() }, 3000)
                     else if (lastTouch == pageTouch) findViewById<View>(R.id.wPlay).let { it.requestFocus() || it.requestFocusFromTouch() }   // ничего ещё не нажимали
                 } else if (++findTries < 8) web.postDelayed(this, 1500)
             }
@@ -719,12 +721,23 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     private val siteBoot = object : Runnable {
         override fun run() {
             if (!siteFull || isFinishing || siteEverPlayed) return
+            // ни потока, ни видео — окно плеера не загрузилось: один раз обновляем страницу
+            if (bootTries == 4 && siteStream == null && !sitePlaying && reloadedFor != web.url) {
+                reloadedFor = web.url
+                com.kino.app.Trail.add("web", "плеер сайта пуст — обновляю страницу")
+                stayOnSite = true   // после обновления включится само
+                web.reload(); return
+            }
             if (bootTries++ >= 6) {
                 com.kino.app.Trail.add("web", "плеер сайта не запустился после нажатий")
                 Toast.makeText(this@WebPlayerActivity, "Видео не запускается само. ОК — нажать ещё раз, ↑ — вернуться на страницу", Toast.LENGTH_LONG).show()
                 return
             }
-            tapCenter()
+            // сайт мог пересоздать окно плеера — тогда растягиваем новое и нажимаем уже в нём
+            web.evaluateJavascript(PLAYER_JS.replace("__ACT__", "on")) { r ->
+                if (siteFull && !isFinishing && !siteEverPlayed && r?.contains("ok") == true)
+                    web.postDelayed({ if (siteFull && !siteEverPlayed && !sitePlaying) tapCenter() }, 300)
+            }
             web.postDelayed(this, 5000)
         }
     }
@@ -1309,6 +1322,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
  var K='__kinoFull';
  function back(){(window[K]||[]).forEach(function(x){if(x[1]===null)x[0].removeAttribute('style');else x[0].setAttribute('style',x[1])});window[K]=null}
  if(act==='off'){back();return 'ok'}
+ var had=window[K]; if(act==='on'&&had&&had.length&&had[had.length-1][0].isConnected)return 'ok';
  var best=null,area=0;
  Array.prototype.forEach.call(document.querySelectorAll('iframe,video'),function(p){
   var r=p.getBoundingClientRect(),a=r.width*r.height,s=(p.src||p.getAttribute('data-src')||'')+' '+(p.allowFullscreen?'fs':'')+' '+(p.getAttribute('allow')||'');
