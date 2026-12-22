@@ -13,7 +13,9 @@ last() { grep -o "/v/ep[0-9]*.mp4?tok=[^ ]* VLC" $OUT/mock.log | tail -1 | grep 
 want() { local n="$(top)" v="$(last)"; if [ "$v" = "ep$1" ] && echo "$n" | grep -q "ерия $1 "; then echo "OK $2: $v, «$n»"; else echo "FAIL $2: ждали $1, играет $v, подписано «$n»"; fi | tee -a $LOG; }
 adb shell am force-stop $PKG
 adb shell "am start -n $PKG/.ui.WebPlayerActivity --es url http://10.0.2.2:8000/range.html" >/dev/null; sleep 8
-tapt "Серия 3"; sleep 5; adb exec-out screencap -p > $OUT/45_ep_ask.png; tapt "Открыть"; sleep 14; want 3 "открыли с сайта"
+# кнопки внутри страницы uiautomator видит не всегда — нажимаем по месту (доля экрана)
+read W H <<< "$(adb exec-out screencap -p | python3 -c "import sys,struct; d=sys.stdin.buffer.read(24); print(*struct.unpack('>II',d[16:24]))")"
+adb shell input tap $((W*323/960)) $((H*528/675)); sleep 5; adb exec-out screencap -p > $OUT/45_ep_ask.png; tapt "Открыть"; sleep 14; want 3 "открыли с сайта"
 adb exec-out screencap -p > $OUT/46_ep_open.png
 adb shell input keyevent KEYCODE_MEDIA_NEXT; sleep 22; want 4 "следующая"
 adb shell input keyevent KEYCODE_MEDIA_NEXT; sleep 22; want 5 "ещё следующая"
