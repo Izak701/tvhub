@@ -19,6 +19,11 @@ object SiteOnly {
 
     fun known(c: Context, url: String?): Boolean {
         if (url == null || !url.startsWith("http") || !url.lowercase().contains(".m3u8")) return false
+        return knownHost(c, url)
+    }
+
+    /** Адрес того же сервиса (страница его плеера или поток). */
+    fun knownHost(c: Context, url: String): Boolean {
         return System.currentTimeMillis() - prefs(c).getLong(key(url), 0L) < TTL
     }
 
