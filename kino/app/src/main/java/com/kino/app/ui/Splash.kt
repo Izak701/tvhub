@@ -102,7 +102,8 @@ class SplashActivity : Activity() {
         t.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, hh: Int) = start(Surface(st))
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, hh: Int) = fit()
-            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { release(); return true }
+            // картинку отпускаем сами — после того, как плеер закрылся в фоне (иначе он пишет в уже удалённую)
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { release { st.release() }; return false }
             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
         }
         h.postDelayed({ finishSplash() }, 60_000) // страховка
@@ -115,7 +116,7 @@ class SplashActivity : Activity() {
                 setSurface(s)
                 setDataSource(f.absolutePath)
                 setOnVideoSizeChangedListener { _, w, hh -> vw = w; vh = hh; fit() }
-                setOnPreparedListener { it.start() }
+                setOnPreparedListener { if (!done) runCatching { it.start() } }
                 setOnCompletionListener { finishSplash() }
                 setOnErrorListener { _, _, _ -> finishSplash(); true }
                 prepareAsync()
@@ -154,14 +155,24 @@ class SplashActivity : Activity() {
         if (done) return
         done = true
         h.removeCallbacksAndMessages(null)
-        runCatching { mp?.pause() }
+        release()
         finish()
         overridePendingTransition(0, android.R.anim.fade_out)
     }
 
-    private fun release() {
-        runCatching { mp?.release() }
-        mp = null
+    /**
+     * Закрыть плеер в фоне: на слабых проекторах (HA109) pause()/release() ждут декодер по несколько секунд —
+     * на главном потоке экран зависал при пропуске заставки.
+     */
+    private fun release(then: () -> Unit = {}) {
+        val m = mp; mp = null
+        m?.setOnPreparedListener(null); m?.setOnCompletionListener(null); m?.setOnErrorListener(null); m?.setOnVideoSizeChangedListener(null)
+        closer.execute { if (m != null) runCatching { m.setVolume(0f, 0f); m.release() }; runCatching(then) }
+    }
+
+    private companion object {
+        /** Одна очередь: сначала закрывается плеер, потом — его картинка. */
+        val closer: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "splash-close").apply { isDaemon = true } }
     }
 
     override fun onDestroy() {
