@@ -2672,6 +2672,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (shorts) { ShortsActivity.open(ctx, uris, names, index); return }
             // телефон: ролики YouTube — экран просмотра как в YouTube (видео сверху, лента под ним)
             if (YtWatchActivity.wants(ctx, uris, index)) { YtWatchActivity.open(ctx, uris, names, index, startAt, referer, titleId, sourceId, listTitle); return }
+            // поток читает только плеер сайта — сразу страница серии, с того же места
+            if (referer.startsWith("http") && com.kino.app.player.SiteOnly.known(ctx, uris.getOrNull(index))) {
+                ctx.startActivity(Intent(ctx, WebPlayerActivity::class.java)
+                    .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    .putExtra("url", referer).putExtra("stay", true).putExtra("startAt", startAt))
+                return
+            }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
                 .putExtra("shorts", shorts)
                 .apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }

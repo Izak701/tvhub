@@ -76,6 +76,7 @@ object LinkResolver {
 
     fun hls(url: String, referer: String): List<PlaybackService.Quality> {
         val text = Fetcher.get(url, referer)
+        if (SiteOnly.isEncrypted(text)) throw SiteOnly.Encrypted()
         // сайт отдал уже одно качество (…/720.mp4:hls:manifest.m3u8, …/hls/720/index.m3u8) — ищем соседние 360/480/1080…
         if (!text.contains("#EXT-X-STREAM-INF")) return runCatching { siblings(url, referer) }.getOrDefault(emptyList())
         val base = URL(url)
@@ -199,7 +200,7 @@ object LinkResolver {
 
     /** master → варианты; иначе один поток (страница → поток). */
     private fun hlsOrSingle(u: String, ref: String): List<PlaybackService.Quality> =
-        runCatching { hls(u, ref) }.getOrDefault(emptyList()).ifEmpty { listOf(PlaybackService.Quality("Видео", u)) }
+        runCatching { hls(u, ref) }.onFailure { if (it is SiteOnly.Encrypted) throw it }.getOrDefault(emptyList()).ifEmpty { listOf(PlaybackService.Quality("Видео", u)) }
 
     private fun height(label: String): Int {
         Regex("(\\d{3,4})\\s*p", RegexOption.IGNORE_CASE).find(label)?.let { return it.groupValues[1].toInt() }
