@@ -30,11 +30,15 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- «Спектр»: раздача микрофона по Wi‑Fi в фоне -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
         <package android:name="com.example.pult" />
         <package android:name="com.example.peredacha" />
-        <package android:name="com.example.spectrum" />
         <provider android:authorities="com.kino.app.cloud" />
         <package android:name="com.kino.app" />
         <provider android:authorities="com.kino.app.recent" />
@@ -90,6 +94,30 @@
             android:exported="false"
             android:taskAffinity="com.example.tvlauncher.saver"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
+        <!-- «Спектр»: визуализатор на весь экран и заставка (раньше — отдельное приложение) -->
+        <activity
+            android:name=".spectrum.SpectrumActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
+            android:exported="false"
+            android:label="Спектр"
+            android:launchMode="singleTask"
+            android:screenOrientation="fullUser"
+            android:taskAffinity="com.example.tvlauncher.spectrum"
+            android:theme="@style/Theme.Spectrum" />
+        <activity
+            android:name=".spectrum.SaverActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity="com.example.tvlauncher.saver"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+        <service
+            android:name=".spectrum.MicShareService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <activity
             android:name=".VideoBgActivity"

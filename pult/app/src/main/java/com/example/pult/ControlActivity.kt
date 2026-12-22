@@ -1124,7 +1124,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         val p = getSharedPreferences("pult", MODE_PRIVATE)
         val plan = gamePlan(p.getInt("game_q", 0))
         lastGamePlan = plan
-        if (p.getInt("game_net", 0) == 0 && android.os.Build.VERSION.SDK_INT >= 29) {
+        if (p.getInt("game_net", 0) == 0 && android.os.Build.VERSION.SDK_INT >= 29 && info.optString("ip") != Wire.HOST) {
             Ui.toast(this, L.t("Соединяюсь с устройством напрямую (Wi‑Fi Direct)…"))
             openDirect { l ->
                 if (isFinishing || !link.alive) { l?.close(); return@openDirect }

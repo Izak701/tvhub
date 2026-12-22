@@ -183,6 +183,14 @@ object Sync {
                     val play = req.optJSONObject("play")
                     if (play != null) main.post { receivePlay(play, req.optString("from")) }
                 }
+                "report" -> {
+                    val ok = onMain {
+                        val a = top?.get()?.takeIf { !it.isFinishing }
+                        if (a != null) com.kino.app.Trail.received(a, req.optString("from"), req.optString("text"))
+                        a != null
+                    }
+                    reply(JSONObject().put("ok", ok), true)
+                }
                 "together" -> {
                     reply(JSONObject().put("ok", true), true)
                     val play = req.optJSONObject("play")
@@ -484,6 +492,12 @@ object Sync {
         }.apply { isDaemon = true }.start()
     }
 
+    /** Отчёт разработчика — на другое своё устройство (сопряжённое). Не из главного потока. */
+    fun sendReport(d: Device, text: String) {
+        val r = call(d, JSONObject().put("op", "report").put("from", name()).put("text", text))
+        if (!r.optBoolean("ok")) error("«${d.name}»: откройте Kino на экране и обновите его до этой же версии")
+    }
+
     /** Передать воспроизведение. Вызывать не из главного потока. */
     fun handoff(d: Device, uris: List<String>, names: List<String>, index: Int, referer: String,
                 titleId: String?, sourceId: String?, posMs: Long, stream: String? = null) {
@@ -506,6 +520,7 @@ object Sync {
             .put("index", index).put("referer", referer).put("pos", posMs)
         titleId?.let { play.put("titleId", it) }
         sourceId?.let { play.put("sourceId", it) }
+        com.kino.app.Trail.add("передача", "на «${d.name}»: " + com.kino.app.Trail.link(sendUris.getOrNull(index)) + " · страница " + com.kino.app.Trail.link(page) + " · откуда " + com.kino.app.Trail.link(referer))
         val st = onMain { state() }
         call(d, JSONObject().put("op", "play").put("from", name()).put("state", st).put("play", play))
     }
@@ -646,6 +661,7 @@ object Sync {
         val pos = p.optLong("pos")
         p.optString("ua").takeIf { it.isNotBlank() }?.let { com.kino.app.ui.Play.currentUa = it }
         val page = p.optString("page")
+        com.kino.app.Trail.add("передача", "принято от «$from»: " + com.kino.app.Trail.link(uris[index]) + " · откуда " + com.kino.app.Trail.link(p.optString("referer")))
         if (page.isNotBlank()) Repo.touchRecent(uris[index], names.getOrNull(index) ?: uris[index], page)
         // Позицию кладём в прогресс — плеер сам продолжит с неё.
         Repo.progress.getOrPut(uris[index]) { Progress() }.apply {

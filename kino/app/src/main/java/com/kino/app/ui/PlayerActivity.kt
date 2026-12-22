@@ -2451,6 +2451,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     info(if (on) "⭐ В избранном — на главной" else "Убрано из избранного") })
             }
             add(MItem(R.drawable.ic_tv, "Продолжить на другом устройстве") { handoff() })
+            if (com.kino.app.Trail.allowed(this@PlayerActivity)) add(MItem(R.drawable.ic_code, "Отчёт за ${com.kino.app.Trail.KEEP_MIN} минут") { com.kino.app.Trail.open(this@PlayerActivity) })
             add(MItem(R.drawable.ic_people, if (com.kino.app.player.Together.role.isEmpty()) "Смотреть вместе…" else "Выйти из совместного просмотра") { togetherMenu() })
             if (s.streamUrl()?.startsWith("http") == true) add(MItem(R.drawable.ic_download, "Скачать") { download() })
             // видео как обои: телефон — живые обои, ТВ — видеофон лаунчера

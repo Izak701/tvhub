@@ -1,14 +1,13 @@
 # Сборка всех приложений и выпуск обновления (GitHub Actions, бесплатно для публичного репозитория).
 #
-# При каждой загрузке кода в main — проверочная сборка всех 5 приложений (ошибки видны во вкладке Actions).
+# При каждой загрузке кода в main — проверочная сборка всех 4 приложений (ошибки видны во вкладке Actions).
 # Выпуск: сам после каждого слияния в main; вручную — Actions → «Build & release» → Run workflow → галочка «release».
-#   Собирает APK, подписывает ключом из Secrets, создаёт релиз (Launcher.apk, Kino.apk, Pult.apk, Peredacha.apk,
-#   Spectrum.apk) и обновляет updates.json: версии и контрольные суммы sha256 — приложения увидят обновление сами.
+#   Собирает APK, подписывает ключом из Secrets, создаёт релиз (Launcher.apk, Kino.apk, Pult.apk, Peredacha.apk) и обновляет updates.json: версии и контрольные суммы sha256 — приложения увидят обновление сами.
 #
 # Секреты (Settings → Secrets and variables → Actions → New repository secret):
 #   KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD — ключ, которым подписаны установленные приложения.
 #   Если у какого-то приложения свой ключ: KEYSTORE_KINO_BASE64, KEYSTORE_KINO_PASSWORD, KEY_KINO_ALIAS, KEY_KINO_PASSWORD
-#   (вместо KINO — LAUNCHER, PULT, PEREDACHA, SPECTRUM). Без ключа сборка проверяется, но выпуск не делается.
+#   (вместо KINO — LAUNCHER, PULT, PEREDACHA). Без ключа сборка проверяется, но выпуск не делается.
 name: Build & release
 
 on:
@@ -44,7 +43,6 @@ jobs:
           - { dir: kino,      key: KINO,      apk: Kino.apk }
           - { dir: pult,      key: PULT,      apk: Pult.apk }
           - { dir: peredacha, key: PEREDACHA, apk: Peredacha.apk }
-          - { dir: spectrum,  key: SPECTRUM,  apk: Spectrum.apk }
     steps:
       - uses: actions/checkout@v5
 
@@ -144,7 +142,7 @@ jobs:
           python3 - <<'PY'
           import json, hashlib, os, glob, sys
           pkgs = {"Launcher.apk": "com.example.tvlauncher", "Kino.apk": "com.kino.app", "Pult.apk": "com.example.pult",
-                  "Peredacha.apk": "com.example.peredacha", "Spectrum.apk": "com.example.spectrum"}
+                  "Peredacha.apk": "com.example.peredacha"}
           old = {a["pkg"]: a for a in json.load(open("updates.json"))["apps"]} if os.path.exists("updates.json") else {}
           apps, bad = [], []
           for meta in sorted(glob.glob("art/*.apk.json")):
@@ -165,7 +163,7 @@ jobs:
               apps.append(e)
           missing = [k for k in pkgs if not os.path.exists("art/" + k)]
           if missing:
-              print("::error::Не собраны: " + ", ".join(missing) + " — в новом релизе должны быть все 5 APK (ссылки latest/download)"); sys.exit(1)
+              print("::error::Не собраны: " + ", ".join(missing) + " — в новом релизе должны быть все 4 APK (ссылки latest/download)"); sys.exit(1)
           if bad:
               print("::error::Нет ключа подписи для: " + ", ".join(bad) + " — выпуск отменён (иначе обновление не встанет поверх)"); sys.exit(1)
           open("updates.json", "w", encoding="utf-8").write('{"apps":[\n' + ",\n".join(" " + json.dumps(a, ensure_ascii=False, separators=(",", ":")) for a in apps) + "\n]}\n")

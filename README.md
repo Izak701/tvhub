@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/Izak701/tvhub/releases/latest"><img src="https://img.shields.io/github/v/release/Izak701/tvhub?label=релиз&style=flat-square" alt="Последний релиз"></a>
   <a href="https://github.com/Izak701/tvhub/releases/latest"><img src="https://img.shields.io/github/downloads/Izak701/tvhub/total?label=скачиваний&style=flat-square" alt="Скачивания"></a>
-  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+ (Kino и Спектр — с 5.0)">
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+ (Kino — с 5.0)">
   <img src="https://img.shields.io/badge/Kotlin-100%25-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin">
 </p>
 
@@ -21,11 +21,10 @@
 
 | | Приложение | Версия | Для чего | Скачать |
 |:-:|---|:-:|---|:-:|
-| <img src="docs/img/launcher.png" width="56"> | **Лаунчер**<br><sub>`com.example.tvlauncher`</sub> | 14.38 | Главный экран в стиле Android TV: строки приложений, обои, IPTV, заставки, кнопки пульта под себя, голосовой поиск, детский замок | [Launcher.apk](https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk) |
-| <img src="docs/img/kino.png" width="56"> | **Kino**<br><sub>`com.kino.app`</sub> | 4.68 | Плеер почти любых форматов и каталог фильмов для телефона и ТВ: свой YouTube без рекламы, браузер без рекламы, серии, субтитры, озвучка, загрузки, синхронизация | [Kino.apk](https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk)<br><sub>[телефон](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm64.apk) · [ТВ‑приставка](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm32.apk)</sub> |
-| <img src="docs/img/pult.png" width="56"> | **Пульт**<br><sub>`com.example.pult`</sub> | 3.25 | Телефон как пульт: трекпад, клавиатура, голосовые команды, «открыть скопированное» на ТВ, показ экрана в обе стороны, управление компьютером | [Pult.apk](https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk) |
+| <img src="docs/img/launcher.png" width="56"> | **Лаунчер**<br><sub>`com.example.tvlauncher`</sub> | 14.39 | Главный экран в стиле Android TV: строки приложений, обои, IPTV, заставки, кнопки пульта под себя, голосовой поиск, детский замок | [Launcher.apk](https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk) |
+| <img src="docs/img/kino.png" width="56"> | **Kino**<br><sub>`com.kino.app`</sub> | 4.69 | Плеер почти любых форматов и каталог фильмов для телефона и ТВ: свой YouTube без рекламы, браузер без рекламы, серии, субтитры, озвучка, загрузки, синхронизация | [Kino.apk](https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk)<br><sub>[телефон](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm64.apk) · [ТВ‑приставка](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm32.apk)</sub> |
+| <img src="docs/img/pult.png" width="56"> | **Пульт**<br><sub>`com.example.pult`</sub> | 3.26 | Телефон как пульт: трекпад, клавиатура, голосовые команды, «открыть скопированное» на ТВ, показ экрана в обе стороны, управление компьютером | [Pult.apk](https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk) |
 | <img src="docs/img/peredacha.png" width="56"> | **Передача**<br><sub>`com.example.peredacha`</sub> | 3.12 | Файлы, текст и ссылки между устройствами по Wi‑Fi и Bluetooth, даже без роутера; докачка после обрыва | [Peredacha.apk](https://github.com/Izak701/tvhub/releases/latest/download/Peredacha.apk) |
-| <img src="docs/img/spectrum.png" width="56"> | **Спектр**<br><sub>`com.example.spectrum`</sub> | 1.11 | Визуализатор звука: 8 эффектов, свои стили, заставка для лаунчера, управление светодиодной лентой ESP32 | [Spectrum.apk](https://github.com/Izak701/tvhub/releases/latest/download/Spectrum.apk) |
 
 ## Скриншоты
 
@@ -45,7 +44,7 @@
     <td width="25%"><img src="docs/screens/kino-phone.jpg" alt="Kino на телефоне"><br><sub>Kino на телефоне</sub></td>
     <td width="25%"><img src="docs/screens/pult.jpg" alt="Пульт"><br><sub>Пульт: трекпад и кнопки</sub></td>
     <td width="25%"><img src="docs/screens/peredacha.jpg" alt="Передача"><br><sub>Передача</sub></td>
-    <td width="25%"><img src="docs/screens/spectrum.jpg" alt="Спектр"><br><sub>Спектр</sub></td>
+    <td width="25%"><img src="docs/screens/spectrum.jpg" alt="Спектр"><br><sub>Спектр (в Лаунчере)</sub></td>
   </tr>
 </table>
 
@@ -74,6 +73,7 @@
 - Строка «Продолжить в Kino»: недосмотренные фильмы и серии запускаются с того же места
 - Обои (свои картинки с выбором ракурса), акцентный цвет, анимации, спектрометр
 - Встроенный IPTV‑плеер, режим телевизора при включении
+- Кнопки «Сон» (экран выключен, устройство работает) и «Выключить»
 - Заставки: чёрный экран, выключение экрана, «Спектр» поверх приложений, «Часы и погода» (open‑meteo, без ключа)
 - Детский замок: выбранные приложения открываются только по PIN
 - Кнопки Bluetooth‑пульта под себя: короткое и долгое нажатие на любое действие или приложение
@@ -107,6 +107,7 @@
 
 - Трекпад, клавиатура, кнопки пульта, голосовой ввод: говорите в телефон, текст печатается на ТВ
 - Показ экрана в обе стороны: телефон ↔ Android TV ↔ компьютер
+- По USB‑кабелю: телефон в USB‑порт приставки, проектора или ТВ — без Wi‑Fi
 - Микрофон телефона для проектора без своего микрофона
 - Кнопки в шторке телефона: «Микрофон» и «Мой экран»
 - Управление компьютером с Windows, Linux или macOS (`pult_pc.py`)
@@ -124,8 +125,9 @@
 </details>
 
 <details>
-<summary><b>Спектр</b></summary>
+<summary><b>Спектр (встроен в Лаунчер)</b></summary>
 
+- Настройка → «Спектр на весь экран»; отдельное приложение больше не выпускается
 - 8 эффектов (столбцы, зеркало, LED, волна, круг, осциллограф, частицы, спектрограмма), свои стили
 - Источник звука: микрофон, звук самого устройства или микрофон телефона по Wi‑Fi
 - Заставка для лаунчера поверх любых приложений
@@ -158,7 +160,7 @@ Bluetooth‑пульт с микрофоном работает сразу. В �
 
 | Режим | Откуда цвета | Порт |
 |---|---|---|
-| «От телефона» | Спектр на телефоне | UDP 47810 (`CM1`) |
+| «От телефона» | Спектр в Лаунчере | UDP 47810 (`CM1`) |
 | «Подсветка ТВ» | Плеер Kino: цвета по краям кадра | UDP 47811 (`AM1`) |
 
 Лента клеится по периметру телевизора, начиная с левого нижнего угла, по часовой стрелке. Если иначе, поправьте `AMBI_START` и `AMBI_REV` в прошивке. В Kino: Ещё → «Подсветка за ТВ» → IP ленты.
@@ -178,7 +180,7 @@ python3 pult_pc.py
 
 ```json
 {"apps":[
- {"pkg":"com.kino.app","code":171,"name":"4.68","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","sha256":"…","notes":"Что нового"}
+ {"pkg":"com.kino.app","code":172,"name":"4.69","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","sha256":"…","notes":"Что нового"}
 ]}
 ```
 
@@ -189,7 +191,7 @@ python3 pult_pc.py
 Всё в одном репозитории, каждое приложение — отдельный Gradle-проект:
 
 ```
-launcher/  kino/  pult/  peredacha/  spectrum/   приложения (собираются и в Code On The Go)
+launcher/  kino/  pult/  peredacha/   приложения (собираются и в Code On The Go)
 common/                                          общий код: облако, обновления, журнал ошибок
 tools/sync-common.sh                             раскладывает common/ по приложениям
 esp32/                                           прошивки: цветомузыка + Ambilight, колонка кинотеатра

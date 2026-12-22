@@ -1041,6 +1041,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
     private fun devSection(r: LinearLayout) {
         section(r, "Для разработчика", cDev)
         group(r).apply {
+            row(this, R.drawable.ic_history, cDev, "Отчёт за ${com.kino.app.Trail.KEEP_MIN} минут", "Что делал Kino: страницы, потоки, решения плеера, ошибки. Скопировать или отправить на телефон — после этого собранное стирается")
+                .view.setOnClickListener { com.kino.app.Trail.open(requireActivity()) }
             switchRow(this, R.drawable.ic_code, cDev, "Ошибки на экране", "Всплывают в момент, когда случились; нажмите — подробности, отправить в gist или поделиться",
                 prefs.getBoolean("dev_errors", true)) { prefs.edit().putBoolean("dev_errors", it).apply(); com.kino.app.DevErrors.refresh() }
             row(this, R.drawable.ic_history, cDev, "Пойманные ошибки", "За этот запуск: ${com.kino.app.DevErrors.list.size}")

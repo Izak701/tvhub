@@ -34,6 +34,10 @@ class ConnectActivity : Activity() {
         val pc = kind == "pc"
         val (sv, root) = Ui.page(this, if (pc) L.t("Управление компьютером") else L.t("Управление Android"),
             if (pc) L.t("Запустите pult_pc.py на компьютере") else L.t("На другом устройстве: Пульт → «Принять управление»"))
+        if (!pc) {
+            Ui.section(root, L.t("ПО КАБЕЛЮ"))
+            Ui.add(root, Ui.row(this, L.t("Подключить по USB-кабелю"), "→", L.t("Телефон — в USB-порт приставки, проектора или ТВ. На той стороне: Пульт → «Принять управление» → «Телефон по кабелю». Wi‑Fi не нужен.")) { connectWire(true) }, 6f)
+        }
         Ui.section(root, L.t("МОИ УСТРОЙСТВА"))
         savedBox = android.widget.LinearLayout(this)
         savedBox.orientation = android.widget.LinearLayout.VERTICAL
@@ -52,6 +56,50 @@ class ConnectActivity : Activity() {
         setContentView(sv)
         renderSaved()
         scan()
+        if (intent.action == android.hardware.usb.UsbManager.ACTION_USB_ACCESSORY_ATTACHED) connectWire(false)
+    }
+
+    // ---------- по кабелю ----------
+
+    private var wiring = false
+
+    /** Провод открыт — узнаём, что за устройство на том конце (у него мог сохраниться вход), и подключаемся как обычно. */
+    private fun connectWire(byButton: Boolean) {
+        if (wiring) return
+        wiring = true
+        status.text = L.t("Подключаюсь по кабелю…")
+        Wire.Phone.open(this) { ok ->
+            if (!ok) {
+                wiring = false
+                status.text = L.t("Кабель пока не подключён.")
+                if (byButton) Ui.confirm(this, L.t("Устройство на кабеле не найдено"),
+                    L.t("1. Соедините телефон кабелем с USB-портом приставки, проектора или ТВ (кабель должен передавать данные, а не только заряжать).\n2. На том устройстве откройте Пульт → «Принять управление» → «Телефон по кабелю».\n3. На телефоне согласитесь открыть Пульт.\n\nПереходник USB‑C → HDMI сюда не подходит: ему нужен видеовыход в порте телефона."),
+                    L.t("Понятно"), L.t("Закрыть"), {})
+                return@open
+            }
+            thread(isDaemon = true) {
+                var o: JSONObject? = null
+                for (i in 1..6) {
+                    o = runCatching {
+                        Socket().use { s ->
+                            s.connect(Wire.addr(Wire.HOST), 1000); s.soTimeout = 2500
+                            val l = Link(s)
+                            l.sendDirect(P.HELLO, JSONObject().put("probe", true).toString().toByteArray())
+                            JSONObject(String(l.readFrame().second, Charsets.UTF_8))
+                        }
+                    }.getOrNull()
+                    if (o != null) break
+                    Thread.sleep(700)
+                }
+                ui.post {
+                    wiring = false
+                    if (isFinishing) return@post
+                    val r = o
+                    if (r == null) status.text = L.t("Кабель есть, но устройство не отвечает. Откройте на нём Пульт → «Принять управление».")
+                    else tryConnect(Wire.HOST, r.optString("name"), r.optString("id"))
+                }
+            }
+        }
     }
 
     private fun devices(): org.json.JSONArray = try {
@@ -63,6 +111,8 @@ class ConnectActivity : Activity() {
     private fun saveDevice(id: String, name: String, ip: String, os: String) {
         val old = devices()
         val a = org.json.JSONArray()
+        // подключились по кабелю — адрес в Wi‑Fi не забываем
+        val ip = if (ip != Wire.HOST) ip else (0 until old.length()).map { old.getJSONObject(it) }.firstOrNull { it.optString("id") == id }?.optString("ip") ?: ip
         a.put(JSONObject().put("id", id).put("name", name).put("ip", ip).put("os", os))
         for (i in 0 until old.length()) {
             val o = old.getJSONObject(i)
@@ -109,7 +159,7 @@ class ConnectActivity : Activity() {
         thread(isDaemon = true) {
             val alive = try {
                 val s = Socket()
-                s.connect(InetSocketAddress(ip, P.PORT), 2500)
+                s.connect(Wire.addr(ip), 2500)
                 s.close()
                 true
             } catch (e: Throwable) {
@@ -230,7 +280,7 @@ class ConnectActivity : Activity() {
         thread(isDaemon = true) {
             try {
                 val s = Socket()
-                s.connect(InetSocketAddress(ip, P.PORT), 4000)
+                s.connect(Wire.addr(ip), 4000)
                 s.tcpNoDelay = true
                 s.soTimeout = 10_000
                 val l = Link(s)
@@ -263,8 +313,9 @@ class ConnectActivity : Activity() {
                 val sw = o.optInt("w", target.screenW)
                 val sh = o.optInt("h", target.screenH)
                 val dm = resources.displayMetrics
-                val down = Planner.plan(target, me, sw, sh, me.linkMbps, prefs)
-                val up = Planner.plan(me, target, dm.widthPixels, dm.heightPixels, me.linkMbps, prefs)
+                val mbps = if (ip == Wire.HOST) 200 else me.linkMbps   // USB 2.0 за вычетом накладных расходов
+                val down = Planner.plan(target, me, sw, sh, mbps, prefs)
+                val up = Planner.plan(me, target, dm.widthPixels, dm.heightPixels, mbps, prefs)
                 val info = JSONObject().put("ip", ip).put("name", o.optString("name", ip)).put("os", o.optString("os", "android"))
                     .put("w", sw).put("h", sh).put("down", down.toJson()).put("up", up.toJson())
                 ui.post { agree(l, target, me, info, down, up) }

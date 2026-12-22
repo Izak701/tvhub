@@ -2,10 +2,10 @@
 # Прогон остальных приложений семейства: запуск, скриншот, «обезьянка» (случайные нажатия), сбор вылетов.
 OUT=e2e-out; mkdir -p $OUT
 shot() { sleep "${2:-0}"; adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
-for d in launcher pult peredacha spectrum; do
+for d in launcher pult peredacha; do
   APK=$(ls $d/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
   [ -z "$APK" ] && { echo "нет APK $d"; continue; }
-  PKG=$(case $d in launcher) echo com.example.tvlauncher;; pult) echo com.example.pult;; peredacha) echo com.example.peredacha;; spectrum) echo com.example.spectrum;; esac)
+  PKG=$(case $d in launcher) echo com.example.tvlauncher;; pult) echo com.example.pult;; peredacha) echo com.example.peredacha;; esac)
   echo "== $d ($PKG)"
   adb install -r -g "$APK" || { echo "не установился $d"; continue; }
   adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1

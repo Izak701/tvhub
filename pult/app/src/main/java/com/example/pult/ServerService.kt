@@ -104,6 +104,7 @@ class ServerService : Service() {
         } catch (e: Throwable) {
             Dbg.log("startForeground не удалось: ${e} (работаем без уведомления)")
         }
+        runCatching { Wire.Tv.start(this) }.onFailure { Dbg.log("USB: ${it}") }   // телефон на кабеле
         if (!running) {
             running = true
             thread(isDaemon = true) { serve() }

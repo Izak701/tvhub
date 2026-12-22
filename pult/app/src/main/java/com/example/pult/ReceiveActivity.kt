@@ -119,6 +119,14 @@ class ReceiveActivity : Activity() {
                 if (!p2p) requestPermissions(Direct.permissions(), 56)
             }, 8f)
         }
+        if (Wire.Tv.supported(this)) {
+            Ui.add(steps, Ui.row(this, if (Wire.Tv.ready) L.t("✓ Телефон по кабелю") else L.t("Телефон по кабелю"),
+                if (Wire.Tv.ready) L.t("готово") else L.t("нажмите"),
+                Wire.Tv.status.ifEmpty { L.t("Воткните телефон USB-кабелем в это устройство и нажмите. Картинка и управление пойдут по проводу, без Wi‑Fi.") }) {
+                Wire.Tv.connect(this)
+                refresh()
+            }, 8f)
+        }
         Ui.add(steps, Ui.row(this, L.t("Новый PIN-код"), L.t("обновить"),
             L.t("Все ранее подключённые телефоны потеряют доступ и должны будут ввести новый PIN.")) {
             ServerService.newPin(this)

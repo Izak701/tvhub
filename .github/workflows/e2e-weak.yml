@@ -29,7 +29,7 @@ jobs:
           grep -n "x86\|isEnable" kino/app/build.gradle.kts || true
           gradle -p kino :app:assembleDebug
           ls -la kino/app/build/outputs/apk/debug/
-          for d in launcher pult peredacha spectrum; do gradle -p $d :app:assembleDebug || echo "::warning::$d не собрался"; done
+          for d in launcher pult peredacha; do gradle -p $d :app:assembleDebug || echo "::warning::$d не собрался"; done
       - name: ffmpeg (видео для сайта-заглушки)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - name: KVM

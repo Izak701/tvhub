@@ -98,6 +98,41 @@ class LauncherAccessibilityService : AccessibilityService() {
         }, 450)
     }
 
+    /** Меню питания → «Выключить» (и подтверждение, если система спросит). done(false) — кнопка не нашлась. */
+    fun powerOff(done: (Boolean) -> Unit) {
+        if (!performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)) { done(false); return }
+        // меню питания — системное окно: чтобы его прочитать, на эти секунды просим доступ ко всем окнам
+        val old = serviceInfo?.flags ?: 0
+        fun flags(f: Int) = runCatching { serviceInfo = serviceInfo.apply { flags = f } }
+        flags(old or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS)
+        fun click(labels: List<String>): Boolean {
+            val roots = runCatching { windows.mapNotNull { it.root } }.getOrDefault(emptyList()).ifEmpty { listOfNotNull(rootInActiveWindow) }
+                .filter { it.packageName?.toString() != packageName }   // не нажать кнопку в своём окне
+            for (l in labels) for (r in roots) for (n in r.findAccessibilityNodeInfosByText(l).orEmpty()) {
+                // только точная надпись: «Выключить», а не «Выключить звук»
+                val same = l.equals(n.text?.toString()?.trim(), true) || l.equals(n.contentDescription?.toString()?.trim(), true)
+                if (!same) continue
+                var t: AccessibilityNodeInfo? = n
+                while (t != null && !t.isClickable) t = t.parent
+                if (t != null && t.isEnabled && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            }
+            return false
+        }
+        val off = listOf("Выключить", "Выключить питание", "Отключить питание", "Выключение", "Завершение работы", "Завершить работу",
+            "Выключить устройство", "Power off", "Shut down", "Turn off", "Power Off", "Вимкнути", "Өшіру", "Kapat", "Éteindre")
+        fun step(n: Int, clicked: Boolean) {
+            h.postDelayed({
+                when {
+                    !clicked && click(off) -> step(4, true)                       // дальше бывает вопрос «Выключить?»
+                    clicked && (click(off) || click(listOf("ОК", "OK", "Да", "Yes"))) -> { flags(old); done(true) }
+                    n > 1 -> step(n - 1, clicked)
+                    else -> { flags(old); done(clicked) }
+                }
+            }, 500)
+        }
+        step(8, false)
+    }
+
     /** По очереди открывает «О приложении» и нажимает «Остановить». Возвращает, сколько закрыто. */
     fun forceStopAll(pkgs: List<String>, done: (Int) -> Unit) {
         if (busy) return
@@ -190,7 +225,7 @@ class LauncherAccessibilityService : AccessibilityService() {
     /** Заставка на экране, а видео снова играет (кнопка гарнитуры, «Продолжить» с телефона) — убираем заставку. */
     private val wakeCheck = object : Runnable {
         override fun run() {
-            val onTop = fgPkg == SpectrumSaver.PKG || (fgPkg == packageName && fgCls.contains("Saver"))
+            val onTop = fgPkg == packageName && fgCls.contains("Saver")
             if (!onTop) return
             if (SpectrumSaver.mediaPlaying(this@LauncherAccessibilityService)) {
                 lastKey = SystemClock.uptimeMillis()
@@ -211,8 +246,8 @@ class LauncherAccessibilityService : AccessibilityService() {
             if (min <= 0 || !(SpectrumSaver.active(ctx) || ClockSaver.active(ctx))) return
             val now = SystemClock.uptimeMillis()
             if (now - lastKey < min * 60_000L || now - lastSaver < min * 60_000L) return
-            // на своём экране лаунчер включает заставку сам; в «Спектре» и при воспроизведении — не мешаем
-            if (fgPkg == packageName || fgPkg == SpectrumSaver.PKG || fgPkg.isEmpty()) return
+            // на своём экране лаунчер включает заставку сам; при воспроизведении — не мешаем
+            if (fgPkg == packageName || fgPkg.isEmpty()) return
             if (SpectrumSaver.mediaPlaying(this@LauncherAccessibilityService)) { lastKey = now; return }
             lastSaver = now
             if (ClockSaver.active(ctx)) ClockSaver.launch(ctx) else SpectrumSaver.launch(ctx)

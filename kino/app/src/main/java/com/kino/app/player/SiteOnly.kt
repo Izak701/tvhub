@@ -28,6 +28,14 @@ object SiteOnly {
     }
 
     fun mark(c: Context, url: String) = prefs(c).edit().putLong(key(url), System.currentTimeMillis()).apply()
+    /** Этот сервер отдал обычный поток — отметка устарела. */
+    fun unmark(c: Context, url: String) = prefs(c).edit().remove(key(url)).apply()
+
+    /** Как [check], но «нет ответа» отличаем от «обычный поток»: null — не узнали. Не из главного потока. */
+    fun probe(url: String, referer: String): Boolean? =
+        runCatching { com.kino.app.data.Fetcher.get(url, referer) }.getOrNull()?.let { t ->
+            if (isEncrypted(t)) true else if (t.contains("#EXTM3U")) false else null
+        }
 
     /** Ответ на запрос плейлиста .m3u8 — JSON вместо «#EXTM3U». */
     fun isEncrypted(text: String): Boolean = text.trimStart().startsWith("{") && !text.contains("#EXTM3U")

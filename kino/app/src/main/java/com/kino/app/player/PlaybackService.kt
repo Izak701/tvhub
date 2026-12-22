@@ -320,6 +320,7 @@ class PlaybackService : Service() {
                 Thread {
                     val r = runCatching { LinkResolver.resolve(it.uri, StreamHeaders.referer(it.uri, referer)) }
                     val q = r.getOrDefault(emptyList())
+                    com.kino.app.Trail.add("плеер", "разбор ссылки: " + r.fold({ l -> "качеств ${l.size}" }, { e -> "${e.javaClass.simpleName}: ${e.message}" }))
                     handler.post {
                         if (token != loadToken) return@post
                         if (r.exceptionOrNull() is LinkResolver.NoVideo && listener != null) {
@@ -374,6 +375,7 @@ class PlaybackService : Service() {
         // «[1080p]a,[720p]b» без найденных вариантов — берём последнюю ссылку
         val raw = q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
         val ref = StreamHeaders.referer(raw, referer)
+        com.kino.app.Trail.add("плеер", "открываю " + com.kino.app.Trail.link(raw) + " · откуда " + com.kino.app.Trail.link(ref) + " · страница " + com.kino.app.Trail.link(referer))
         // видео с сайта — через посредника: куки, Origin/Referer плеера, снятие маскировки кусков
         val viaProxy = raw.startsWith("http") && referer.startsWith("http") && !YouTube.isYoutube(raw) && !YouTube.isYoutube(referer) &&
             prefs().getBoolean("proxy", true)
@@ -695,7 +697,7 @@ class PlaybackService : Service() {
     }
 
     /** Ошибка для зрителя — и в журнал как ошибка (в режиме разработчика всплывёт с подробностями). */
-    private fun err(m: String) { android.util.Log.e("KinoPlay", m); listener?.onError(m) }
+    private fun err(m: String) { android.util.Log.e("KinoPlay", m); com.kino.app.Trail.add("плеер", "ОШИБКА: $m"); listener?.onError(m) }
 
     private fun midEnd(at: Long) {
         val it = current() ?: return
@@ -711,6 +713,7 @@ class PlaybackService : Service() {
     private fun earlyFail() {
         val it = current() ?: return
         android.util.Log.w("KinoYT", "early end step=$earlyStep q=$qualityIdx/${qualities.size} uri=${it.uri}")
+        com.kino.app.Trail.add("плеер", "видео сразу закончилось, попытка $earlyStep")
         val yt = YouTube.isYoutube(it.uri)
         val hls = qualities.indexOfLast { q -> q.height == 0 && q.url != null }
         when {
@@ -825,7 +828,7 @@ class PlaybackService : Service() {
 
     private fun onEvent(ev: MediaPlayer.Event) {
         when (ev.type) {
-            MediaPlayer.Event.Playing -> { ext = null; updateSession() }   // снова играет наш плеер — плеер YouTube отцепляем
+            MediaPlayer.Event.Playing -> { com.kino.app.Trail.add("плеер", "играет"); ext = null; updateSession() }   // снова играет наш плеер — плеер YouTube отцепляем
             MediaPlayer.Event.Paused -> updateSession()
             MediaPlayer.Event.LengthChanged -> { durationMs = ev.lengthChanged; updateSession() }
             MediaPlayer.Event.TimeChanged -> {
@@ -880,6 +883,7 @@ class PlaybackService : Service() {
                 }
             }
             MediaPlayer.Event.EncounteredError -> {
+                com.kino.app.Trail.add("плеер", "VLC: ошибка потока")
                 val u = qualities.getOrNull(qualityIdx)?.url ?: current()?.uri
                 // видео с сайта: старая ссылка протухла — тихо берём свежую со страницы
                 if (referer.startsWith("http") && !YouTube.isYoutube(current()?.uri.orEmpty()) && listener?.onNeedFreshLink() == true) {
