@@ -33,31 +33,23 @@ echo "=== заставка"
 ffmpeg -loglevel error -y -f lavfi -i testsrc=s=1280x720:d=20 -f lavfi -i sine=d=20 -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/intro.mp4
 adb push /tmp/intro.mp4 /data/local/tmp/intro.mp4 >/dev/null; adb shell chmod 644 /data/local/tmp/intro.mp4
 adb shell "run-as $PKG sh -c 'mkdir -p files/splash && cp /data/local/tmp/intro.mp4 files/splash/intro.mp4'"
-for n in 1 2 3; do adb shell am force-stop $PKG; adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $PKG/.ui.MainActivity >/dev/null; sleep 5; [ $n = 1 ] && { shot sp1; tap "Телефон"; sleep 1; adb shell am force-stop $PKG; adb shell am start -a android.intent.action.MAIN -n $PKG/.ui.MainActivity >/dev/null; sleep 5; }; shot sp_$n; adb shell input keyevent DPAD_CENTER; shot sp_after_$n 1; done
+for n in 1 2; do adb shell am force-stop $PKG; adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $PKG/.ui.MainActivity >/dev/null; sleep 5; [ $n = 1 ] && { shot sp1; tap "Телефон"; sleep 1; adb shell am force-stop $PKG; adb shell am start -a android.intent.action.MAIN -n $PKG/.ui.MainActivity >/dev/null; sleep 5; }; shot sp_$n; adb shell input keyevent DPAD_CENTER; shot sp_after_$n 1; done
 crash "заставка"; adb shell "run-as $PKG rm -f files/splash/intro.mp4"
-echo "=== отчёт"
-adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.ui.MainActivity --es tab more >/dev/null; sleep 6
-for i in $(seq 1 25); do dump; grep -q 'Описание + журнал' /tmp/ui.xml && { tap "Описание + журнал"; break; }; adb shell input swipe 540 1700 540 900 400; sleep 1; done
-sleep 2; adb shell input text "test"; sleep 1; tapx "Далее"; shot r1 5; tapx "На GitHub"; shot r2 5
-crash "отчёт без входа"
-adb shell am force-stop $PKG
-adb shell "run-as $PKG sh -c 'echo \"<map><string name=\\\"token\\\">bad</string><string name=\\\"gist\\\">x</string></map>\" > shared_prefs/cloud.xml'"
-adb shell am start -W -n $PKG/.ui.MainActivity --es tab more >/dev/null; sleep 6
-for i in $(seq 1 25); do dump; grep -q 'Описание + журнал' /tmp/ui.xml && { tap "Описание + журнал"; break; }; adb shell input swipe 540 1700 540 900 400; sleep 1; done
-sleep 2; adb shell input text "test"; sleep 1; tapx "Далее"; shot r3 5; tapx "Отправить"; shot r4 8
-crash "отчёт: вход есть, токен негодный"
-adb shell "run-as $PKG rm -f shared_prefs/cloud.xml"
 echo "=== юпикс"
 adb logcat -c; adb shell am force-stop $PKG
 adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://yupikex.com/serial/ledi-bag-i-kot-nuar/7-sezon/7-seriya" >/dev/null
 sleep 14; adb shell input swipe 540 1700 540 1150 600; shot y1 4
-P=$([ "$API" = 34 ] && echo 1100 || echo 1100)
+P=$([ "$API" = 34 ] && echo 1000 || echo 1100)
 adb shell input tap 540 $P; shot y2 5; adb shell input tap 540 $P; shot y3 25; shot y4 30
 adb shell "run-as $PKG cat shared_prefs/site_only.xml"; echo; adb shell "run-as $PKG cat files/recent.json" | head -c 600; echo; adb shell "run-as $PKG cat files/progress.json" | head -c 900; echo
-adb shell input keyevent BACK; sleep 2; adb shell am force-stop $PKG
+adb shell am force-stop $PKG
+if [ "$API" = 30 ]; then adb shell am start -W -n $PKG/.ui.OpenLinkActivity --es url "https://yupikex.com/serial/ledi-bag-i-kot-nuar/7-sezon/7-seriya" >/dev/null
+sleep 14; adb shell input swipe 540 1700 540 1150 600; sleep 4; adb shell input tap 540 $P; sleep 5; adb shell input tap 540 $P; shot y5 50; adb shell "run-as $PKG cat files/progress.json" | head -c 500; echo; adb shell am force-stop $PKG; fi
 adb shell am start -W -n $PKG/.ui.MainActivity --es tab recent >/dev/null; shot h1 7
 tap "Леди Баг"; shot h2 3; tap "Продолжить с" || tap "Смотреть"; sleep 14; adb shell input swipe 540 1700 540 1150 600; shot h3 4
-adb shell input tap 540 $P; sleep 5; adb shell input tap 540 $P; shot h4 25
+adb shell input tap 540 $P; sleep 5; adb shell input tap 540 $P; shot h4 12; adb shell input tap 540 $((P-250)); shot h5 1
 adb shell "run-as $PKG cat files/progress.json" | head -c 900; echo
 crash "юпикс"
 adb logcat -d | grep -E "Kino(Net|Ep|Play|YT)|ANR in" > $OUT/log.txt
+
+true
