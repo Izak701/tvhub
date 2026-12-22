@@ -592,10 +592,14 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
         fun baseName(name: String): String = com.kino.app.ui.home.Covers.cleanTitle(name).replace(BASE_CUT, "").trim()
         private val BASE_CUT = Regex("""(?i)\s*[·,–—-]?\s*((\d+\s*[-–—,]\s*)*\d+\s*(-?й\s*)?сезон|сезон\s*\d+|((\d+\s*[-–—,]\s*)*\d+\s*(-?я\s*)?)?(серия|серии|серий|эпизод|episode)).*$""")
 
+        private val SEASON_IN_TITLE = Regex("""(?i)(?<![\d–—-])\d{1,2}\s*(?:-?й\s*)?сезон|сезон\s*\d{1,2}(?!\s*[-–—]\s*\d)""")
+
         /** «Сериал · 1 сезон, 25 серия». */
         fun fullName(title: String, season: String, ep: String): String {
             val base = baseName(title)
-            val l = if (season.isNotBlank() && !ep.contains("сезон", true)) "$season, $ep" else ep
+            // на странице сезоны не перечислены, но в заголовке он есть («2 сезон 1–12 серия») — не теряем
+            val se = season.ifBlank { SEASON_IN_TITLE.find(title)?.value?.trim().orEmpty() }
+            val l = if (se.isNotBlank() && !ep.contains("сезон", true)) "$se, $ep" else ep
             return if (base.isNotBlank() && !l.contains(base, true)) "$base · $l" else l
         }
 
