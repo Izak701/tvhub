@@ -438,11 +438,20 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         put(); window?.decorView?.postDelayed({ put() }, 4000)
     }
 
+    /** Название с номером серии: если в самом названии его нет, берём запомненный в истории. */
+    private fun epName(it: PlaybackService.Item?): String {
+        val n = it?.name ?: return ""
+        if (com.kino.app.data.Repo.epTag(n) != null) return n
+        val e = com.kino.app.data.Repo.recent.firstOrNull { r -> r.uri == it.uri }?.ep.orEmpty()
+        return if (com.kino.app.data.Repo.epTag(e) != null) "$n · $e" else n
+    }
+
     private fun driver(): EpisodeDriver? {
         val ref = svc?.referer?.takeIf { it.startsWith("http") } ?: return null
         return epDriver ?: EpisodeDriver(this, ref).also {
             epDriver = it
             it.onExtras = { runOnUiThread { updateTrackButtons() } }
+            it.alignActive(epName(svc?.current()))
             updateTrackButtons()
         }
     }
@@ -475,7 +484,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     .setNegativeButton("Закрыть", null).show()
                 return@load
             }
-            d.alignActive(svc?.current()?.name)
+            d.alignActive(epName(svc?.current()))
             updateEpButton()
             val cur = d.seasons.firstOrNull { it.active }?.index ?: eps.firstOrNull { it.active }?.season ?: d.seasons.firstOrNull()?.index ?: -1
             showSeason(d, cur)
@@ -520,11 +529,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     }.setNegativeButton("Закрыть", null).show()
                 return@play
             }
-            val base = com.kino.app.ui.home.Covers.cleanTitle(s.current()?.name.orEmpty())
-                .replace(Regex("(?i)\\s*[·,–—-]?\\s*(\\d+\\s*(-?й\\s*)?сезон|сезон\\s*\\d+|(\\d+\\s*)?(серия|эпизод|episode)).*$"), "").trim()
             val seasonLabel = epDriver?.seasons?.firstOrNull { it.index == ep.season }?.label
-            val epLabel = if (seasonLabel != null && !ep.label.contains("сезон", true)) "$seasonLabel, ${ep.label}" else ep.label
-            val name = if (base.isNotBlank() && !epLabel.contains(base, true)) "$base · $epLabel" else epLabel
+            val name = EpisodeDriver.fullName(s.current()?.name.orEmpty(), seasonLabel.orEmpty(), ep.label)
             com.kino.app.data.Repo.touchRecent(url, name, page); noteSiteMeta(url)
             siteFresh += url
             prefetchAsked = false
@@ -552,8 +558,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** По очереди получает ссылку на каждую серию и ставит её на скачивание (папка «Загрузки/Kino»). */
     private fun downloadSeason(d: EpisodeDriver, eps: List<EpisodeDriver.Ep>) {
         val s = svc ?: return
-        val base = com.kino.app.ui.home.Covers.cleanTitle(s.current()?.name.orEmpty())
-            .replace(Regex("(?i)\\s*[·,–—-]?\\s*(\\d+\\s*(-?й\\s*)?сезон|сезон\\s*\\d+|(\\d+\\s*)?(серия|эпизод|episode)).*$"), "").trim()
+        val base = EpisodeDriver.baseName(s.current()?.name.orEmpty())
         val season = d.seasons.firstOrNull { it.index == eps.firstOrNull()?.season }?.label
         var i = 0; var ok = 0
         fun step() {
@@ -627,8 +632,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun introKey(): String? {
         val s = svc ?: return null
-        val base = com.kino.app.ui.home.Covers.cleanTitle(s.current()?.name.orEmpty())
-            .replace(Regex("(?i)\\s*[·,–—-]?\\s*(\\d+\\s*(-?й\\s*)?сезон|сезон\\s*\\d+|(\\d+\\s*)?(серия|эпизод|episode)).*$"), "").trim()
+        val base = EpisodeDriver.baseName(s.current()?.name.orEmpty())
         if (base.isBlank()) return null
         val host = android.net.Uri.parse(s.referer).host.orEmpty()
         return "$host|$base"
@@ -1317,13 +1321,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (eps.isEmpty() && d.next() == null && !d.busy && !com.kino.app.data.DeviceTier.strong(this) && epDriver === d) {
                 d.release(); epDriver = null; updateEpButton(); return@load
             }
-            d.alignActive(s.current()?.name)
+            d.alignActive(epName(s.current()))
             d.nowPlaying(s.current()?.uri)
             updateEpButton()
             // запомнить сериал для уведомлений о новых сериях
             val maxNum = eps.mapNotNull { Regex("\\d+").find(it.label)?.value?.toIntOrNull() }.maxOrNull() ?: eps.size
-            val base = com.kino.app.ui.home.Covers.cleanTitle(s.current()?.name.orEmpty())
-                .replace(Regex("(?i)\\s*[·,–—-]?\\s*(\\d+\\s*(-?й\\s*)?сезон|сезон\\s*\\d+|(\\d+\\s*)?(серия|эпизод|episode)).*$"), "").trim()
+            val base = EpisodeDriver.baseName(s.current()?.name.orEmpty())
             if (eps.size >= 2) com.kino.app.data.NewEpisodes.follow(this, d.page, base, maxNum)
         }
     }
@@ -1423,7 +1426,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (com.kino.app.player.YouTube.isYoutube(it.uri) || !it.uri.startsWith("http")) return
         if (!com.kino.app.data.DeviceTier.strong(this)) return
         if (it.uri in siteFresh) return   // ссылку только что взяли с сайта — она свежая
-        handler.postDelayed({ if (!isFinishing && svc?.current()?.uri == it.uri && (svc?.vlcTime() ?: 0) < 3000) fetchFresh(page, it.name) {} }, 1500)
+        handler.postDelayed({ if (!isFinishing && svc?.current()?.uri == it.uri && (svc?.vlcTime() ?: 0) < 3000) fetchFresh(page, epName(it)) {} }, 1500)
     }
 
     override fun onNeedFreshLink(): Boolean {
@@ -1434,7 +1437,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val pos = com.kino.app.data.Repo.savedPosition(cur.uri, cur.name, page)
             ?.takeIf { p -> !p.watched && p.position > 5000 }?.position ?: 0L
         buffering(true)
-        fetchFresh(page, cur.name) { url ->
+        fetchFresh(page, epName(cur)) { url ->
             if (isFinishing) return@fetchFresh
             if (svc?.current()?.uri != cur.uri) { buffering(false); return@fetchFresh } // уже включили другую серию
             if (url == null || url == cur.uri) {
@@ -1844,7 +1847,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 info("Ищу другие качества на сайте…")
                 val pos = s.vlcTime()
                 freshUrl = null
-                fetchFresh(page, cur.name) { url ->
+                fetchFresh(page, epName(cur)) { url ->
                     if (isFinishing) return@fetchFresh
                     if (url == null || url == cur.uri) { info("Сайт отдаёт только это качество"); return@fetchFresh }
                     freshTried.add(url)

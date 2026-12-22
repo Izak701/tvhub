@@ -1,0 +1,25 @@
+#!/bin/bash
+# Номер серии: выбрали на сайте 3-ю (сайт при новом открытии отмечает последнюю) → в плеере 3-я, «дальше» — 4-я, 5-я;
+# после перезапуска из истории — снова 5-я, «дальше» — 6-я. Сайт-заглушка уже запущен (tools/e2e.sh).
+PKG=com.kino.app; OUT=e2e-out; LOG=$OUT/epnum.txt; : > $LOG
+tapt() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; b=$(adb shell cat /sdcard/ui.xml | python3 -c "
+import sys,re
+for m in re.finditer(r'<node [^>]*>',sys.stdin.read()):
+    n=m.group(0); t=re.search(r' text=\"([^\"]*)\"',n)
+    if t and t.group(1).strip().lower()==sys.argv[1].lower():
+        q=list(map(int,re.search(r'bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',n).groups())); print((q[0]+q[2])//2,(q[1]+q[3])//2); break" "$1"); [ -n "$b" ] && adb shell input tap $b; echo "tap '$1' -> $b"; }
+top() { adb shell run-as $PKG cat files/recent.json | python3 -c "import sys,json; d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d['recent'][0]; print(r['n']+' ~ '+r.get('e',''))"; }
+last() { grep -o "/v/ep[0-9]*.mp4?tok=[^ ]* VLC" $OUT/mock.log | tail -1 | grep -o "ep[0-9]*" ; }
+want() { local n="$(top)" v="$(last)"; if [ "$v" = "ep$1" ] && echo "$n" | grep -q "ерия $1 "; then echo "OK $2: $v, «$n»"; else echo "FAIL $2: ждали $1, играет $v, подписано «$n»"; fi | tee -a $LOG; }
+adb shell am force-stop $PKG
+adb shell "am start -n $PKG/.ui.WebPlayerActivity --es url http://10.0.2.2:8000/range.html" >/dev/null; sleep 8
+tapt "Серия 3"; sleep 5; adb exec-out screencap -p > $OUT/45_ep_ask.png; tapt "Открыть"; sleep 14; want 3 "открыли с сайта"
+adb exec-out screencap -p > $OUT/46_ep_open.png
+adb shell input keyevent KEYCODE_MEDIA_NEXT; sleep 22; want 4 "следующая"
+adb shell input keyevent KEYCODE_MEDIA_NEXT; sleep 22; want 5 "ещё следующая"
+N="$(top | sed 's/ ~ .*//')"; adb shell am force-stop $PKG; sleep 1
+adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/gone.mp4?tok=x' --esal names '${N//,/\\,}' --ei index 0 --es referer 'http://10.0.2.2:8000/range.html' --el startAt 0" >/dev/null; sleep 28; want 5 "продолжить из истории"
+adb shell input keyevent KEYCODE_MEDIA_NEXT; sleep 22; want 6 "следующая после истории"
+adb exec-out screencap -p > $OUT/47_ep_hist.png
+adb logcat -d | grep KinoEp | tail -40 > $OUT/epnum_log.txt
+adb shell am force-stop $PKG

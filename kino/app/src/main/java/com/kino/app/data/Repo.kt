@@ -61,8 +61,10 @@ object Repo {
         val old = recent.firstOrNull { it.uri == uri }
         val pg = page.ifBlank { old?.page.orEmpty() }
         val key = recentKey(uri, pg)
+        // серия и озвучка — от прежней записи, если это то же видео: иначе номер терялся при каждом запуске
+        val same = old ?: recent.firstOrNull { it.name == name && recentKey(it.uri, it.page) == key }
         recent.removeWhere { it.uri == uri || recentKey(it.uri, it.page) == key }
-        recent.add(0, Recent(uri, name, System.currentTimeMillis(), pg))
+        recent.add(0, Recent(uri, name, System.currentTimeMillis(), pg).apply { if (same != null) { ep = same.ep; voice = same.voice } })
         recent.trimTo(400)   // общая для Kino и YouTube — запас, чтобы YouTube не вытеснял фильмы
         saveRecent()
     }
@@ -90,14 +92,20 @@ object Repo {
         return keys
     }
 
+    private val SEASON = Regex("""(?:сезон|season)\s*(\d{1,2})|(\d{1,2})\s*-?\s*(?:й\s*)?(?:сезон|season)""")
+    /** «1–26 серия» и «серия 1-26» — сколько серий вышло, а не номер: такое не берём. */
+    private val EPISODE = Regex("""(?:серия|эпизод|episode)\s*(\d{1,3})(?!\d)(?!\s*[-–—]\s*\d{1,3}(?![\dp]))|""" +
+        """(?<!\d)(?<!\d[-–—,])(?<!\d\s?[-–—,]\s)(\d{1,3})\s*-?\s*(?:я\s*)?(?:серия|эпизод)""")
+
     /** «s2e4» из «Сезон 2, Серия 4», «2 сезон 4 серия», «S02E04»; null — номера серии нет. */
     fun epTag(name: String): String? {
         val t = name.lowercase()
         Regex("""\bs(\d{1,2})\s*e(\d{1,3})\b""").find(t)?.let { return "s${it.groupValues[1].toInt()}e${it.groupValues[2].toInt()}" }
-        val e = Regex("""(?:серия|эпизод|episode)\s*(\d{1,3})|(\d{1,3})\s*-?\s*(?:я\s*)?(?:серия|эпизод)""").find(t)
+        val m = SEASON.find(t)
+        val s = m?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toInt() ?: 0
+        // сезон убираем: «Сезон 1, 25 серия» — это не перечисление «1, 25»
+        val e = EPISODE.find(if (m == null) t else t.replaceRange(m.range, "|"))
             ?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toInt() ?: return null
-        val s = Regex("""(?:сезон|season)\s*(\d{1,2})|(\d{1,2})\s*-?\s*(?:й\s*)?(?:сезон|season)""").find(t)
-            ?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toInt() ?: 0
         return "s${s}e$e"
     }
 

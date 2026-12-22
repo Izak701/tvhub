@@ -20,6 +20,16 @@ v.onclick=function(){ if(!v.src) v.src=src(cur); v.play().catch(function(){}); }
 // как настоящие плееры: сами грузят серию «по умолчанию» (первую) чуть погодя после загрузки
 setTimeout(function(){ if(!v.src){ v.src=src(cur); v.play().catch(function(){}); } }, 1200);
 </script></body></html>"""
+# серии прямо на странице; заголовок с диапазоном, а отмечена при открытии всегда последняя (не та, что смотрели)
+RANGE = """<!doctype html><html><head><meta charset=utf-8><title>Второй сериал 1 сезон 1-6 серия смотреть</title></head>
+<body style="background:#222;color:#eee"><h1>Второй сериал</h1><video id=v width=640 height=360 playsinline></video>
+<div id=list style="display:flex;gap:10px"></div><script>
+var cur=6, v=document.getElementById('v'), list=document.getElementById('list');
+function src(n){return 'http://10.0.2.2:8001/v/ep'+n+'.mp4?tok=r'+Math.random().toString(36).slice(2)}
+for(var i=1;i<=6;i++){(function(n){var b=document.createElement('button');b.className='ep-item'+(n==6?' active':'');b.textContent='Серия '+n;b.style.cssText='padding:22px;font-size:22px';
+ b.onclick=function(){cur=n;document.querySelectorAll('.ep-item').forEach(function(x){x.classList.remove('active')});b.classList.add('active');v.src=src(n);v.play().catch(function(){});};list.appendChild(b);})(i)}
+v.onclick=function(){ if(!v.src) v.src=src(cur); v.play().catch(function(){}); };
+</script></body></html>"""
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -27,6 +37,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         LOG.write("%s %s %s %s\n" % (time.strftime("%H:%M:%S"), self.server.server_address[1], self.path, "web" if self.headers.get("X-Requested-With") else "VLC"))
         p = self.path.split("?")[0]
         if p in ("/", "/series.html"): return self.send_text(PAGE)
+        if p == "/range.html": return self.send_text(RANGE)
         if p == "/player.html": return self.send_text(PLAYER)
         if p == "/search":   # выдача поиска: карточки с обложками + боковое «Популярное» (не по запросу)
             cards = "".join('<div class="short"><a href="/film%d.html"><img data-src="/img/%d.png" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a><div class="short-title"><a href="/film%d.html">%s</a></div></div>' % (i, i, i, t)
