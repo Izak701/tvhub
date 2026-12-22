@@ -118,10 +118,24 @@ object Wire {
 
         @Volatile var status = ""; private set
         val ready: Boolean get() = mux?.alive == true
+        /** Телефон принимает геймпад по этому кабелю (Android Open Accessory 2.0). */
+        val hid: Boolean get() = (ready && aoa >= 2) || hidTest
+        @Volatile private var aoa = 0
+        /** Только автотест отладочной сборки: провода нет, запросы пишутся в журнал. */
+        @Volatile private var hidTest = false
+
+        /** Управляющий запрос телефону. Меньше 0 — не принят. */
+        fun ctl(req: Int, value: Int, index: Int, data: ByteArray?): Int {
+            if (hidTest) { android.util.Log.i("PultPad", "$req $value $index " + data?.joinToString("") { "%02x".format(it) }.orEmpty()); return data?.size ?: 0 }
+            val c = conn ?: return -1
+            return runCatching { c.controlTransfer(0x40, req, value, index, data, data?.size ?: 0, 500) }.getOrDefault(-1)
+        }
+
         /** Чтение провода без потерь (UsbRequest.queue с ByteBuffer) появилось в Android 8. */
         fun supported(c: Context) = Build.VERSION.SDK_INT >= 26 && usb(c) != null   // метку «usb.host» приставки часто не ставят, хотя порт работает
 
         fun start(c: Context) {
+            if (c.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) hidTest = java.io.File(c.filesDir, "pad_test").exists()
             if (started || !supported(c)) return
             started = true
             app = c.applicationContext
@@ -206,6 +220,8 @@ object Wire {
                 x.endpointCount >= 2 && (0 until x.endpointCount).all { x.getEndpoint(it).type == UsbConstants.USB_ENDPOINT_XFER_BULK } } ?: return
             val c = runCatching { m.openDevice(d) }.getOrNull() ?: return
             if (!c.claimInterface(f, true)) { c.close(); status = L.t("USB занят другим приложением"); return }
+            val ver = ByteArray(2)
+            aoa = if (c.controlTransfer(0xC0, 51, 0, 0, ver, 2, 1000) == 2) (ver[0].toInt() and 0xFF) or ((ver[1].toInt() and 0xFF) shl 8) else 0
             val eps = (0 until f.endpointCount).map { f.getEndpoint(it) }
             val epIn: UsbEndpoint = eps.first { it.direction == UsbConstants.USB_DIR_IN }
             val epOut: UsbEndpoint = eps.first { it.direction == UsbConstants.USB_DIR_OUT }
@@ -223,9 +239,9 @@ object Wire {
             conn = c; opened = d.deviceName; mux = x
             x.start()
             status = L.t("Телефон на кабеле — подключайтесь с него")
-            Dbg.log("USB: провод открыт (приставка)")
+            Dbg.log("USB: провод открыт (приставка), протокол $aoa")
         }
 
-        fun close() { val x = mux; mux = null; x?.close(); conn = null }
+        fun close() { val x = mux; mux = null; conn = null; x?.close() }
     }
 }

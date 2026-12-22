@@ -779,7 +779,7 @@ class PultAccessibility : AccessibilityService() {
         h.post {
             viewerStop("новый размер картинки")
             try {
-                val root = FrameLayout(this)
+                val root = Pads.Root(this)
                 root.setBackgroundColor(Color.BLACK)
                 // обычный SurfaceView (под окном, окно «прорезает» дыру) — так же, как у плееров.
                 // setZOrderOnTop на ТВ-чипах с отдельным видеослоем давал чёрный экран: видео оказывалось под нашим чёрным фоном
@@ -851,6 +851,7 @@ class PultAccessibility : AccessibilityService() {
                 )
                 wm.addView(root, lp)
                 viewer = root
+                Pads.attach(root, wm, lp)   // геймпад, воткнутый сюда, — телефону
             } catch (e: Throwable) {
                 viewer = null
             }
@@ -924,6 +925,7 @@ class PultAccessibility : AccessibilityService() {
     fun viewerStop(why: String = "") {
         if (viewer != null) Dbg.log("показ экрана: окно закрыто" + if (why.isEmpty()) "" else " — $why")
         val run = Runnable {
+            Pads.detach()
             try {
                 viewer?.let { wm.removeView(it) }
             } catch (e: Throwable) {

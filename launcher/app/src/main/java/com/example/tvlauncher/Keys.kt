@@ -161,6 +161,11 @@ object Keys {
     private var pendingSingle: Runnable? = null
     private var pendingCode = 0
 
+    /** до этого момента (uptime) нажатия геймпада принадлежат Пульту */
+    @Volatile var padBusyUntil = 0L
+    private fun isPad(e: KeyEvent) = KeyEvent.isGamepadButton(e.keyCode) ||
+        e.device?.let { it.supportsSource(android.view.InputDevice.SOURCE_JOYSTICK) || it.supportsSource(android.view.InputDevice.SOURCE_GAMEPAD) } == true
+
     private var downCode = 0
     private var longDone = false
     private var longTask: Runnable? = null
@@ -173,6 +178,8 @@ object Keys {
             if (e.action == KeyEvent.ACTION_UP) { learn = null; learnDevice = deviceName(e); h.post { cb(code) } }
             return true
         }
+        // геймпад сейчас у телефона (Пульт показывает его игру) — ничего не переназначаем
+        if (SystemClock.uptimeMillis() < padBusyUntil && isPad(e)) return false
         // режим курсора-мыши: стрелки двигают курсор, ОК — нажатие, «Назад» — выход
         if (Cursor.active && Cursor.onKey(s, e)) return true
         if (code in LOCKED) return false

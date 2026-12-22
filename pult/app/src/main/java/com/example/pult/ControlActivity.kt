@@ -973,6 +973,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         Ui.hint(col, L.f("Экран телефона: {}. {}", up.text(), up.why))
         if (!isPc) Ui.add(col, Ui.button(this, if (gameOn) L.t("Остановить игру на устройстве") else L.t("🎮 Игра на устройстве")) { toggleGame() }, 12f)
         if (!isPc) Ui.hint(col, L.t("Подключите геймпад к телефону по Bluetooth и запустите игру. Картинка и звук пойдут на устройство с минимальной задержкой, а нажатия обрабатывает сам телефон. Качество, звук и соединение — в Настройках.\n\nЧтобы погасить экран телефона и играть дальше (например, на зарядке): при запуске в окне записи выберите «Одно приложение» → игру, а в игре опустите шторку и нажмите «Погасить экран» в уведомлении Пульта. Двойное касание — включить. Кнопку питания не нажимайте: Android тогда останавливает игру."))
+        if (!isPc && info.optString("ip") == Wire.HOST) Ui.hint(col, L.t("Телефон на кабеле: геймпад можно воткнуть в USB проектора или приставки. Пока там показан экран телефона, он управляет телефоном."))
         Ui.add(col, Ui.button(this, L.t("Ошибки и журнал")) { startActivity(Intent(this, DiagActivity::class.java)) }, 12f)
         Ui.add(col, Ui.button(this, L.t("Настройки")) { startActivity(Intent(this, SettingsActivity::class.java)) }, 12f)
         Ui.add(col, Ui.button(this, L.t("Отключиться")) { link.send(P.BYE); link.close() }, 12f)
