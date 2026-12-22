@@ -62,6 +62,7 @@ object BugReport {
     }
 
     private fun mail(a: Activity, body: String) {
+        if (a.isFinishing || a.isDestroyed) return
         val to = BuildConfig.BUG_EMAIL
         val v = runCatching { a.packageManager.getPackageInfo(a.packageName, 0).versionName }.getOrNull()
         val subject = "Kino $v: ошибка"
