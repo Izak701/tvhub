@@ -111,7 +111,7 @@ class WebPlayerActivity : AppCompatActivity() {
         // плеер Kino не смог показать поток этого сайта — смотрим на сайте, не перекидываем обратно
         if (intent.getBooleanExtra("stay", false)) {
             stayOnSite = true
-            Toast.makeText(this, "Смотрите прямо на сайте: наш плеер не получил видео с этого сервера", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Это видео идёт только в плеере сайта — нажмите ▶ на странице", Toast.LENGTH_LONG).show()
         }
         startHost = baseHost(Uri.parse(url).host)
         pageHost = startHost
@@ -199,12 +199,16 @@ class WebPlayerActivity : AppCompatActivity() {
                     }
                 }
                 sniff(u.toString())
+                // старый WebView (проекторы): скрипт в окно плеера сайта вставляем сами — иначе не узнать, где остановились
+                if (!docStart && !request.isForMainFrame && request.method == "GET" && (request.requestHeaders["Accept"] ?: "").contains("text/html") &&
+                    com.kino.app.player.SiteOnly.knownHost(this@WebPlayerActivity, u.toString()))
+                    return runCatching { EpisodeDriver.injectFrame(request, hookJs) }.getOrNull()
                 return null
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!fullMode) progress.visibility = View.VISIBLE
-                found.clear(); handed.clear(); pageQualities.clear(); siteTime = 0.0
+                found.clear(); handed.clear(); pageQualities.clear(); siteTime = 0.0; siteStream = null
                 web.removeCallbacks(handoff); web.removeCallbacks(askHandoff); updatePlayButton()
                 val h = baseHost(Uri.parse(url ?: "").host)
                 if (h.isNotEmpty()) { pageHost = h; loadSiteSettings(h); applyUa(); updateDeskIcon() }
@@ -216,6 +220,7 @@ class WebPlayerActivity : AppCompatActivity() {
             // YouTube — одностраничный сайт: переход к ролику меняет адрес без загрузки страницы
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                if (url != null && siteStream != null && url.substringBefore('#') != sitePage) siteStream = null   // другая серия без перезагрузки страницы
                 if (url != null) { youtubeHandoff(url); vkHandoff(url) }
             }
 
@@ -444,18 +449,24 @@ class WebPlayerActivity : AppCompatActivity() {
      * Поэтому во ВСЕ окна страницы ставим маленький скрипт: он замечает ответ «#EXTM3U» и сообщает адрес
      * и окно, откуда его просили (это и есть нужный серверу «Referer»).
      */
+    private var hookJs = ""
+    /** WebView сам ставит скрипт во вложенные окна (на старых — нет, см. shouldInterceptRequest) */
+    @Volatile private var docStart = false
+
     private fun installStreamHook() {
-        val js = """(function(){if(window.__kinoHook)return;window.__kinoHook=1;
+        hookJs = """(function(){if(window.__kinoHook)return;window.__kinoHook=1;
 function rep(u,t){try{if(t&&t.indexOf('#EXTM3U')>=0&&window.KinoApp)KinoApp.stream(String(u),location.href)}catch(e){}}
 try{var o=XMLHttpRequest.prototype.open,s=XMLHttpRequest.prototype.send;
 XMLHttpRequest.prototype.open=function(m,u){this.__ku=u;return o.apply(this,arguments)};
 XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener('load',function(){try{if(!x.responseType||x.responseType==='text')rep(x.responseURL||x.__ku,String(x.responseText).slice(0,64))}catch(e){}});return s.apply(this,arguments)};}catch(e){}
 try{var f=window.fetch;if(f)window.fetch=function(){return f.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();
 if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clone().text().then(function(t){rep(r.url,t.slice(0,64))}).catch(function(){})}}catch(e){}return r})}}catch(e){}
+try{var lt=0;document.addEventListener('timeupdate',function(e){try{var v=e.target,n=Date.now();if(!v||v.tagName!=='VIDEO'||!window.KinoApp||!(v.duration>=180)||n-lt<2000)return;lt=n;
+var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x){}},true)}catch(e){}
 })();"""
         runCatching {
             if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
-                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, js, setOf("*"))
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, hookJs, setOf("*")).also { docStart = true }
         }
         // запросы служебного потока сайта (Service Worker) — тоже проверяем
         if (android.os.Build.VERSION.SDK_INT >= 24) runCatching {
@@ -479,6 +490,7 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
         if (!isStream) return
         runOnUiThread {
             if (found.containsKey(url)) return@runOnUiThread
+            if (com.kino.app.player.SiteOnly.known(this, url)) { siteOnly(url); return@runOnUiThread }
             found[url] = nameOf(url)
             updatePlayButton()
             // видео на сайте запустилось — переносим поток в наш плеер
@@ -573,6 +585,21 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
         val fresh = found.keys.filter { it !in handed && adLike.none { a -> it.lowercase().contains(a) } }
         if (fresh.isEmpty()) return
         if (page == askedPage && fresh.all { it in askedStreams }) return
+        // поток зашифрован для плеера сайта — не предлагаем то, что не сработает
+        val m3u = fresh.firstOrNull { it.lowercase().contains(".m3u8") }
+        if (m3u != null && m3u !in checkedStreams) {
+            val ref = com.kino.app.player.StreamHeaders.referer(m3u, page)
+            Thread {
+                val enc = com.kino.app.player.SiteOnly.check(m3u, ref)
+                runOnUiThread {
+                    checkedStreams += m3u
+                    if (isFinishing || web.url != page) return@runOnUiThread
+                    if (enc) { com.kino.app.player.SiteOnly.mark(this, m3u); siteOnly(m3u) }
+                    askHandOff()
+                }
+            }.start()
+            return
+        }
         askedStreams += found.keys
         // страница результатов поиска — там играют превью и трейлеры, не спрашиваем
         if (searchQuery != null || Regex("""(?i)[?&/](q|query|search|story|s|do=search|k)=|/search""").containsMatchIn(page)) return
@@ -586,6 +613,45 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
             .show()
         askDialog?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.requestFocus()
     }
+
+    // ---------- видео, которое идёт только в плеере сайта ----------
+    private val checkedStreams = HashSet<String>()
+    /** поток, который сейчас играет плеер сайта (null — обычный сайт) */
+    @Volatile private var siteStream: String? = null
+    private var sitePage = ""
+    /** куда перемотать видео сайта, мс (один раз) */
+    @Volatile private var siteJump = 0L
+    private var siteTold = false
+
+    private fun siteOnly(url: String) {
+        found.remove(url); updatePlayButton()
+        if (siteStream == url) return
+        val page = web.url.orEmpty()
+        if (!page.startsWith("http")) return
+        val name = siteName()
+        val first = siteStream == null
+        sitePage = page.substringBefore('#')
+        if (first) {
+            val at = intent.getLongExtra("startAt", -1L); intent.removeExtra("startAt")   // только для первой серии
+            siteJump = if (at >= 0) at else Repo.savedPosition(url, name, page)?.takeIf { !it.watched && it.position > 5000 }?.position ?: 0L
+        }
+        siteStream = url
+        Repo.touchRecent(url, name, page)
+        if (!siteTold && !stayOnSite) Toast.makeText(this, "Это видео идёт только в плеере сайта — смотрите здесь", Toast.LENGTH_LONG).show()
+        siteTold = true
+    }
+
+    private fun siteName() = web.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: host()
+
+    private fun saveSitePos(url: String, sec: Double, dur: Double) {
+        if (siteStream != url || sec < 5) return
+        val pos = (sec * 1000).toLong(); val len = (dur * 1000).toLong(); val now = System.currentTimeMillis()
+        Repo.progressKeys(url, siteName(), sitePage).forEach { k ->
+            Repo.progress.getOrPut(k) { Progress() }.apply { position = pos; duration = len; time = now; watched = pos > len * 0.92 }
+        }
+        if (now - siteSavedAt > 10_000) { siteSavedAt = now; Repo.saveProgress() }
+    }
+    private var siteSavedAt = 0L
 
     private fun handOff() {
         val fresh = found.keys.filter { it !in handed && adLike.none { a -> it.lowercase().contains(a) } }
@@ -841,6 +907,18 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
             sniff(url, force = true)
         }
 
+        /** Плеер сайта играет: запоминаем место. @return секунда, куда перемотать (0 — никуда). */
+        @JavascriptInterface fun siteTime(sec: Double, dur: Double): Double {
+            val url = siteStream ?: return 0.0
+            val j = siteJump
+            if (j > 0) {
+                siteJump = 0
+                if (j < dur * 1000 - 10_000 && sec * 1000 < j - 5000) return j / 1000.0
+            }
+            runOnUiThread { saveSitePos(url, sec, dur) }
+            return 0.0
+        }
+
         /** Видео на странице начало/перестало играть. */
         @JavascriptInterface fun mstate(playing: Boolean) = runOnUiThread { setWebPlaying(playing) }
 
@@ -1014,7 +1092,7 @@ if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clo
 
     override fun onPause() {
         if (::web.isInitialized) web.removeCallbacks(awake)
-        super.onPause(); AdBlock.flushStats(); if (::web.isInitialized) web.onPause()
+        super.onPause(); AdBlock.flushStats(); if (siteStream != null) Repo.saveProgress(); if (::web.isInitialized) web.onPause()
         session?.isActive = false
     }
     override fun onResume() {

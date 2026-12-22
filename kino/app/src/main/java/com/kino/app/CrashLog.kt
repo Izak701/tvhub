@@ -18,6 +18,15 @@ import java.net.URLEncoder
  */
 object CrashLog {
     private const val REPO = "Izak701/tvhub"
+
+    // Возможности конкретного приложения (этот файл общий и при каждой сборке копируется заново — свой код сюда не вписывать):
+    /** зависание записано (фоновый поток) */
+    @Volatile var onFreeze: ((String) -> Unit)? = null
+    /** есть ошибка прошлого запуска; true — приложение разобралось само, окно не нужно */
+    @Volatile var onOffer: ((Activity, Boolean, String) -> Boolean)? = null
+    /** отправка прямо из приложения, без браузера (фоновый поток, ошибка — исключением); null — сейчас нельзя */
+    @Volatile var direct: (() -> ((String) -> Unit)?)? = null
+
     private fun file(c: Context) = File(c.filesDir, "crash.txt")
     /** последняя ошибка остаётся и после показа — для ручного отчёта */
     private fun last(c: Context) = File(c.filesDir, "crash_last.txt")
@@ -62,7 +71,7 @@ object CrashLog {
                     val st = mt.stackTrace.joinToString("\n") { "\tat $it" }
                     val mem = Runtime.getRuntime().let { r -> "память: занято ${(r.totalMemory() - r.freeMemory()) / 1048576} из ${r.maxMemory() / 1048576} МБ" }
                     file(c).writeText(header(c) + "\nЗАВИСАНИЕ: экран не отвечал больше 6 секунд · $mem\n\n" + st.take(15000))
-                    DevErrors.external("Зависание", "Экран не отвечал больше 6 секунд · $mem\n" + st.take(6000))
+                    onFreeze?.invoke("Экран не отвечал больше 6 секунд · $mem\n" + st.take(6000))
                 }
             }
         }.apply { isDaemon = true; name = "freeze-watch"; priority = Thread.MIN_PRIORITY }.start()
@@ -87,24 +96,13 @@ object CrashLog {
         f.delete()
         if (text.isBlank()) return
         val freeze = text.contains("ЗАВИСАНИЕ")
-        // режим разработчика: вылет прошлого запуска — во всплывашку и в список (там же «В gist»)
-        if (DevErrors.enabled(a)) { DevErrors.external(if (freeze) "Зависание (прошлый запуск)" else "Вылет (прошлый запуск)", text); return }
+        if (onOffer?.invoke(a, freeze, text) == true) return
         val title = if (freeze) "Зависание: " + (text.lineSequence().firstOrNull { it.contains("at ") && !it.contains("android.") && !it.contains("java.") }?.trim()?.removePrefix("at ")?.take(80) ?: "экран не отвечал")
             else text.lineSequence().drop(3).firstOrNull { it.isNotBlank() }?.take(90) ?: "Падение"
         AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle(if (freeze) "Приложение зависало" else "Приложение закрылось с ошибкой")
             .setMessage("Отправьте её автору — так ошибку исправят быстрее.\n\n" + text.take(600))
-            .setPositiveButton("На GitHub") { _, _ ->
-                val body = "```\n" + text.take(5500) + "\n```\n\nЧто делали перед ошибкой: "
-                val url = "https://github.com/$REPO/issues/new?title=" + URLEncoder.encode(title, "UTF-8") + "&body=" + URLEncoder.encode(body, "UTF-8")
-                runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { copy(a, text) }
-            }
-            .setNeutralButton("Поделиться") { _, _ ->
-                runCatching {
-                    a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Отправить ошибку"))
-                }.onFailure { copy(a, text) }
-            }
+            .sendButtons(a, title, text)
             .setNegativeButton("Не надо", null).show()
     }
 
@@ -161,23 +159,68 @@ object CrashLog {
     }
 
     private fun send(a: Activity, title: String, text: String) {
+        if (a.isFinishing || a.isDestroyed) return
         AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Отчёт готов")
             .setMessage(text.take(700) + if (text.length > 700) "\n…" else "")
-            .setPositiveButton("На GitHub") { _, _ ->
-                val body = "```\n" + text.take(6000) + "\n```"
-                val url = "https://github.com/$REPO/issues/new?title=" + URLEncoder.encode(title, "UTF-8") + "&body=" + URLEncoder.encode(body, "UTF-8")
-                copy(a, text) // полный текст — в буфер: в ссылку GitHub влезает только начало
-                runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            }
-            .setNeutralButton("Поделиться") { _, _ ->
-                runCatching {
-                    a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Отправить отчёт"))
-                }.onFailure { copy(a, text) }
-            }
+            .sendButtons(a, title, text)
             .setNegativeButton("Скопировать") { _, _ -> copy(a, text) }
             .show()
+    }
+
+    /** Кнопки отправки: прямо из приложения, если оно это умеет, иначе — GitHub в браузере и «Поделиться». */
+    private fun AlertDialog.Builder.sendButtons(a: Activity, title: String, text: String): AlertDialog.Builder {
+        val send = runCatching { direct?.invoke() }.getOrNull()
+        if (send != null) {
+            setPositiveButton("Отправить") { _, _ -> sendDirect(a, title, text, send) }
+            setNeutralButton("Другой способ") { _, _ -> otherWays(a, title, text, null) }
+        } else {
+            setPositiveButton("На GitHub") { _, _ -> github(a, title, text) }
+            setNeutralButton("Поделиться") { _, _ -> share(a, title, text) }
+        }
+        return this
+    }
+
+    private fun sendDirect(a: Activity, title: String, text: String, send: (String) -> Unit) {
+        android.widget.Toast.makeText(a, "Отправляю…", android.widget.Toast.LENGTH_SHORT).show()
+        Thread {
+            val e = runCatching { send(text) }.exceptionOrNull()
+            a.runOnUiThread {
+                if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                if (e != null) { otherWays(a, title, text, "Не отправилось: ${e.message ?: "нет связи"}"); return@runOnUiThread }
+                runCatching { AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("Отправлено ✓")
+                    .setMessage("Отчёт лежит в вашем облаке GitHub (gist).").setPositiveButton("ОК", null).show() }
+            }
+        }.start()
+    }
+
+    private fun otherWays(a: Activity, title: String, text: String, why: String?) {
+        runCatching {
+            AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(why ?: "Как отправить")
+                .setItems(arrayOf("На GitHub (откроется браузер)", "Поделиться", "Скопировать")) { _, w ->
+                    when (w) { 0 -> github(a, title, text); 1 -> share(a, title, text); else -> copy(a, text) }
+                }.setNegativeButton("Отмена", null).show()
+        }
+    }
+
+    private fun github(a: Activity, title: String, text: String) {
+        val body = "```\n" + text.take(5500) + "\n```\n\nЧто делали перед ошибкой: "
+        val url = "https://github.com/$REPO/issues/new?title=" + URLEncoder.encode(title, "UTF-8") + "&body=" + URLEncoder.encode(body, "UTF-8")
+        copy(a, text) // полный текст — в буфер: в ссылку GitHub влезает только начало
+        runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { noApp(a, "браузера") }
+    }
+
+    private fun share(a: Activity, title: String, text: String) {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text)
+        runCatching { a.startActivity(Intent.createChooser(i, "Отправить отчёт")) }.onFailure { copy(a, text); noApp(a, "подходящего приложения") }
+    }
+
+    /** Раньше окно просто закрывалось — казалось, что приложение «вылетело». */
+    private fun noApp(a: Activity, what: String) {
+        runCatching {
+            AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("Отчёт не отправлен")
+                .setMessage("На этом устройстве нет $what. Текст отчёта скопирован.").setPositiveButton("ОК", null).show()
+        }
     }
 
     private fun copy(a: Activity, text: String) {

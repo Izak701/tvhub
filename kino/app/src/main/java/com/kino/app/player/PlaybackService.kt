@@ -327,6 +327,13 @@ class PlaybackService : Service() {
                         }
                         // YouTube не разобрался — не подсовываем плееру страницу сайта, а говорим, что случилось
                         val err = r.exceptionOrNull()
+                        if (err is SiteOnly.Encrypted) {   // поток читает только плеер сайта — открываем серию на сайте
+                            if (it.uri.startsWith("http")) SiteOnly.mark(this, it.uri)
+                            val page = referer.takeIf { p -> p.startsWith("http") }
+                            if (page != null && listener != null) listener?.onNeedWeb(page, true)
+                            else err("Это видео открывается только в плеере сайта.")
+                            return@post
+                        }
                         if (err != null && VkVideo.isVk(it.uri)) {
                             android.util.Log.e("KinoVK", "resolve failed", err)
                             // ссылки не достались — открыть ролик на сайте ВК в браузере Kino: видео пойдёт там и вернётся в плеер

@@ -8,6 +8,12 @@ class KinoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         com.kino.app.CrashLog.install(this)
+        com.kino.app.CrashLog.onFreeze = { com.kino.app.DevErrors.external("Зависание", it) }
+        // режим разработчика: вылет прошлого запуска — во всплывашку и в список (там же «В gist»)
+        com.kino.app.CrashLog.onOffer = { a, freeze, text -> com.kino.app.DevErrors.enabled(a).also { on ->
+            if (on) com.kino.app.DevErrors.external(if (freeze) "Зависание (прошлый запуск)" else "Вылет (прошлый запуск)", text) } }
+        // вошли в GitHub — отчёт уходит прямо в свой секретный gist, браузер не нужен (на проекторе его нет)
+        com.kino.app.CrashLog.direct = { if (com.kino.app.data.Cloud.signedIn()) ({ t: String -> com.kino.app.data.Cloud.addErrorReport(t) }) else null }
         com.kino.app.DevErrors.init(this)   // режим разработчика: ошибки всплывают на экране
         com.kino.app.data.Profiles.init(this) // до загрузки истории: у профиля свои файлы
         Repo.init(this)
