@@ -79,6 +79,7 @@ class MainActivity : Activity() {
         const val TYPE_KINO = 3
         const val REQ_IMAGE = 101
         const val REQ_ADMIN = 102
+        const val REQ_ADMIN_SLEEP = 9341
         const val REQ_AUDIO = 201
         const val REQ_STORAGE = 301
         const val REQ_VIDEO = 311
@@ -340,6 +341,8 @@ class MainActivity : Activity() {
         }
         findViewById<View>(R.id.btnClean).setOnClickListener { cleanMemory() }
         findViewById<View>(R.id.btnTune).setOnClickListener { showTuneMenu() }
+        findViewById<View>(R.id.btnSleep).setOnClickListener { Power.sleep(this) { requestSleepAdmin() } }
+        findViewById<View>(R.id.btnPower).setOnClickListener { Power.askOff(this) }
 
         window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
             onFocusMoved(newFocus)
@@ -1216,6 +1219,7 @@ class MainActivity : Activity() {
         add(L.t("Яркость обоев"), "${prefs.getInt("bright", 100)}%") { showBrightnessDialog() }
         add(L.t("Акцентный цвет"), Theme.accentName()) { showAccentMenu() }
         add(L.t("Спектрометр"), if (eqEnabled()) effectNames[eqEffect()] else L.t("выключен")) { showEqMenu() }
+        add(L.t("Спектр на весь экран"), L.t("8 эффектов, свои стили, лента ESP32")) { SpectrumSaver.open(this) }
         add(L.t("Анимация"), "${Anim.speedNames[Anim.speed]} · ${Anim.styleNames[Anim.style]}") { showAnimMenu() }
 
         head(L.t("Приложения"))
@@ -1255,7 +1259,7 @@ class MainActivity : Activity() {
             if (on) Updater.silent(this, true)
         }
         add(L.t("Адрес файла обновлений"), Updater.url(this)) { Updater.setUrl(this) }
-        add(L.t("Приложения автора"), L.t("установить Kino, Пульт, Передачу, Спектр")) { Updater.family(this) }
+        add(L.t("Приложения автора"), L.t("установить Kino, Пульт, Передачу")) { Updater.family(this) }
         add(L.t("Облачная синхронизация"), if (CloudLite.connected(this)) L.t("подключена · общий аккаунт") else L.t("перенос настроек через общий аккаунт Kino")) { CloudLite.menu(this) }
         add(L.f("Версия {}", appVersion()), "github.com/Izak701/tvhub · " + L.t("автор и другие приложения")) { openRepo() }
 
@@ -1330,7 +1334,7 @@ class MainActivity : Activity() {
     private fun applyChips() {
         val dn = resources.displayMetrics.density
         for ((id, oval) in listOf(R.id.statusPill to false, R.id.btnIptv to false, R.id.btIcon to true,
-            R.id.btnSettings to true, R.id.btnClean to true, R.id.btnTune to true)) {
+            R.id.btnSettings to true, R.id.btnClean to true, R.id.btnTune to true, R.id.btnSleep to true, R.id.btnPower to true)) {
             findViewById<View>(id)?.background = Theme.chip(dn, oval)
         }
     }
@@ -1534,6 +1538,10 @@ class MainActivity : Activity() {
             val uri = data?.data ?: return
             importImage(uri)
         }
+        if (requestCode == REQ_ADMIN_SLEEP) {
+            if (isAdminActive()) handler.postDelayed({ Power.sleep(this) { startSaver(sleep = true) } }, 500)
+            return
+        }
         if (requestCode == REQ_ADMIN) {
             if (isAdminActive()) {
                 prefs.edit().putInt("saver_mode", 1).apply()
@@ -1693,6 +1701,21 @@ class MainActivity : Activity() {
         false
     }
 
+    /** Право «выключать экран» для кнопки «Сон» — нужно, только если служба лаунчера этого не умеет. */
+    private fun requestSleepAdmin() {
+        if (isAdminActive()) {   // право есть, но устройство экран не выключило — гасим сами
+            startSaver(sleep = true)
+            return
+        }
+        try {
+            startActivityForResult(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent())
+                .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, L.t("Нужно, чтобы лаунчер мог полностью выключать экран.")), REQ_ADMIN_SLEEP)
+        } catch (e: Throwable) {
+            Toast.makeText(this, L.t("Включите службу лаунчера в «Специальных возможностях» — кнопка «Сон» выключает экран через неё"), Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun requestAdmin() {
         try {
             val i = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
@@ -1715,8 +1738,7 @@ class MainActivity : Activity() {
     private fun showSaverMenu() {
         UiDialogs.screen { showSaverMenu() }
         val min = prefs.getInt("saver_min", 0)
-        var mode = prefs.getInt("saver_mode", 0)
-        if (mode == 2 && !SpectrumSaver.installed(this)) mode = 0 // «Спектр» удалили
+        val mode = prefs.getInt("saver_mode", 0)
         val entries = mutableListOf(
             MenuEntry(L.t("Включать через"), timeLabel(min)),
             MenuEntry(L.t("Режим"), when (mode) {
@@ -1777,8 +1799,7 @@ class MainActivity : Activity() {
         val mode = prefs.getInt("saver_mode", 0)
         val names = mutableListOf(L.t("Чёрный экран"), L.t("Полное выключение экрана"))
         val ids = mutableListOf(0, 1)
-        // «Спектр» — только если установлен
-        if (SpectrumSaver.installed(this)) { names += L.t("«Спектр» поверх приложений"); ids += 2 }
+        names += L.t("«Спектр» поверх приложений"); ids += 2
         names += L.t("Часы и погода"); ids += ClockSaver.MODE
         UiDialogs.menu(
             this, L.t("Режим заставки"),
@@ -1984,7 +2005,7 @@ class MainActivity : Activity() {
                     applyEqLook()
                     stopEq()
                     scheduleEq()
-                    if (k == 1) Toast.makeText(this, L.t("На телефоне откройте «Спектр» → «Раздать микрофон»"), Toast.LENGTH_LONG).show()
+                    if (k == 1) Toast.makeText(this, L.t("На телефоне: Пульт → Настройки → «Раздавать микрофон по Wi‑Fi»"), Toast.LENGTH_LONG).show()
                 }
             }
         }

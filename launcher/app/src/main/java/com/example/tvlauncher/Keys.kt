@@ -40,6 +40,8 @@ object Keys {
         "iptv" to "IPTV",
         "mute" to "без звука",
         "power" to "меню питания",
+        "sleep" to "сон: выключить экран",
+        "spectrum" to "Спектр на весь экран",
         "saver" to "заставка",
         "ok" to "нажать (как ОК)",
         "up" to "стрелка ↑", "down" to "стрелка ↓", "left" to "стрелка ←", "right" to "стрелка →",
@@ -53,7 +55,7 @@ object Keys {
     val ICONS = mapOf(
         "def" to "↺", "none" to "⛔", "voice" to "🎙", "kino" to "🎬", "kino_search" to "🔎", "apps" to "▦", "tune" to "🎨",
         "settings" to "⚙", "home" to "🏠", "back" to "↩", "recents" to "🗂", "play" to "⏯", "next" to "⏭", "prev" to "⏮",
-        "ff" to "⏩", "rew" to "⏪", "iptv" to "📺", "mute" to "🔇", "power" to "⏻", "saver" to "🌙", "ok" to "🆗",
+        "ff" to "⏩", "rew" to "⏪", "iptv" to "📺", "mute" to "🔇", "power" to "⏻", "sleep" to "💤", "spectrum" to "🎶", "saver" to "🌙", "ok" to "🆗",
         "up" to "⬆", "down" to "⬇", "left" to "⬅", "right" to "➡", "cursor" to "🖱", "vol_up" to "🔊", "vol_down" to "🔉",
         "vol_show" to "🎚", "clean" to "🧹", "app" to "📱")
 
@@ -61,8 +63,8 @@ object Keys {
     private val GROUPS = listOf(
         "Навигация" to listOf("ok", "back", "home", "up", "down", "left", "right", "recents", "cursor"),
         "Видео и звук" to listOf("play", "next", "prev", "ff", "rew", "vol_up", "vol_down", "mute", "vol_show"),
-        "Приложения" to listOf("kino", "kino_search", "voice", "apps", "iptv", "app"),
-        "Система" to listOf("power", "clean", "settings", "tune", "saver"),
+        "Приложения" to listOf("kino", "kino_search", "voice", "apps", "iptv", "spectrum", "app"),
+        "Система" to listOf("power", "sleep", "clean", "settings", "tune", "saver"),
         "Особое" to listOf("def", "none"))
     private const val C_NAV = 0xFF2962FF.toInt()
     private const val C_MEDIA = 0xFFE53935.toInt()
@@ -278,6 +280,8 @@ object Keys {
             a == "iptv" -> home(s, "iptv")
             a == "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
             a == "power" -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
+            a == "sleep" -> h.post { Power.sleep(s) { toast(s, "Нажмите «Сон» на главном экране лаунчера — он попросит нужное право") } }
+            a == "spectrum" -> SpectrumSaver.open(s)
             // ОК: нажать то, что в фокусе; фокуса нет (видео на весь экран) — пауза/продолжить, как ОК пульта в плеере
             a == "ok" -> if (!Cursor.clickFocused(s)) media(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             a == "vol_up" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)

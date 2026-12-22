@@ -200,8 +200,9 @@ class WebPlayerActivity : AppCompatActivity() {
                 }
                 sniff(u.toString())
                 // старый WebView (проекторы): скрипт в окно плеера сайта вставляем сами — иначе не узнать, где остановились
+                // (и потоки без «.m3u8» в адресе на них иначе не найти; окна входа и проверки «не робот» не трогаем)
                 if (!docStart && !request.isForMainFrame && request.method == "GET" && (request.requestHeaders["Accept"] ?: "").contains("text/html") &&
-                    com.kino.app.player.SiteOnly.knownHost(this@WebPlayerActivity, u.toString()))
+                    !isSearchEngine(pageHost) && !NO_INJECT.containsMatchIn(u.host.orEmpty()))
                     return runCatching { EpisodeDriver.injectFrame(request, hookJs) }.getOrNull()
                 return null
             }
@@ -209,6 +210,9 @@ class WebPlayerActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!fullMode) progress.visibility = View.VISIBLE
                 found.clear(); handed.clear(); pageQualities.clear(); siteTime = 0.0; siteStream = null
+                if (siteFull) setSiteFull(false)
+                sitePlaying = false; siteEverPlayed = false; pagePlayer = false; pageTouch = lastTouch
+                com.kino.app.Trail.add("web", "страница " + com.kino.app.Trail.link(url))
                 web.removeCallbacks(handoff); web.removeCallbacks(askHandoff); updatePlayButton()
                 val h = baseHost(Uri.parse(url ?: "").host)
                 if (h.isNotEmpty()) { pageHost = h; loadSiteSettings(h); applyUa(); updateDeskIcon() }
@@ -229,6 +233,7 @@ class WebPlayerActivity : AppCompatActivity() {
                 inject(); updateHeader(); web.evaluateJavascript(MEDIA_JS, null)
                 searchStep(url.orEmpty())
                 capturePageImage(url.orEmpty())
+                if (tv) { web.removeCallbacks(findPlayer); findTries = 0; web.postDelayed(findPlayer, 1200) }
                 injectFocusRing()
                 if (picking) web.evaluateJavascript("window.__kinoPick&&__kinoPick(true)", null)
             }
@@ -276,7 +281,7 @@ class WebPlayerActivity : AppCompatActivity() {
         }
         // панель прячется при прокрутке вниз и появляется при прокрутке вверх
         if (Build.VERSION.SDK_INT >= 23) web.setOnScrollChangeListener { _, _, y, _, oldY ->
-            if (fullMode || customView != null || !prefs().getBoolean("webAutoHide", true)) return@setOnScrollChangeListener
+            if (fullMode || siteFull || customView != null || !prefs().getBoolean("webAutoHide", true)) return@setOnScrollChangeListener
             val now = System.currentTimeMillis()
             if (now - lastBarToggle < 350) return@setOnScrollChangeListener
             val bar = findViewById<View>(R.id.toolbar)
@@ -395,6 +400,7 @@ class WebPlayerActivity : AppCompatActivity() {
     }
 
     private fun inject() {
+        if (!docStart && hookJs.isNotEmpty() && !isSearchEngine(pageHost)) web.evaluateJavascript(hookJs, null)
         if (pageJs.isEmpty()) return
         web.evaluateJavascript(desktopJs() + cfgJs() + "if(window.__kinoApply){__kinoApply()}else{" + pageJs + "}", null)
     }
@@ -463,6 +469,15 @@ try{var f=window.fetch;if(f)window.fetch=function(){return f.apply(this,argument
 if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clone().text().then(function(t){rep(r.url,t.slice(0,64))}).catch(function(){})}}catch(e){}return r})}}catch(e){}
 try{var lt=0;document.addEventListener('timeupdate',function(e){try{var v=e.target,n=Date.now();if(!v||v.tagName!=='VIDEO'||!window.KinoApp||!(v.duration>=180)||n-lt<2000)return;lt=n;
 var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x){}},true)}catch(e){}
+try{['playing','pause','ended'].forEach(function(n){document.addEventListener(n,function(e){try{var v=e.target;
+if(v&&v.tagName==='VIDEO'&&window.KinoApp)KinoApp.siteState(n==='playing',v.duration||0)}catch(x){}},true)});
+window.addEventListener('message',function(e){var d=e.data;if(!d||!d.__kino)return;var v=null,s=-1;
+Array.prototype.forEach.call(document.querySelectorAll('video'),function(q){var a=q.offsetWidth*q.offsetHeight;if((q.currentSrc||q.src)&&a>s){v=q;s=a}});
+try{if(v){if(d.__kino==='play'||(d.__kino==='toggle'&&v.paused)){var p=v.play();if(p&&p.catch)p.catch(function(){})}
+else if(d.__kino==='pause'||d.__kino==='toggle')v.pause();
+else if(d.__kino==='seek'&&v.duration)v.currentTime=Math.max(0,Math.min(v.duration-1,v.currentTime+d.v));
+if(window.KinoApp)KinoApp.siteInfo(v.currentTime,v.duration||0,v.paused)}}catch(x){}
+Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try{f.contentWindow.postMessage(d,'*')}catch(x){}})})}catch(e){}
 })();"""
         runCatching {
             if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
@@ -490,7 +505,10 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
         if (!isStream) return
         runOnUiThread {
             if (found.containsKey(url)) return@runOnUiThread
-            if (com.kino.app.player.SiteOnly.known(this, url)) { siteOnly(url); return@runOnUiThread }
+            com.kino.app.Trail.add("web", "поток " + com.kino.app.Trail.link(url) + " · от " +
+                com.kino.app.Trail.link(com.kino.app.player.StreamHeaders.referer(url, "")))
+            // сервер когда-то отдавал зашифрованное — проверяем именно этот поток, старой отметке не верим
+            if (com.kino.app.player.SiteOnly.known(this, url)) { recheck(url); return@runOnUiThread }
             found[url] = nameOf(url)
             updatePlayButton()
             // видео на сайте запустилось — переносим поток в наш плеер
@@ -623,6 +641,123 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
     @Volatile private var siteJump = 0L
     private var siteTold = false
 
+    private val rechecking = HashSet<String>()
+
+    private fun recheck(url: String) {
+        if (!rechecking.add(url)) return
+        val page = web.url.orEmpty()
+        val ref = com.kino.app.player.StreamHeaders.referer(url, page)
+        Thread {
+            val enc = com.kino.app.player.SiteOnly.probe(url, ref)
+            runOnUiThread {
+                rechecking -= url
+                if (isFinishing || web.url.orEmpty() != page) return@runOnUiThread
+                com.kino.app.Trail.add("web", "проверка потока: " + when (enc) { true -> "зашифрован"; false -> "обычный"; null -> "нет ответа" })
+                if (enc != false) { siteOnly(url); return@runOnUiThread }
+                com.kino.app.player.SiteOnly.unmark(this, url)
+                checkedStreams += url
+                found[url] = nameOf(url); updatePlayButton()
+                // пришли сюда смотреть (из истории или плеера) — поток обычный, сразу возвращаем в плеер Kino (один раз за 3 минуты)
+                val now = System.currentTimeMillis()
+                if (stayOnSite && autoPlayer && now - (backToPlayer[page] ?: 0L) > 180_000) {
+                    backToPlayer[page] = now; stayOnSite = false; handOff()
+                } else if (autoPlayer && !stayOnSite && now - lastTouch < 15_000) { web.removeCallbacks(askHandoff); web.postDelayed(askHandoff, 300) }
+            }
+        }.start()
+    }
+
+    // ---------- ТВ: плеер сайта во весь экран, управление пультом ----------
+    // Плеер сайта живёт в чужом окне (iframe): стрелками до его кнопки ▶ не добраться. Поэтому растягиваем его на экран,
+    // нажимаем сами, а ОК и стрелки передаём командами скрипту внутри окна (см. hookJs, «message»).
+
+    private val tv by lazy { isTv(this) }
+    private var siteFull = false
+    @Volatile private var sitePlaying = false
+    @Volatile private var siteEverPlayed = false
+    /** на странице есть окно плеера — кнопка «▶ Смотреть» */
+    private var pagePlayer = false
+    private var pageTouch = 0L
+    private var findTries = 0
+    private var bootTries = 0
+    private var siteToast: Toast? = null
+
+    private val findPlayer = object : Runnable {
+        override fun run() {
+            if (isFinishing || siteFull) return
+            web.evaluateJavascript(PLAYER_JS.replace("__ACT__", "find")) { r ->
+                if (isFinishing || siteFull) return@evaluateJavascript
+                if (r?.contains("ok") == true) {
+                    pagePlayer = true; updatePlayButton()
+                    com.kino.app.Trail.add("web", "найдено окно плеера, stay=$stayOnSite")
+                    if (stayOnSite) startSiteFull()   // пришли смотреть — включаем сразу
+                    else if (lastTouch == pageTouch) findViewById<View>(R.id.wPlay).requestFocus()   // ничего ещё не нажимали
+                } else if (++findTries < 8) web.postDelayed(this, 1500)
+            }
+        }
+    }
+
+    private fun startSiteFull() {
+        bootTries = 0
+        setSiteFull(true)
+        web.removeCallbacks(siteBoot); web.postDelayed(siteBoot, 1200)
+    }
+
+    private fun setSiteFull(on: Boolean) {
+        if (siteFull == on) return
+        siteFull = on
+        web.removeCallbacks(siteBoot)
+        web.evaluateJavascript(PLAYER_JS.replace("__ACT__", if (on) "on" else "off"), null)
+        findViewById<View>(R.id.toolbar).visibility = if (on || fullMode) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.wExitFull).visibility = if (!on && fullMode) View.VISIBLE else View.GONE
+        if (on) findViewById<View>(R.id.webProgress).visibility = View.GONE
+        hideSystemUi(on || fullMode)
+        if (on) web.requestFocus()
+        com.kino.app.Trail.add("web", if (on) "плеер сайта во весь экран" else "плеер сайта: обратно на страницу")
+    }
+
+    /** Нажать ▶ в окне плеера: часто нужно дважды (сначала заставка, потом сам плеер). */
+    private val siteBoot = object : Runnable {
+        override fun run() {
+            if (!siteFull || isFinishing || siteEverPlayed) return
+            if (bootTries++ >= 6) {
+                com.kino.app.Trail.add("web", "плеер сайта не запустился после нажатий")
+                Toast.makeText(this@WebPlayerActivity, "Видео не запускается само. ОК — нажать ещё раз, ↑ — вернуться на страницу", Toast.LENGTH_LONG).show()
+                return
+            }
+            tapCenter()
+            web.postDelayed(this, 5000)
+        }
+    }
+
+    private fun tapCenter() {
+        val t = android.os.SystemClock.uptimeMillis(); val x = web.width / 2f; val y = web.height / 2f
+        com.kino.app.Trail.add("web", "нажатие ▶ в плеере сайта")
+        for ((a, dt) in listOf(android.view.MotionEvent.ACTION_DOWN to 0L, android.view.MotionEvent.ACTION_UP to 60L)) {
+            val e = android.view.MotionEvent.obtain(t, t + dt, a, x, y, 0).apply { source = android.view.InputDevice.SOURCE_TOUCHSCREEN }
+            web.dispatchTouchEvent(e); e.recycle()
+        }
+    }
+
+    private fun siteCmd(cmd: String, sec: Int = 0) =
+        web.evaluateJavascript("window.postMessage({__kino:'$cmd',v:$sec},'*')", null)
+
+    /** Пульт, пока плеер сайта во весь экран. */
+    private fun siteKey(e: KeyEvent): Boolean {
+        val down = e.action == KeyEvent.ACTION_DOWN
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE ->
+                if (down && e.repeatCount == 0) { if (siteEverPlayed) siteCmd("toggle") else tapCenter() }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (down) siteCmd("seek", if (e.repeatCount > 0) -30 else -10)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) siteCmd("seek", if (e.repeatCount > 0) 30 else 10)
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> if (!down) {
+                setSiteFull(false); updatePlayButton()
+                findViewById<View>(R.id.wPlay).takeIf { it.visibility == View.VISIBLE }?.requestFocus()
+            }
+            else -> return false
+        }
+        return true
+    }
+
     private fun siteOnly(url: String) {
         found.remove(url); updatePlayButton()
         if (siteStream == url) return
@@ -638,6 +773,8 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
         siteStream = url
         Repo.touchRecent(url, name, page)
         if (!siteTold && !stayOnSite) Toast.makeText(this, "Это видео идёт только в плеере сайта — смотрите здесь", Toast.LENGTH_LONG).show()
+        com.kino.app.Trail.add("web", "поток только для плеера сайта: " + com.kino.app.Trail.link(url))
+        if (tv && pagePlayer && !siteFull) startSiteFull()
         siteTold = true
     }
 
@@ -715,13 +852,14 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
 
     private fun updatePlayButton() {
         val b = findViewById<TextView>(R.id.wPlay)
-        b.visibility = if (found.isEmpty()) View.GONE else View.VISIBLE
-        b.text = if (found.size > 1) "▶ В плеер (${found.size})" else "▶ В плеер"
+        val site = found.isEmpty() && pagePlayer   // поток ещё не найден, но плеер на странице есть (ТВ)
+        b.visibility = if (found.isEmpty() && !site) View.GONE else View.VISIBLE
+        b.text = if (site) "▶ Смотреть" else if (found.size > 1) "▶ В плеер (${found.size})" else "▶ В плеер"
     }
 
     private fun playFound() {
         val list = found.entries.toList()
-        if (list.isEmpty()) return
+        if (list.isEmpty()) { if (pagePlayer) startSiteFull(); return }
         val page = web.url.orEmpty()
         val title = web.title.orEmpty()
         if (list.size == 1 || pageQualities.size > 1) {
@@ -835,6 +973,7 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
      */
     private fun webCmd(cmd: String, fallbackKey: Int) {
         if (!::web.isInitialized) return
+        if (siteFull) { when (cmd) { "fwd" -> siteCmd("seek", 10); "back" -> siteCmd("seek", -10); "next", "prev" -> {}; else -> siteCmd(cmd) }; return }
         web.evaluateJavascript("window.__kinoMedia?__kinoMedia('$cmd'):'none'") { r ->
             if (r == null || r.contains("none")) {
                 web.requestFocus()
@@ -882,6 +1021,7 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (siteFull && customView == null && siteKey(event)) return true
         // «ОК» на пульте — тоже действие пользователя (как касание): видео, запущенное им, можно переносить в плеер
         if (event.action == KeyEvent.ACTION_UP && (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER))
             lastTouch = System.currentTimeMillis()
@@ -917,6 +1057,23 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
             }
             runOnUiThread { saveSitePos(url, sec, dur) }
             return 0.0
+        }
+
+        /** Плеер сайта (в любом окне страницы) заиграл или встал. Ролики короче 3 минут — реклама, её не считаем. */
+        @JavascriptInterface fun siteState(playing: Boolean, dur: Double) {
+            if (playing == sitePlaying && siteEverPlayed) return
+            sitePlaying = playing
+            if (playing && (dur >= 180 || dur.isInfinite())) siteEverPlayed = true
+            com.kino.app.Trail.add("web", "видео на странице: " + (if (playing) "играет" else "пауза") + ", длина ${dur.toLong()} с")
+            runOnUiThread { setWebPlaying(playing) }
+        }
+
+        /** Ответ на команду пульта: показать место. */
+        @JavascriptInterface fun siteInfo(sec: Double, dur: Double, paused: Boolean) = runOnUiThread {
+            if (!siteFull || isFinishing) return@runOnUiThread
+            siteToast?.cancel()
+            siteToast = Toast.makeText(this@WebPlayerActivity, (if (paused) "❚❚  " else "▶  ") + PlayerActivity.fmt((sec * 1000).toLong()) +
+                (if (dur > 0 && !dur.isInfinite()) " / " + PlayerActivity.fmt((dur * 1000).toLong()) else ""), Toast.LENGTH_SHORT).also { it.show() }
         }
 
         /** Видео на странице начало/перестало играть. */
@@ -1010,11 +1167,13 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
             menu.add(0, 4, 3, "На главную сайта")
             menu.add(0, 5, 4, "Копировать ссылку")
             menu.add(0, 6, 5, "Открыть во внешнем браузере")
+            if (com.kino.app.Trail.allowed(this@WebPlayerActivity)) menu.add(0, 16, 5, "🛠 Отчёт за ${com.kino.app.Trail.KEEP_MIN} минут")
             menu.add(0, 7, 6, "Заблокировано запросов: $blockedCount").setEnabled(false)
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     14 -> pinPage()
                     15 -> { web.url?.let { u -> com.kino.app.data.Sites.remove(this@WebPlayerActivity, u) }; Toast.makeText(this@WebPlayerActivity, "Убрано с главной", Toast.LENGTH_SHORT).show() }
+                    16 -> com.kino.app.Trail.open(this@WebPlayerActivity)
                     10 -> chooseMode()
                     11 -> setFull(true)
                     13 -> downloadFromPage()
@@ -1054,6 +1213,7 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
     private fun goBack() {
         when {
             customView != null -> chrome?.onHideCustomView()
+            siteFull -> { setSiteFull(false); updatePlayButton(); if (stayOnSite) finish() }
             picking -> setPicking(false)
             web.canGoBack() -> web.goBack()
             else -> finish()
@@ -1103,7 +1263,7 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && (fullMode || customView != null)) hideSystemUi(true)
+        if (hasFocus && (fullMode || siteFull || customView != null)) hideSystemUi(true)
     }
 
     override fun onDestroy() {
@@ -1133,6 +1293,38 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
         /** Последний открытый экран Kino (не браузер) — ставит KinoApp. */
         @Volatile var prevScreen: String = ""
         @Volatile var prevVk: Boolean = false
+
+        /** страница → когда из неё сами вернулись в плеер (чтобы не ходить по кругу) */
+        private val backToPlayer = HashMap<String, Long>()
+
+        /** Окна, в которые скрипт сами не вставляем: вход, «я не робот», оплата, YouTube. */
+        private val NO_INJECT = Regex("""(?i)(google|gstatic|recaptcha|hcaptcha|cloudflare|youtube|accounts|oauth|login|pay|vk\.com|vk\.ru)""")
+
+        /**
+         * Окно плеера на странице: find — есть ли оно, on — растянуть на весь экран, off — вернуть как было.
+         * Берём самое большое видимое окно, похожее на плеер.
+         */
+        private const val PLAYER_JS = """
+(function(act){
+ var K='__kinoFull';
+ function back(){(window[K]||[]).forEach(function(x){if(x[1]===null)x[0].removeAttribute('style');else x[0].setAttribute('style',x[1])});window[K]=null}
+ if(act==='off'){back();return 'ok'}
+ var best=null,area=0;
+ Array.prototype.forEach.call(document.querySelectorAll('iframe,video'),function(p){
+  var r=p.getBoundingClientRect(),a=r.width*r.height,s=(p.src||p.getAttribute('data-src')||'')+' '+(p.allowFullscreen?'fs':'')+' '+(p.getAttribute('allow')||'');
+  if(p.tagName==='IFRAME'&&!/player|embed|video|stream|kodik|alloha|cdn|fs|fullscreen/i.test(s))return;
+  if(r.width<240||r.height<130||a<=area)return; best=p;area=a});
+ if(!best)return 'none';
+ if(act==='find')return 'ok';
+ back(); var saved=[]; function keep(e){saved.push([e,e.getAttribute('style')])}
+ function set(e,o){for(var k in o)e.style.setProperty(k,o[k],'important')}
+ for(var e=best.parentElement;e;e=e.parentElement){keep(e);
+  set(e,{transform:'none',filter:'none',perspective:'none',contain:'none','will-change':'auto','backdrop-filter':'none',overflow:'visible',opacity:'1','z-index':'2147483647'});
+  if(e===document.documentElement)set(e,{overflow:'hidden'})}
+ keep(best);
+ set(best,{position:'fixed',left:'0',top:'0',right:'auto',bottom:'auto',width:'100vw',height:'100vh','max-width':'none','max-height':'none','min-height':'0',margin:'0',padding:'0',border:'0','border-radius':'0','z-index':'2147483647',background:'#000',transform:'none'});
+ window[K]=saved; return 'ok'
+})('__ACT__')"""
 
         /** Управление видео на странице для кнопок наушников. 'none' — видео не найдено (оно в чужом iframe). */
         const val MEDIA_JS = """

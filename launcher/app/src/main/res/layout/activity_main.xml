@@ -170,6 +170,30 @@
                 android:focusable="true"
                 android:padding="8dp"
                 android:src="@drawable/ic_tune" />
+
+            <ImageView
+                android:id="@+id/btnSleep"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/circle_bg"
+                android:clickable="true"
+                android:contentDescription="Сон: выключить экран"
+                android:focusable="true"
+                android:padding="8dp"
+                android:src="@drawable/ic_sleep" />
+
+            <ImageView
+                android:id="@+id/btnPower"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/circle_bg"
+                android:clickable="true"
+                android:contentDescription="Выключить устройство"
+                android:focusable="true"
+                android:padding="8dp"
+                android:src="@drawable/ic_power" />
         </LinearLayout>
 
         <com.example.tvlauncher.AnimScrollView

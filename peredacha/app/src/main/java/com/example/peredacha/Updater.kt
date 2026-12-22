@@ -40,8 +40,7 @@ object Updater {
         "com.example.tvlauncher" to L.t("Лаунчер"),
         "com.example.pult" to L.t("Пульт"),
         "com.example.peredacha" to L.t("Передача"),
-        "com.kino.app" to "Kino",
-        "com.example.spectrum" to L.t("Спектр")
+        "com.kino.app" to "Kino"
     )
 
     private fun installed(c: Context, pkg: String): Pair<Long, String>? = try {
@@ -131,7 +130,7 @@ object Updater {
         familyShown = true
         prefs(a).edit().putBoolean("family_shown", true).apply()
         AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Другие приложения автора"))
-            .setMessage(L.t("Лаунчер, Kino, Пульт, Передача и Спектр работают вместе. Показать, каких не хватает?"))
+            .setMessage(L.t("Лаунчер, Kino, Пульт и Передача работают вместе. Показать, каких не хватает?"))
             .setPositiveButton(L.t("Показать")) { _, _ -> family(a) }
             .setNegativeButton(L.t("Не сейчас"), null).show()
     }
@@ -428,7 +427,6 @@ object Updater {
         "com.example.tvlauncher" -> "Launcher.apk"
         "com.example.pult" -> "Pult.apk"
         "com.kino.app" -> "Kino.apk"
-        "com.example.spectrum" -> "Spectrum.apk"
         else -> "Peredacha.apk"
     }
 

@@ -15,6 +15,7 @@ class KinoApp : Application() {
         // вошли в GitHub — отчёт уходит прямо в свой секретный gist, браузер не нужен (на проекторе его нет)
         com.kino.app.CrashLog.direct = { if (com.kino.app.data.Cloud.signedIn()) ({ t: String -> com.kino.app.data.Cloud.addErrorReport(t) }) else null }
         com.kino.app.DevErrors.init(this)   // режим разработчика: ошибки всплывают на экране
+        com.kino.app.Trail.init(this)       // события за последние 15 минут (старое удаляется само)
         com.kino.app.data.Profiles.init(this) // до загрузки истории: у профиля свои файлы
         Repo.init(this)
         runCatching { com.kino.app.data.Sites.ensurePresets(this) }   // плитка HDrezka на главной (один раз, можно удалить)
@@ -37,6 +38,7 @@ class KinoApp : Application() {
         // браузер помнит, откуда в него зашли: кнопка 🏠 ведёт на главный экран того раздела
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: android.app.Activity) {
+                Trail.add("экран", a.javaClass.simpleName)
                 if (a is com.kino.app.ui.WebPlayerActivity) return
                 com.kino.app.ui.WebPlayerActivity.prevScreen = a.javaClass.name
                 com.kino.app.ui.WebPlayerActivity.prevVk = a.intent?.getBooleanExtra("vk", false) == true
