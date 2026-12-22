@@ -199,6 +199,10 @@ class WebPlayerActivity : AppCompatActivity() {
                     }
                 }
                 sniff(u.toString())
+                // старый WebView (проекторы): скрипт в окно плеера сайта вставляем сами — иначе не узнать, где остановились
+                if (!docStart && !request.isForMainFrame && request.method == "GET" && (request.requestHeaders["Accept"] ?: "").contains("text/html") &&
+                    com.kino.app.player.SiteOnly.knownHost(this@WebPlayerActivity, u.toString()))
+                    return runCatching { EpisodeDriver.injectFrame(request, hookJs) }.getOrNull()
                 return null
             }
 
@@ -445,8 +449,12 @@ class WebPlayerActivity : AppCompatActivity() {
      * Поэтому во ВСЕ окна страницы ставим маленький скрипт: он замечает ответ «#EXTM3U» и сообщает адрес
      * и окно, откуда его просили (это и есть нужный серверу «Referer»).
      */
+    private var hookJs = ""
+    /** WebView сам ставит скрипт во вложенные окна (на старых — нет, см. shouldInterceptRequest) */
+    @Volatile private var docStart = false
+
     private fun installStreamHook() {
-        val js = """(function(){if(window.__kinoHook)return;window.__kinoHook=1;
+        hookJs = """(function(){if(window.__kinoHook)return;window.__kinoHook=1;
 function rep(u,t){try{if(t&&t.indexOf('#EXTM3U')>=0&&window.KinoApp)KinoApp.stream(String(u),location.href)}catch(e){}}
 try{var o=XMLHttpRequest.prototype.open,s=XMLHttpRequest.prototype.send;
 XMLHttpRequest.prototype.open=function(m,u){this.__ku=u;return o.apply(this,arguments)};
@@ -458,7 +466,7 @@ var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x)
 })();"""
         runCatching {
             if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
-                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, js, setOf("*"))
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, hookJs, setOf("*")).also { docStart = true }
         }
         // запросы служебного потока сайта (Service Worker) — тоже проверяем
         if (android.os.Build.VERSION.SDK_INT >= 24) runCatching {
