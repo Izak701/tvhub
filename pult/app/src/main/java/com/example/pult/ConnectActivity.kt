@@ -34,7 +34,7 @@ class ConnectActivity : Activity() {
         val pc = kind == "pc"
         val (sv, root) = Ui.page(this, if (pc) L.t("Управление компьютером") else L.t("Управление Android"),
             if (pc) L.t("Запустите pult_pc.py на компьютере") else L.t("На другом устройстве: Пульт → «Принять управление»"))
-        if (!pc && packageManager.hasSystemFeature("android.hardware.usb.accessory")) {
+        if (!pc) {
             Ui.section(root, L.t("ПО КАБЕЛЮ"))
             Ui.add(root, Ui.row(this, L.t("Подключить по USB-кабелю"), "→", L.t("Телефон — в USB-порт приставки, проектора или ТВ. На той стороне: Пульт → «Принять управление» → «Телефон по кабелю». Wi‑Fi не нужен.")) { connectWire(true) }, 6f)
         }

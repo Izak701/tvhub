@@ -119,7 +119,7 @@ object Wire {
         @Volatile var status = ""; private set
         val ready: Boolean get() = mux?.alive == true
         /** Чтение провода без потерь (UsbRequest.queue с ByteBuffer) появилось в Android 8. */
-        fun supported(c: Context) = Build.VERSION.SDK_INT >= 26 && c.packageManager.hasSystemFeature("android.hardware.usb.host")
+        fun supported(c: Context) = Build.VERSION.SDK_INT >= 26 && usb(c) != null   // метку «usb.host» приставки часто не ставят, хотя порт работает
 
         fun start(c: Context) {
             if (started || !supported(c)) return

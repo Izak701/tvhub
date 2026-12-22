@@ -690,7 +690,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
                     pagePlayer = true; updatePlayButton()
                     com.kino.app.Trail.add("web", "найдено окно плеера, stay=$stayOnSite")
                     if (stayOnSite) startSiteFull()   // пришли смотреть — включаем сразу
-                    else if (lastTouch == pageTouch) findViewById<View>(R.id.wPlay).requestFocus()   // ничего ещё не нажимали
+                    else if (lastTouch == pageTouch) findViewById<View>(R.id.wPlay).let { it.requestFocus() || it.requestFocusFromTouch() }   // ничего ещё не нажимали
                 } else if (++findTries < 8) web.postDelayed(this, 1500)
             }
         }
