@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.view.InputDevice
+import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -92,6 +93,15 @@ object Pads {
 
     // ---------- события ----------
 
+    /** Служба доступности (Android 11 и старше) пересылает события от имени «пустого» устройства — ищем настоящий геймпад. */
+    private fun source(e: InputEvent): InputDevice? {
+        val d = e.device
+        if (isPad(d)) return d
+        if (d != null && !d.isVirtual) return null   // пульт, клавиатура
+        if (!e.isFromSource(InputDevice.SOURCE_GAMEPAD) && !e.isFromSource(InputDevice.SOURCE_JOYSTICK)) return null
+        return InputDevice.getDeviceIds().asSequence().mapNotNull { InputDevice.getDevice(it) }.firstOrNull { isPad(it) }
+    }
+
     private fun pad(d: InputDevice): Pad? = pads[d.id] ?: run {
         val slot = (1..4).firstOrNull { n -> pads.values.none { it.slot == n } } ?: return null
         Pad(slot).also { p -> pads[d.id] = p; usb.post { register(p, d.name.orEmpty()) } }
@@ -99,8 +109,7 @@ object Pads {
 
     private fun key(e: KeyEvent): Boolean {
         if (!grabbed) return false
-        val d = e.device ?: return false
-        if (!isPad(d)) return false
+        val d = source(e) ?: return false
         val down = e.action == KeyEvent.ACTION_DOWN
         val p = pad(d) ?: return true
         if (down && e.repeatCount > 0) return true
@@ -117,7 +126,7 @@ object Pads {
 
     private fun motion(e: MotionEvent): Boolean {
         if (!grabbed || !e.isFromSource(InputDevice.SOURCE_JOYSTICK)) return false
-        val d = e.device ?: return false
+        val d = source(e) ?: return false
         val p = pad(d) ?: return true
         val s = p.st
         fun has(a: Int) = d.getMotionRange(a, InputDevice.SOURCE_JOYSTICK) != null
