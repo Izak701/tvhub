@@ -205,50 +205,71 @@ object GameAudio {
  * «Погасить экран» во время игры: чёрное окно поверх игры. На AMOLED чёрные пиксели не светятся — экран как выключенный,
  * а игра продолжает работать и идёт на проектор (если при записи выбрано «Одно приложение» — чужие окна в запись не попадают).
  * Кнопку питания нажимать нельзя: Android тогда останавливает отрисовку игры.
+ * Если включена спецвозможность Пульта — окно закрывает и шторку, и полоску навигации, а включить экран можно кнопкой громкости.
+ * Без неё — обычное окно «поверх других»: шторка и полоска остаются видны.
  */
 object ScreenOff {
     private var view: android.widget.TextView? = null
+    private var wm: android.view.WindowManager? = null
     private val ui = android.os.Handler(Looper.getMainLooper())
 
-    fun canShow(ctx: Context) = android.provider.Settings.canDrawOverlays(ctx)
+    fun canShow(ctx: Context) = PultAccessibility.inst != null || android.provider.Settings.canDrawOverlays(ctx)
+
+    /** Гасит весь экран (со шторкой и полоской) — только через спецвозможность. */
+    val full get() = PultAccessibility.inst != null
 
     val shown get() = view != null
 
     fun show(ctx: Context): Boolean {
         if (view != null) return true
-        if (!canShow(ctx)) return false
-        val app = ctx.applicationContext
-        val wm = app.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        val a11y = PultAccessibility.inst
+        if (a11y == null && !android.provider.Settings.canDrawOverlays(ctx)) return false
+        val host: Context = a11y ?: ctx.applicationContext
+        val w = host.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         return try {
-            val v = android.widget.TextView(app)
+            val v = android.widget.TextView(host)
             v.setBackgroundColor(android.graphics.Color.BLACK)
             v.setTextColor(0xFF555555.toInt())
-            v.textSize = 15f
+            v.textSize = 16f
             v.gravity = android.view.Gravity.CENTER
-            val hint = L.t("Экран погашен — игра идёт на проекторе\nДвойное касание — включить экран")
-            val clear = Runnable { v.text = "" } // через 3 с — полностью чёрный
-            fun showHint() { v.text = hint; ui.removeCallbacks(clear); ui.postDelayed(clear, 3000) }
+            v.setPadding(48, 0, 48, 0)
+            val hint = if (a11y != null) L.t("Экран погашен — игра идёт на проекторе\n\nВключить экран: двойное касание или кнопка громкости")
+                else L.t("Экран погашен — игра идёт на проекторе\n\nВключить экран: двойное касание")
+            val clear = Runnable { v.text = "" } // потом — полностью чёрный; одно касание показывает подсказку снова
+            fun showHint() { v.text = hint; ui.removeCallbacks(clear); ui.postDelayed(clear, 6000) }
             showHint()
-            val gd = android.view.GestureDetector(app, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            val app = ctx.applicationContext
+            val gd = android.view.GestureDetector(host, object : android.view.GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: android.view.MotionEvent) = true
                 override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { showHint(); return true }
                 override fun onDoubleTap(e: android.view.MotionEvent): Boolean { hide(app); return true }
             })
             v.setOnTouchListener { _, e -> gd.onTouchEvent(e); true }
             @Suppress("DEPRECATION")
-            val type = if (Build.VERSION.SDK_INT >= 26) android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else android.view.WindowManager.LayoutParams.TYPE_PHONE
+            val type = when {
+                a11y != null -> android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY   // выше шторки и полоски навигации
+                Build.VERSION.SDK_INT >= 26 -> android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                else -> android.view.WindowManager.LayoutParams.TYPE_PHONE
+            }
+            // весь физический экран, а не только «окно приложения» без полосок
+            val real = android.graphics.Point().also { @Suppress("DEPRECATION") w.defaultDisplay.getRealSize(it) }
+            val side = maxOf(real.x, real.y)
             val lp = android.view.WindowManager.LayoutParams(
-                android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT, type,
+                if (a11y != null) side else android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                if (a11y != null) side else android.view.WindowManager.LayoutParams.MATCH_PARENT, type,
                 // не берём фокус — кнопки геймпада по-прежнему идут в игру; экран не гаснет сам
                 android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                     android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 android.graphics.PixelFormat.OPAQUE
             )
+            lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
             lp.screenBrightness = 0f
             if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            wm.addView(v, lp)
-            view = v
-            Dbg.log("экран телефона погашен (игра продолжается)")
+            if (Build.VERSION.SDK_INT >= 30) lp.fitInsetsTypes = 0   // не отступать от шторки и полоски
+            w.addView(v, lp)
+            view = v; wm = w
+            a11y?.filterKeys(true)
+            Dbg.log("экран телефона погашен (игра продолжается)" + if (a11y != null) ", весь экран" else ", без шторки")
             true
         } catch (e: Throwable) {
             Dbg.log("погасить экран не удалось: $e")
@@ -259,7 +280,9 @@ object ScreenOff {
     fun hide(ctx: Context) {
         val v = view ?: return
         view = null
-        try { (ctx.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).removeView(v) } catch (e: Throwable) {}
+        PultAccessibility.inst?.filterKeys(false)
+        try { (wm ?: ctx.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).removeView(v) } catch (e: Throwable) {}
+        wm = null
     }
 }
 

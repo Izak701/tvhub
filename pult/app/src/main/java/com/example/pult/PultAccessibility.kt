@@ -67,7 +67,23 @@ class PultAccessibility : AccessibilityService() {
         cy = screenH() / 2f
     }
 
+    /** Кнопки громкости — пока экран погашен (ScreenOff): включают его. В остальное время кнопки не трогаем. */
+    fun filterKeys(on: Boolean) {
+        val i = serviceInfo ?: return
+        i.flags = if (on) i.flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            else i.flags and android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+        serviceInfo = i
+    }
+
+    override fun onKeyEvent(e: KeyEvent): Boolean {
+        if (!ScreenOff.shown) return false
+        if (e.keyCode != KeyEvent.KEYCODE_VOLUME_UP && e.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        if (e.action == KeyEvent.ACTION_UP) h.post { ScreenOff.hide(this) }
+        return true
+    }
+
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        ScreenOff.hide(this)
         inst = null
         removeCursor()
         removeSel()
