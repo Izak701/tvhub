@@ -197,6 +197,14 @@
                 <action android:name="com.example.tvlauncher.KEEP_AWAKE" />
             </intent-filter>
         </receiver>
+        <!-- Пульт: геймпад сейчас управляет телефоном -->
+        <receiver
+            android:name=".PadBusyReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.tvlauncher.PAD_BUSY" />
+            </intent-filter>
+        </receiver>
         <!-- Kino в фоне просит включить видео, присланное с телефона -->
         <receiver
             android:name=".KinoRelay"
