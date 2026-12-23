@@ -144,6 +144,9 @@ class WebPlayerActivity : AppCompatActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         web.setBackgroundColor(ContextCompat.getColor(this, R.color.bg))
         web.addJavascriptInterface(Bridge(), "KinoApp")
+        web.addJavascriptInterface(object {
+            @JavascriptInterface fun report(json: String, frame: String) { if (json.length < 200_000) runOnUiThread { epFrames[frame] = json } }
+        }, "KinoEpBridge")
         web.setOnTouchListener { _, _ -> lastTouch = System.currentTimeMillis(); false }
         installStreamHook()
 
@@ -478,7 +481,7 @@ else if(d.__kino==='pause'||d.__kino==='toggle')v.pause();
 else if(d.__kino==='seek'&&v.duration)v.currentTime=Math.max(0,Math.min(v.duration-1,v.currentTime+d.v));
 if(window.KinoApp)KinoApp.siteInfo(v.currentTime,v.duration||0,v.paused)}}catch(x){}
 Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try{f.contentWindow.postMessage(d,'*')}catch(x){}})})}catch(e){}
-})();"""
+})();""" + EpisodeDriver.FRAME_EP_LAZY_JS
         runCatching {
             if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
                 androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, hookJs, setOf("*")).also { docStart = true }
@@ -803,6 +806,30 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     }
     private var siteSavedAt = 0L
 
+    private val epFrames = LinkedHashMap<String, String>()
+
+    /**
+     * Какая серия выбрана на странице прямо сейчас — в название видео: «Сериал · 1 сезон, 25 серия».
+     * Потом страницу открывает уже плеер, и сайт может отметить на ней другую серию.
+     */
+    private fun withEpisode(title: String, go: (String) -> Unit) {
+        epFrames.clear()
+        web.evaluateJavascript("window.postMessage({kino:'scan'},'*')", null)
+        web.postDelayed({
+            if (isFinishing) return@postDelayed
+            web.evaluateJavascript(EpisodeDriver.FIND_JS) { r ->
+                val top = runCatching { org.json.JSONTokener(r).nextValue().toString() }.getOrNull()
+                val e = EpisodeDriver.activeOn(top) ?: epFrames.values.firstNotNullOfOrNull { EpisodeDriver.activeOn(it) }
+                // у серии своя страница — её заголовок точнее отметки в списке
+                val own = com.kino.app.data.Repo.epTag(title) != null && e?.third != true
+                val name = if (e == null || own) title else EpisodeDriver.fullName(title, e.first, e.second)
+                com.kino.app.Trail.add("серии", "на странице выбрана «${e?.first} ${e?.second}», название «$name»")
+                android.util.Log.i("KinoEp", "handoff name «$name»")
+                go(name)
+            }
+        }, 450)
+    }
+
     private fun handOff() {
         val fresh = found.keys.filter { it !in handed && adLike.none { a -> it.lowercase().contains(a) } }
         if (fresh.isEmpty() || isFinishing) return
@@ -816,7 +843,8 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
         rememberSitePosition(key)
         lastHandoff = Triple(key, url, web.url.orEmpty())
         Toast.makeText(this, if (key != url) "Открываю в плеере Kino · качеств: ${pageQualities.size}" else "Открываю в плеере Kino", Toast.LENGTH_SHORT).show()
-        PlayerActivity.open(this, listOf(key), listOf(title), 0, referer = web.url.orEmpty())
+        val page = web.url.orEmpty()
+        withEpisode(title) { PlayerActivity.open(this, listOf(key), listOf(it), 0, referer = page) }
     }
 
     /** Если сайт отдал список качеств — играем его («[1080p]…,[720p]…»), иначе — сам поток. */
@@ -879,7 +907,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             val key = playKey(list[0].key)
             rememberSitePosition(key)
             lastHandoff = Triple(key, list[0].key, page)
-            PlayerActivity.open(this, listOf(key), listOf(title.ifBlank { list[0].value }), 0, referer = page); return
+            withEpisode(title.ifBlank { list[0].value }) { PlayerActivity.open(this, listOf(key), listOf(it), 0, referer = page) }; return
         }
         // master-плейлист обычно первый .m3u8; показываем всё
         MaterialAlertDialogBuilder(this).setTitle("Найдено видео")

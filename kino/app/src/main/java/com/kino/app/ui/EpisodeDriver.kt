@@ -246,17 +246,53 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 val activeSeason = seasons.firstOrNull { it.active }?.index
                 if (activeSeason != null && episodes.count { it.active } > 1)
                     episodes = episodes.map { if (it.active && it.season >= 0 && it.season != activeSeason) it.copy(active = false) else it }
+                applyCurrent()
             }.onFailure { episodes = emptyList(); seasons = emptyList() }
     }
 
-    /** Серия из списка по названию видео («…Сезон 2, Серия 4»); null — списка нет или такой серии нет. */
-    fun byName(name: String): Ep? {
-        val t = com.kino.app.data.Repo.epTag(name) ?: return null
-        return episodes.firstOrNull { e ->
-            val sl = seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
-            val et = com.kino.app.data.Repo.epTag("$sl ${e.label}") ?: return@firstOrNull false
-            et == t || (et.substringAfter('e') == t.substringAfter('e') && (et.startsWith("s0e") || t.startsWith("s0e")))
+    private fun seasonLabel(e: Ep) = seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
+
+    /** Серия с таким номером («s2e4»; s0 — сезон не назван: тогда сначала ищем в активном). */
+    private fun byTag(t: String): Ep? {
+        fun split(x: String) = x.substringBefore('e') to x.substringAfter('e')
+        val (ws, we) = split(t)
+        val hits = episodes.filter { e ->
+            val (s, n) = split(com.kino.app.data.Repo.epTag("${seasonLabel(e)} | ${e.label}") ?: return@filter false)
+            n == we && (s == ws || s == "s0" || ws == "s0")
         }
+        val act = seasons.firstOrNull { it.active }?.index
+        return hits.firstOrNull { act != null && it.season == act } ?: hits.firstOrNull()
+    }
+
+    /** Серия из списка по названию видео («…Сезон 2, Серия 4»); null — списка нет или такой серии нет. */
+    fun byName(name: String): Ep? = com.kino.app.data.Repo.epTag(name)?.let { byTag(it) }
+
+    /** Включена через Kino: подпись, сезон, страница. Главнее всего, что отмечено на сайте. */
+    private var chosen: Ep? = null
+    private var chosenSeason = ""
+    /** Открыта не через список: номер из названия видео. */
+    private var nameTag: String? = null
+
+    /**
+     * Отметить в списке серию, которая действительно играет. Отметке сайта не верим: на заново открытой странице
+     * он выделяет свою (первую, последнюю или ту, что готовили заранее) — отсюда были неверный номер и «следующая».
+     */
+    private fun applyCurrent() {
+        if (episodes.isEmpty()) return
+        val c = chosen
+        val hit: Ep? = when {
+            c != null -> episodes.firstOrNull { it.label == c.label && (chosenSeason.isEmpty() || seasons.isEmpty() || seasonLabel(it) == chosenSeason) }
+                ?: byName("$chosenSeason | ${c.label}")
+            nameTag != null -> byTag(nameTag!!)
+            // у страницы серии своя ссылка пустая (она уже открыта), у остальных — есть
+            else -> episodes.singleOrNull { it.frame.isEmpty() && (it.href.isBlank() || same(it.href, page)) }?.takeIf { episodes.size > 1 }
+                ?: PAGE_EP.find(page)?.let { m -> m.groupValues.drop(1).filter { it.isNotEmpty() }.let { byTag("s${it[0].toInt()}e${it[1].toInt()}") } }
+                ?: return   // узнать неоткуда — остаётся отметка сайта
+        }
+        android.util.Log.i("KinoEp", "играет «${hit?.label}» (${if (c != null) "выбрана" else nameTag ?: "страница"}), сайт отметил «${episodes.firstOrNull { it.active }?.label}»")
+        // серии нет в списке (показан другой сезон) — лучше без отметки, чем чужая
+        episodes = episodes.map { it.copy(active = it === hit) }
+        if (hit != null && hit.season >= 0) seasons = seasons.map { it.copy(active = it.index == hit.season) }
     }
 
     /** Что сейчас играет (открыли с сайта, а не через список): поток и отмеченная серия. */
@@ -268,17 +304,8 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
 
     /** Сверить «активную» серию с названием текущего видео («Сезон 2, Серия 4»): сайт мог пометить не ту. */
     fun alignActive(name: String?) {
-        if (name.isNullOrBlank() || episodes.isEmpty()) return
-        fun n(t: String, re: String) = Regex(re, RegexOption.IGNORE_CASE).find(t)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
-        val epN = n(name, "серия\\s*(\\d{1,3})|(\\d{1,3})\\s*-?\\s*(?:я\\s*)?серия|episode\\s*(\\d{1,3})") ?: return
-        val seN = n(name, "сезон\\s*(\\d{1,2})|(\\d{1,2})\\s*-?\\s*(?:й\\s*)?сезон|season\\s*(\\d{1,2})")
-        fun num(t: String) = Regex("\\d+").find(t)?.value?.toIntOrNull()
-        val season = seN?.let { s -> seasons.firstOrNull { num(it.label) == s }?.index }
-            ?: seasons.firstOrNull { it.active }?.index
-        val pool = if (season != null && seasons.size > 1) episodes.filter { it.season == season } else episodes
-        val hit = pool.firstOrNull { num(it.label) == epN } ?: return
-        episodes = episodes.map { it.copy(active = it === hit) }
-        if (hit.season >= 0) seasons = seasons.map { it.copy(active = it.index == hit.season) }
+        nameTag = name?.let { com.kino.app.data.Repo.epTag(it) }
+        applyCurrent()
     }
 
     // ---------------- субтитры и озвучка на странице ----------------
@@ -370,6 +397,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
 
     private fun mark(ep: Ep) {
         playingKey = ep.label + "|" + ep.season
+        chosen = ep; chosenSeason = seasonLabel(ep)
         if (ep.href.isNotBlank()) page = ep.href
         episodes = episodes.map { it.copy(active = it.index == ep.index && it.href == ep.href && it.season == ep.season) }
         if (ep.season >= 0) seasons = seasons.map { it.copy(active = it.index == ep.season) }
@@ -557,6 +585,39 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 java.io.ByteArrayInputStream(out.toByteArray(Charsets.UTF_8)))
         }
 
+        /** Номер серии в адресе: «#t:1-s:1-e:25», «/1-season/25-episode», «/1-sezon/25-seriya». */
+        private val PAGE_EP = Regex("""s:(\d{1,2})-e:(\d{1,3})|/(\d{1,2})-(?:season|sezon)/(\d{1,3})-(?:episode|seriya|seria)""")
+
+        /** Название сериала без «1 сезон», «25 серия», «1–26 серия». */
+        fun baseName(name: String): String = com.kino.app.ui.home.Covers.cleanTitle(name).replace(BASE_CUT, "").trim()
+        private val BASE_CUT = Regex("""(?i)\s*[·,–—-]?\s*((\d+\s*[-–—,]\s*)*\d+\s*(-?й\s*)?сезон|сезон\s*\d+|((\d+\s*[-–—,]\s*)*\d+\s*(-?я\s*)?)?(серия|серии|серий|эпизод|episode)).*$""")
+
+        private val SEASON_IN_TITLE = Regex("""(?i)(?<![\d–—-])\d{1,2}\s*(?:-?й\s*)?сезон|сезон\s*\d{1,2}(?!\s*[-–—]\s*\d)""")
+
+        /** «Сериал · 1 сезон, 25 серия». */
+        fun fullName(title: String, season: String, ep: String): String {
+            val base = baseName(title)
+            // на странице сезоны не перечислены, но в заголовке он есть («2 сезон 1–12 серия») — не теряем
+            val se = season.ifBlank { SEASON_IN_TITLE.find(title)?.value?.trim().orEmpty() }
+            val l = if (se.isNotBlank() && !ep.contains("сезон", true)) "$se, $ep" else ep
+            return if (base.isNotBlank() && !l.contains(base, true)) "$base · $l" else l
+        }
+
+        /** Серия, отмеченная на открытой странице (ответ FIND_JS): сезон, серия, переключается ли на той же странице. null — неясно. */
+        fun activeOn(json: String?): Triple<String, String, Boolean>? = runCatching {
+            val o = JSONObject(json!!)
+            val ss = o.optJSONArray("seasons") ?: JSONArray(); val es = o.optJSONArray("eps") ?: return null
+            if (es.length() < 2) return null
+            val season = (0 until ss.length()).map { ss.getJSONObject(it) }.firstOrNull { it.optBoolean("a") }
+            var act = (0 until es.length()).map { es.getJSONObject(it) }.filter { it.optBoolean("a") }
+            if (act.size > 1 && season != null) act = act.filter { it.optInt("s", -1) == season.getInt("i") }
+            val e = act.singleOrNull() ?: return null
+            Triple(season?.optString("t").orEmpty(), e.getString("t"), e.optString("h").isBlank() && (0 until es.length()).count { es.getJSONObject(it).optString("h").isBlank() } > 1)
+        }.getOrNull()
+
+        /** То же, что FRAME_EP_JS, но ищет только по просьбе (обычный просмотр сайта не замедляем). */
+        val FRAME_EP_LAZY_JS: String get() = FRAME_EP_JS.replace("if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',later);else later();", "")
+
         private val subExts = setOf("vtt", "srt", "ass", "ssa")
         private val known = HashMap<String, LinkedHashMap<String, String>>()
         private fun key(page: String) = page.substringBefore('#').trimEnd('/')
@@ -677,8 +738,9 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
  function scan(){try{var r=find(); if(!isTop&&window.KinoEpBridge){var o=JSON.parse(r); if(o.eps&&o.eps.length>=2)KinoEpBridge.report(r,location.href);}}catch(e){}}
  var n=0; function later(){if(n++<6)setTimeout(function(){scan();later();},n<3?1200:2500);}
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',later);else later();
- window.addEventListener('message',function(ev){var d=ev.data; if(!d||!d.kino||(d.kino!=='ep'&&d.kino!=='season'))return;
-  if(d.frame===location.href){var e=document.querySelector(d.kino==='season'?'[data-kino-season="'+d.i+'"]':'[data-kino-ep="'+d.i+'"]');
+ window.addEventListener('message',function(ev){var d=ev.data; if(!d||!d.kino||(d.kino!=='ep'&&d.kino!=='season'&&d.kino!=='scan'))return;
+  if(d.kino==='scan')scan();
+  if(d.kino!=='scan'&&d.frame===location.href){var e=document.querySelector(d.kino==='season'?'[data-kino-season="'+d.i+'"]':'[data-kino-ep="'+d.i+'"]');
    if(e){try{e.scrollIntoView({block:'center'})}catch(x){}
     if(e.tagName==='OPTION'){var s=e.parentElement;while(s&&s.tagName!=='SELECT')s=s.parentElement;if(s){s.value=e.value;s.dispatchEvent(new Event('change',{bubbles:true}));}}
     else e.click();}}

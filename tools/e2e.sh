@@ -114,6 +114,9 @@ shot 37_history_next 25
 adb logcat -d | grep -E "KinoEp" > $OUT/kinoep.txt
 key KEYCODE_BACK KEYCODE_BACK; sleep 2
 
+echo "== 5d2. Номера серий"
+bash tools/e2e-epnum.sh
+
 echo "== 5e. Мини-плеер (телефонный режим): «Назад» — видео дальше в уголке"
 adb shell am force-stop $PKG
 adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; scr phone
