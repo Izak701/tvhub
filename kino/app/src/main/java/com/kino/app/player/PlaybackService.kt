@@ -488,7 +488,7 @@ class PlaybackService : Service() {
                       val audioId: Int = -1, val spuId: Int = -1)
     /** Последний известный список. VLC о дорожках спрашиваем только в фоне: на главном потоке этот вопрос ждал смену потока — «зависание». */
     @Volatile var tracks = Tracks(); private set
-    private var tracksGen = 0   // номер запуска: ответ про прежнее видео не берём
+    @Volatile private var tracksGen = 0   // номер запуска: ответ про прежнее видео не берём
     private val tracksAsked = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Перечитать дорожки (в очереди VLC, то есть после смены потока); [then] — на главном потоке, если видео за это время не сменили. */
@@ -843,11 +843,11 @@ class PlaybackService : Service() {
         // после остановки плеер говорит «позиция 0» — дальше ничего не сохраняем, иначе место просмотра затрётся
         durationMs = 0L
         val m = mp
-        val med = runCatching { m.media }.getOrNull()
+        val gen = tracksGen
         if (!vlcIsBusy) runCatching { m.pause() }   // занят — ждать не будем: остановка всё равно следом в очереди
         detachNow(m)
         // в фоне; если за это время включили другое видео — его не трогаем
-        vlcBg { if (m.media === med) m.stop() }
+        vlcBg { if (gen == tracksGen) m.stop() }
         AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         foreground = false
