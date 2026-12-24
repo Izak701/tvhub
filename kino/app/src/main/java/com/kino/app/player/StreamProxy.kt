@@ -104,12 +104,14 @@ object StreamProxy {
                     break
                 } catch (e: java.net.SocketException) {
                     if (e.message?.contains("Broken pipe") == true || e.message?.contains("reset") == true) return
-                    if (++tries >= 3) return
+                    if (++tries >= 4) return
+                    Thread.sleep(300L * tries)   // отказ часто мгновенный: сразу повторять бесполезно
                 } catch (e: java.io.IOException) {
-                    if (++tries >= 3) return
+                    if (++tries >= 4) return
+                    Thread.sleep(300L * tries)   // отказ часто мгновенный: сразу повторять бесполезно
                 }
             }
-            if (pos <= to) return // кусок не дочитали и за три попытки
+            if (pos <= to) return // кусок не дочитали и за четыре попытки
         }
         out.flush()
     }
