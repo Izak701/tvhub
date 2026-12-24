@@ -66,6 +66,7 @@ class KinoApp : Application() {
                 runCatching { com.kino.app.player.YtAccount.importLogin(f.readText()) }; f.delete() }
         com.kino.app.player.YtAccount.init(this)
         com.kino.app.data.NewEpisodes.schedule(this)
+        com.kino.app.data.Background.listenClose(this)
         com.kino.app.data.Background.start(this) // на ТВ — ждать видео с телефона
     }
 

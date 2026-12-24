@@ -51,6 +51,23 @@ object Background {
         return viaLauncher
     }
 
+    /**
+     * «Очистка» в лаунчере: закрыть Kino целиком. Приёмник живёт в процессе (не в манифесте), чтобы закрытый Kino не запускался ради этого.
+     * Идёт скачивание — не трогаем, иначе файл оборвётся.
+     */
+    fun listenClose(c: Context) {
+        androidx.core.content.ContextCompat.registerReceiver(c, object : BroadcastReceiver() {
+            override fun onReceive(x: Context, i: Intent) {
+                if (com.kino.app.player.DownloadService.running) return
+                com.kino.app.player.PlaybackService.instance?.close()
+                listOf(Keeper::class.java, com.kino.app.player.PlaybackService::class.java, com.kino.app.ht.HtSender::class.java, com.kino.app.ht.HtSpeaker::class.java)
+                    .forEach { s -> runCatching { c.stopService(Intent(c, s)) } }
+                // 1,5 с — дописать историю на диск
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 1500)
+            }
+        }, android.content.IntentFilter("com.kino.app.CLOSE"), androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+    }
+
     /** Держит процесс и обмен по Wi‑Fi живыми. */
     class Keeper : Service() {
         override fun onBind(i: Intent?): IBinder? = null
