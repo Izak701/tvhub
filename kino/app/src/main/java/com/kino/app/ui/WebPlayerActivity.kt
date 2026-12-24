@@ -497,6 +497,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     }
 
     private fun sniff(url: String, force: Boolean = false) {
+        if (EpisodeDriver.isPreview(url)) return
         val lower = url.lowercase()
         val ext = Formats.ext(Uri.parse(url).lastPathSegment ?: "")
         if (EpisodeDriver.isSubFile(url)) {  // субтитры сайта — плеер Kino покажет кнопку «Субтитры»

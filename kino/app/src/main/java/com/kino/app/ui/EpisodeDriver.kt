@@ -151,6 +151,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     }
 
     private fun sniff(url: String) {
+        if (isPreview(url)) return
         val lower = url.lowercase()
         val ext = Formats.ext(android.net.Uri.parse(url).lastPathSegment ?: "")
         if (isSubFile(url)) {
@@ -558,6 +559,9 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
     }
 
     companion object {
+        /** Немые мини-ролики, которые Яндекс крутит в результатах поиска, — это не само видео. */
+        fun isPreview(url: String) = android.net.Uri.parse(url).host.orEmpty().startsWith("video-preview.")
+
         /** Загрузить страницу встроенного плеера сами и вставить в неё наши скрипты (для WebView без DOCUMENT_START_SCRIPT). */
         fun injectFrame(r: WebResourceRequest, script: String): WebResourceResponse? {
             val url = r.url.toString()
