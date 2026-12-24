@@ -405,7 +405,8 @@ class PlaybackService : Service() {
             media.addOption(":input-slave=" + if (audioStep == 0 && ytChunk(a)) StreamProxy.wrapYoutube(a) else a); a
         }
         handler.removeCallbacks(audioCheck)
-        if (audioNow != null) handler.postDelayed(audioCheck, 4000)
+        audioPolls = 0; audioPoked = false; audioFrom = -1L
+        if (audioNow != null) handler.postDelayed(audioCheck, 2000)
         // продолжение: стартуем с начала и, как только поток пошёл, перематываем сами и проверяем,
         // что действительно оказались на нужном месте (":start-time" многие потоки игнорируют или на нём виснут)
         if (startMs > 0 && startFallback == it.uri) media.addOption(":start-time=${startMs / 1000.0}")
@@ -687,22 +688,71 @@ class PlaybackService : Service() {
      * Видео идёт, а звука нет (дорожка не загрузилась или выключена) — у части музыкальных роликов.
      * Включаем найденную дорожку; если её нет — та же напрямую, потом другие дорожки, с того же места.
      */
-    private val audioCheck = Runnable { if (audioNow != null) refreshTracks { checkAudio() } }
-    private fun checkAudio() {
-        if (audioNow == null || runCatching { !mp.isPlaying }.getOrDefault(true)) return
+    private var audioPolls = 0
+    private var audioPoked = false      // дорожку уже перевключали
+    private var audioFrom = -1L         // с какого места видео пошло
+    /** Проверяем, пока звук не подтвердится: на проекторе видео может начаться и через 10 секунд. */
+    private val audioCheck = object : Runnable {
+        override fun run() {
+            if (audioNow == null || ext != null || ++audioPolls > 120) return
+            handler.postDelayed(this, 1500)
+            if (vlcIsBusy || !runCatching { mp.isPlaying }.getOrDefault(false)) return
+            val t = vlcTime()
+            if (t <= 0) return
+            // перемотка на место продолжения — отсчёт заново
+            if (audioFrom < 0 || t < audioFrom || System.currentTimeMillis() - seekAt < 2500) { audioFrom = t; return }
+            if (t - audioFrom < 2000) return    // видео идёт меньше 2 секунд — звук ещё мог не подойти
+            val m = mp; val gen = tracksGen
+            refreshTracks {
+                vlcStopper.execute {
+                    val sound = soundPlayed(m)
+                    handler.post { if (gen == tracksGen) checkAudio(sound) }
+                }
+            }
+        }
+    }
+
+    /** Дошёл ли звук до динамика; null — плеер не ведёт счёт. */
+    private fun soundPlayed(m: MediaPlayer): Boolean? = runCatching {
+        val media = m.media ?: return null
+        try {
+            val st = media.stats ?: return null
+            if (st.decodedVideo <= 0 && st.decodedAudio <= 0) null else st.playedAbuffers > 0
+        } finally { media.release() }
+    }.getOrNull()
+
+    private fun checkAudio(sound: Boolean?) {
+        if (audioNow == null || !runCatching { mp.isPlaying }.getOrDefault(false)) return
         val real = tracks.audio
         val q = qualities.getOrNull(qualityIdx)
         when {
             real.isNotEmpty() && tracks.audioId < 0 -> {
-                android.util.Log.w("KinoYT", "звук был выключен — включаю"); pickAudio(real[0].id)
+                android.util.Log.w("KinoYT", "звук был выключен — включаю"); audioFrom = -1L; pickAudio(real[0].id)
             }
-            real.isNotEmpty() -> Unit
-            q != null && audioStep < 1 + q.audioAlts.size && !tooManyRestarts() -> {
+            real.isNotEmpty() && sound != false -> handler.removeCallbacks(audioCheck)   // звук есть
+            // дорожка есть, но молчит — включить её заново, видео не прерывая
+            real.isNotEmpty() && !audioPoked -> {
+                audioPoked = true; audioFrom = -1L
+                android.util.Log.w("KinoYT", "дорожка молчит — включаю заново")
+                val id = tracks.audioId; vlcDo { mp.setAudioTrack(-1); mp.setAudioTrack(id) }
+            }
+            tooManyRestarts() -> handler.removeCallbacks(audioCheck)
+            q != null && audioStep < 1 + q.audioAlts.size -> {
                 audioStep++
                 android.util.Log.w("KinoYT", "нет звука — запасной вариант $audioStep/${1 + q.audioAlts.size}")
                 playCurrent(vlcTime().coerceAtLeast(0L), keepQuality = true)
             }
-            else -> android.util.Log.w("KinoYT", "нет звука — запасные варианты кончились")
+            else -> {
+                handler.removeCallbacks(audioCheck)
+                android.util.Log.w("KinoYT", "нет звука — запасные варианты кончились")
+                // последнее средство: поток, где звук вместе с видео (обычно 360p)
+                val i = qualities.indexOfFirst { it.audio == null && it.height > 0 && it.url != null }
+                if (i >= 0) {
+                    qualityIdx = i
+                    listener?.onInfo("Звук не загрузился — включаю ${qualities[i].label}")
+                    playCurrent(vlcTime().coerceAtLeast(0L), keepQuality = true)
+                }
+            }
         }
     }
     /** YouTube напрямую, без посредника (если с ним не пошло) */
@@ -836,7 +886,7 @@ class PlaybackService : Service() {
 
     /** Остановить и убрать уведомление. */
     fun close() {
-        handler.removeCallbacks(stallCheck); handler.removeCallbacks(loopCheck)
+        handler.removeCallbacks(stallCheck); handler.removeCallbacks(loopCheck); handler.removeCallbacks(audioCheck)
         handler.removeCallbacks(sponsorCheck); handler.removeCallbacks(markWatched)
         savePos()
         handler.removeCallbacks(saver)
