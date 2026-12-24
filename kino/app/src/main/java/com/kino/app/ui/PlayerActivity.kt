@@ -116,7 +116,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
             mp?.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
             info("Субтитры: $name")
-            handler.postDelayed({ updateTrackButtons() }, 800)
+            handler.postDelayed({ svc?.refreshTracks(); updateTrackButtons() }, 800)
         }.onFailure { info("Не удалось загрузить субтитры") }
     }
 
@@ -208,7 +208,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return@Runnable
         val uri = s.current()?.uri
         if (uri != healUri) { healUri = uri; heals = 0 }
-        if (isFinishing || toMini || voutNow > 0 || heals >= 2 || !s.mp.isPlaying || s.mp.videoTracksCount <= 0) return@Runnable
+        if (isFinishing || toMini || voutNow > 0 || heals >= 2 || !s.mp.isPlaying || s.vlcIsBusy || s.mp.videoTracksCount <= 0) return@Runnable
         heals++
         // обычное восстановление (например, после разворота мини-плеера) — не ошибка: в журнал, но не на экран режима разработчика
         android.util.Log.i("KinoPlay", "видео пропало — возвращаю ($heals)")
@@ -339,8 +339,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onVlcEvent(ev: MediaPlayer.Event) {
         when (ev.type) {
-            MediaPlayer.Event.Playing -> { stopEmbed(); playBtn.setImageResource(R.drawable.ic_pause); buffering(false); updateTrackButtons(); theaterSync() }
-            MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted -> updateTrackButtons()
+            MediaPlayer.Event.Playing -> { stopEmbed(); playBtn.setImageResource(R.drawable.ic_pause); buffering(false); theaterSync() }
             MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> playBtn.setImageResource(R.drawable.ic_play)
             MediaPlayer.Event.Buffering -> buffering(ev.buffering < 100f)
             MediaPlayer.Event.LengthChanged -> {
@@ -420,6 +419,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     override fun onError(msg: String) { hideSplash(); showError(msg) }
 
     override fun onInfo(msg: String) = info(msg)
+
+    override fun onTracks() = updateTrackButtons()
 
     override fun onClosed() {
         if (sleepAtEnd) { sleepAtEnd = false; info("Спокойной ночи 🌙"); finish(); return }
@@ -709,7 +710,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun checkChapters() {
         val s = svc ?: return
         val uri = s.current()?.uri ?: return
-        if (chaptersFor == uri || duration <= 0) return
+        if (chaptersFor == uri || duration <= 0 || s.vlcIsBusy) return
         chaptersFor = uri; skippedAsk.clear(); chapterSegs = emptyList()
         chapterSegs = runCatching {
             val ch = s.mp.getChapters(-1) ?: return@runCatching emptyList()
@@ -1868,8 +1869,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     // ---------------- озвучка и субтитры ----------------
 
-    private fun realAudio() = mp?.audioTracks?.filter { it.id >= 0 }.orEmpty()
-    private fun realSpu() = mp?.spuTracks?.filter { it.id >= 0 }.orEmpty()
+    private fun realAudio() = svc?.tracks?.audio.orEmpty()
+    private fun realSpu() = svc?.tracks?.spu.orEmpty()
     /** Субтитры сайта, которые уже подключены к видео (дальше они — обычная дорожка). */
     private val addedSubs = HashSet<String>()
     private fun siteSubs() = epDriver?.subs?.filterKeys { it !in addedSubs }.orEmpty()
@@ -1882,16 +1883,16 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     private fun audioMenu() {
-        val p = mp ?: return
+        val s = svc ?: return
         val tracks = realAudio().takeIf { it.size > 1 }.orEmpty()
         val voices = epDriver?.voices.orEmpty().takeIf { it.size > 1 }.orEmpty()
         if (tracks.isEmpty() && voices.isEmpty()) { info("Выбрать нечего"); return }
         val names = tracks.map { "🔊 " + it.name } + voices.map { "🎙 " + it.label }
-        val cur = tracks.indexOfFirst { it.id == p.audioTrack }.takeIf { it >= 0 }
+        val cur = tracks.indexOfFirst { it.id == s.tracks.audioId }.takeIf { it >= 0 }
             ?: voices.indexOfFirst { it.active }.takeIf { it >= 0 }?.plus(tracks.size) ?: -1
         YtSheet.choice(this, if (voices.isNotEmpty()) "Озвучка" else "Аудиодорожка", names, cur,
             YtSheet.Item(R.drawable.ic_history, "Задержка звука") { delayDialog(audio = true) }) { w ->
-            if (w < tracks.size) p.setAudioTrack(tracks[w].id) else pickVoice(voices[w - tracks.size])
+            if (w < tracks.size) s.pickAudio(tracks[w].id) else pickVoice(voices[w - tracks.size])
         }
     }
 
@@ -1915,16 +1916,16 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     private fun subsMenu() {
-        val p = mp ?: return
+        val s = svc ?: return
         val tracks = realSpu()
         val site = siteSubs().entries.toList()
         val names = mutableListOf("Выключить") + tracks.map { it.name } + site.map { "🌐 " + it.value }
-        val cur = if (p.spuTrack < 0) 0 else tracks.indexOfFirst { it.id == p.spuTrack } + 1
+        val cur = if (s.tracks.spuId < 0) 0 else tracks.indexOfFirst { it.id == s.tracks.spuId } + 1
         YtSheet.choice(this, "Субтитры", names, cur,
             YtSheet.Item(R.drawable.ic_history, "Задержка субтитров") { delayDialog(audio = false) }) { w ->
                 when {
-                    w == 0 -> p.setSpuTrack(-1)
-                    w <= tracks.size -> p.setSpuTrack(tracks[w - 1].id)
+                    w == 0 -> s.pickSpu(-1)
+                    w <= tracks.size -> s.pickSpu(tracks[w - 1].id)
                     else -> loadSiteSub(site[w - 1 - tracks.size].key, site[w - 1 - tracks.size].value)
                 }
             }
@@ -1956,7 +1957,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     addedSubs += url
                     info("Субтитры: ${label.substringBefore(" · ")}")
                 } else info("Плеер не принял субтитры")
-                handler.postDelayed({ updateTrackButtons() }, 800)
+                handler.postDelayed({ svc?.refreshTracks(); updateTrackButtons() }, 800)
             }
         }.start()
     }
@@ -2085,7 +2086,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         items += YtSheet.Item(R.drawable.ic_speed, "Скорость", if (s.rate == 1f) "Обычная" else "${s.rate}×") { speedMenu() }
         embed?.let { e -> items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (e.captions) "Вкл." else "Выкл.") { e.setCaptions(!e.captions) } }
         if (embed == null && (realSpu().isNotEmpty() || siteSubs().isNotEmpty())) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры",
-            if ((mp?.spuTrack ?: -1) < 0) "Выкл." else "Вкл.") { subsMenu() }
+            if (s.tracks.spuId < 0) "Выкл." else "Вкл.") { subsMenu() }
         if (realAudio().size > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audioMenu() }
         items += YtSheet.Item(R.drawable.ic_rotate, "Повтор видео", if (s.loopOne) "Вкл." else "Выкл.") {
             s.loopOne = !s.loopOne; info(if (s.loopOne) "Видео будет повторяться" else "Повтор выключен") }
@@ -2587,14 +2588,14 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun showInfo() {
         val s = svc ?: return
         val it = s.current() ?: return
-        val v = s.mp.currentVideoTrack
+        val v = if (s.vlcIsBusy) null else s.mp.currentVideoTrack
         val text = buildString {
             append("Файл: ${it.name}\n")
             append("Путь: ${it.uri}\n")
             if (duration > 0) append("Длительность: ${fmt(duration)}\n")
             if (v != null) append("Видео: ${v.width}×${v.height}, кодек ${v.codec ?: "?"}\n")
             s.qualities.getOrNull(s.qualityIdx)?.let { q -> append("Качество: ${q.label}\n") }
-            append("Аудиодорожек: ${s.mp.audioTracksCount}, субтитров: ${s.mp.spuTracksCount}\n")
+            append("Аудиодорожек: ${s.tracks.audio.size}, субтитров: ${s.tracks.spu.size}\n")
             append("Декодирование: ${if (s.hw) "аппаратное (авто)" else "программное"}")
         }
         MaterialAlertDialogBuilder(this).setTitle("Информация").setMessage(text).setPositiveButton("OK", null).show()

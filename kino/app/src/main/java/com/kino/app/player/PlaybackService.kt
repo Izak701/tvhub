@@ -72,6 +72,8 @@ class PlaybackService : Service() {
         fun onSegments() {}
         /** ссылка на поток с сайта не открылась: невидимо обновить её со страницы сайта. true — взялись */
         fun onNeedFreshLink(): Boolean = false
+        /** обновился список дорожек ([tracks]) */
+        fun onTracks() {}
     }
 
     var listener: Listener? = null
@@ -416,6 +418,7 @@ class PlaybackService : Service() {
         // setMedia сначала останавливает прежний поток — у сетевого это секунды («зависание» на главном потоке).
         // Делаем в той же фоновой очереди, что и остановки: порядок сохраняется, экран не ждёт.
         val m = mp; val r = rate
+        tracksGen++; tracks = Tracks(); tracksAsked.set(false)
         lastVlcTime = startMs.coerceAtLeast(0); lastVlcLen = 0L
         vlcBg { runCatching { m.setMedia(media); m.play(); m.setRate(r) }; media.release() }
 
@@ -477,6 +480,35 @@ class PlaybackService : Service() {
         vlcBusy.incrementAndGet()
         vlcStopper.execute { try { runCatching(block) } finally { vlcBusy.decrementAndGet() } }
     }
+    /** VLC занят сменой/остановкой потока: прямой вопрос к нему сейчас подвесил бы экран. */
+    val vlcIsBusy: Boolean get() = vlcBusy.get() > 0
+
+    /** Дорожки звука и субтитров и какие из них включены (-1 — выключено). */
+    data class Tracks(val audio: List<MediaPlayer.TrackDescription> = emptyList(), val spu: List<MediaPlayer.TrackDescription> = emptyList(),
+                      val audioId: Int = -1, val spuId: Int = -1)
+    /** Последний известный список. VLC о дорожках спрашиваем только в фоне: на главном потоке этот вопрос ждал смену потока — «зависание». */
+    @Volatile var tracks = Tracks(); private set
+    private var tracksGen = 0   // номер запуска: ответ про прежнее видео не берём
+    private val tracksAsked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Перечитать дорожки (в очереди VLC, то есть после смены потока); [then] — на главном потоке, если видео за это время не сменили. */
+    fun refreshTracks(then: (() -> Unit)? = null) {
+        if (!tracksAsked.compareAndSet(false, true) && then == null) return   // уже в очереди
+        val gen = tracksGen; val m = mp
+        vlcStopper.execute {
+            tracksAsked.set(false)
+            val t = runCatching {
+                Tracks(m.audioTracks?.filter { it.id >= 0 }.orEmpty(), m.spuTracks?.filter { it.id >= 0 }.orEmpty(), m.audioTrack, m.spuTrack)
+            }.getOrNull() ?: return@execute
+            handler.post {
+                if (gen != tracksGen) return@post
+                tracks = t; listener?.onTracks(); then?.invoke()
+            }
+        }
+    }
+    fun pickAudio(id: Int) { tracks = tracks.copy(audioId = id); vlcDo { mp.setAudioTrack(id) } }
+    fun pickSpu(id: Int) { tracks = tracks.copy(spuId = id); vlcDo { mp.setSpuTrack(id) } }
+
     private fun lenNow(): Long = ext?.lenMs ?: durationMs
 
     fun play() { requestFocus(); ext?.let { it.play(); updateSession(); return }; vlcDo { mp.play() }; updateSession() }
@@ -547,7 +579,7 @@ class PlaybackService : Service() {
     /** Куда перематываем сейчас (для полосы, пока поток догружается), или -1. */
     fun pendingSeek(): Long = if (System.currentTimeMillis() - seekAt < 2500) seekTarget else -1L
 
-    fun setSpeed(r: Float) { rate = r; ext?.setRate(r); mp.setRate(r); updateSession() }
+    fun setSpeed(r: Float) { rate = r; ext?.setRate(r); vlcDo { mp.setRate(r) }; updateSession() }
 
     fun setQuality(i: Int) {
         if (i !in qualities.indices) return
@@ -579,7 +611,7 @@ class PlaybackService : Service() {
             val subs = YouTube.subtitles(u)
             if (subs.isNotEmpty()) handler.post {
                 if (current()?.uri != u) return@post
-                subs.forEach { (_, url) -> runCatching { mp.addSlave(org.videolan.libvlc.interfaces.IMedia.Slave.Type.Subtitle, Uri.parse(url), false) } }
+                subs.forEach { (_, url) -> vlcDo { mp.addSlave(org.videolan.libvlc.interfaces.IMedia.Slave.Type.Subtitle, Uri.parse(url), false) } }
             }
             // SponsorBlock
             if (prefs().getBoolean("sponsorblock", true)) {
@@ -602,7 +634,7 @@ class PlaybackService : Service() {
             // сами пропускаем только «Пропускать сразу»; «Спрашивать» — кнопка в плеере
             for ((a, b, cat) in seg) if (t in a until b - 500 && a !in skipped && Segments.mode(this@PlaybackService, cat) == Segments.AUTO) {
                 skipped += a
-                runCatching { mp.time = b }
+                vlcDo { mp.setTime(b) }
                 listener?.onInfo("Пропущено: " + YouTube.sponsorName(cat))
                 break
             }
@@ -655,13 +687,14 @@ class PlaybackService : Service() {
      * Видео идёт, а звука нет (дорожка не загрузилась или выключена) — у части музыкальных роликов.
      * Включаем найденную дорожку; если её нет — та же напрямую, потом другие дорожки, с того же места.
      */
-    private val audioCheck = Runnable {
-        if (audioNow == null || runCatching { !mp.isPlaying }.getOrDefault(true)) return@Runnable
-        val real = runCatching { mp.audioTracks?.filter { it.id >= 0 } }.getOrNull().orEmpty()
+    private val audioCheck = Runnable { if (audioNow != null) refreshTracks { checkAudio() } }
+    private fun checkAudio() {
+        if (audioNow == null || runCatching { !mp.isPlaying }.getOrDefault(true)) return
+        val real = tracks.audio
         val q = qualities.getOrNull(qualityIdx)
         when {
-            real.isNotEmpty() && runCatching { mp.audioTrack }.getOrDefault(0) < 0 -> {
-                android.util.Log.w("KinoYT", "звук был выключен — включаю"); runCatching { mp.audioTrack = real[0].id }
+            real.isNotEmpty() && tracks.audioId < 0 -> {
+                android.util.Log.w("KinoYT", "звук был выключен — включаю"); pickAudio(real[0].id)
             }
             real.isNotEmpty() -> Unit
             q != null && audioStep < 1 + q.audioAlts.size && !tooManyRestarts() -> {
@@ -811,7 +844,7 @@ class PlaybackService : Service() {
         durationMs = 0L
         val m = mp
         val med = runCatching { m.media }.getOrNull()
-        runCatching { m.pause() }
+        if (!vlcIsBusy) runCatching { m.pause() }   // занят — ждать не будем: остановка всё равно следом в очереди
         detachNow(m)
         // в фоне; если за это время включили другое видео — его не трогаем
         vlcBg { if (m.media === med) m.stop() }
@@ -827,6 +860,9 @@ class PlaybackService : Service() {
     // ---------------- события ----------------
 
     private fun onEvent(ev: MediaPlayer.Event) {
+        when (ev.type) {
+            MediaPlayer.Event.Playing, MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> refreshTracks()
+        }
         when (ev.type) {
             MediaPlayer.Event.Playing -> { com.kino.app.Trail.add("плеер", "играет"); ext = null; updateSession() }   // снова играет наш плеер — плеер YouTube отцепляем
             MediaPlayer.Event.Paused -> updateSession()
@@ -920,7 +956,7 @@ class PlaybackService : Service() {
     private fun resumeSeek(target: Long) {
         val uri = current()?.uri
         noSaveUntil = System.currentTimeMillis() + 60_000
-        if (kotlin.math.abs(vlcTime() - target) > 3000) { seekTarget = target; seekAt = System.currentTimeMillis(); mp.setTime(target) }
+        if (kotlin.math.abs(vlcTime() - target) > 3000) { seekTarget = target; seekAt = System.currentTimeMillis(); vlcDo { mp.setTime(target) } }
         handler.postDelayed({
             if (current()?.uri != uri || startedAt != target) return@postDelayed   // уже другое видео или «Сначала»
             val now = vlcTime()
@@ -955,7 +991,7 @@ class PlaybackService : Service() {
     /** «Сначала» в вопросе о продолжении. */
     fun restartFromBeginning() {
         resumeAsk = 0; pendingStart = 0; noSaveUntil = 0
-        mp.setTime(0)
+        vlcDo { mp.setTime(0) }
         current()?.let { c -> progressKeys(c).forEach { k -> Repo.progress[k]?.apply { position = 0; time = System.currentTimeMillis() } }; Repo.saveProgress() }
         startedAt = 0
         updateSession()

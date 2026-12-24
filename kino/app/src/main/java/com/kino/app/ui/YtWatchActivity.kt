@@ -1502,8 +1502,8 @@ class YtWatchActivity : AppCompatActivity() {
         items += YtSheet.Item(R.drawable.ic_skip_next, "Автовоспроизведение", if (autoplay()) "Вкл." else "Выкл.") {
             prefs().edit().putBoolean("yt_autoplay", !autoplay()).apply() }
         if (e != null) items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (e.captions) "Вкл." else "Выкл.") { e.setCaptions(!e.captions) }
-        else items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if ((s.mp.spuTrack) < 0) "Выкл." else "Вкл.") { subs() }
-        if (e == null && s.mp.audioTracks?.count { it.id >= 0 } ?: 0 > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audio() }
+        else items += YtSheet.Item(R.drawable.ic_subtitles, "Субтитры", if (s.tracks.spuId < 0) "Выкл." else "Вкл.") { subs() }
+        if (e == null && s.tracks.audio.size > 1) items += YtSheet.Item(R.drawable.ic_audiotrack, "Аудиодорожка") { audio() }
         YtSheet.menu(this, items)
     }
 
@@ -1521,17 +1521,17 @@ class YtWatchActivity : AppCompatActivity() {
     /** CC — субтитры, которые YouTube отдал вместе с видео. */
     private fun subs() {
         val s = svc ?: return
-        val tracks = s.mp.spuTracks?.filter { it.id >= 0 }.orEmpty()
+        val tracks = s.tracks.spu
         if (tracks.isEmpty()) { toast("У этого видео нет субтитров"); return }
-        val cur = if (s.mp.spuTrack < 0) 0 else tracks.indexOfFirst { it.id == s.mp.spuTrack } + 1
+        val cur = if (s.tracks.spuId < 0) 0 else tracks.indexOfFirst { it.id == s.tracks.spuId } + 1
         YtSheet.choice(this, "Субтитры", listOf("Выключить") + tracks.map { it.name }, cur) { w ->
-            s.mp.spuTrack = if (w == 0) -1 else tracks[w - 1].id }
+            s.pickSpu(if (w == 0) -1 else tracks[w - 1].id) }
     }
 
     private fun audio() {
         val s = svc ?: return
-        val tracks = s.mp.audioTracks?.filter { it.id >= 0 }.orEmpty()
-        YtSheet.choice(this, "Аудиодорожка", tracks.map { it.name }, tracks.indexOfFirst { it.id == s.mp.audioTrack }) { w -> s.mp.audioTrack = tracks[w].id }
+        val tracks = s.tracks.audio
+        YtSheet.choice(this, "Аудиодорожка", tracks.map { it.name }, tracks.indexOfFirst { it.id == s.tracks.audioId }) { w -> s.pickAudio(tracks[w].id) }
     }
 
     /** Трансляция — продолжить на проекторе/ТВ с Kino («Продолжить на…» в плеере). */
