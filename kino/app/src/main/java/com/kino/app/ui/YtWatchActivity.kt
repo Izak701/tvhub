@@ -185,9 +185,9 @@ class YtWatchActivity : AppCompatActivity() {
      */
     private fun reattach(s: PlaybackService) {
         if (!::video.isInitialized) return
-        runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() }
+        s.dropPicture()
         runCatching { s.mp.attachViews(video, null, false, false) }
-        runCatching { s.mp.setVideoTrackEnabled(true) }
+        s.showPicture()
         applyScale()
         video.post { runCatching { s.mp.updateVideoSurfaces() } }
     }
@@ -291,7 +291,7 @@ class YtWatchActivity : AppCompatActivity() {
         root.addView(leftCol, LinearLayout.LayoutParams(-1, 0, 1f))
         videoBox = Ratio(this).apply { setBackgroundColor(Color.BLACK) }
         leftCol.addView(videoBox, LinearLayout.LayoutParams(-1, -2))
-        video = VLCVideoLayout(this)
+        video = VideoLayout(this)
         videoBox.addView(video, FrameLayout.LayoutParams(-1, -1))
         // после полного экрана окно поворачивается обратно — VLC должен узнать новый размер, иначе чёрный экран
         video.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
@@ -391,8 +391,8 @@ class YtWatchActivity : AppCompatActivity() {
             when {
                 leaving != null -> {}   // картинку уже забрал полный экран / мини-плеер
                 isFinishing -> s.close()
-                !prefs().getBoolean("bg", true) -> { s.pause(); runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } }
-                else -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() }   // в фоне — звук
+                !prefs().getBoolean("bg", true) -> { s.pause(); s.dropPicture() }
+                else -> s.dropPicture()   // в фоне — звук
             }
         }
         if (bound) { runCatching { unbindService(conn) }; bound = false }
@@ -422,7 +422,7 @@ class YtWatchActivity : AppCompatActivity() {
     /** Отдать картинку другому экрану: видео отвязать, звук идёт дальше. */
     private fun handOver(why: String) {
         leaving = why
-        svc?.let { s -> if (s.listener === listener) s.listener = null; runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } }
+        svc?.let { s -> if (s.listener === listener) s.listener = null; s.dropPicture() }
     }
 
     // ---------------- полный экран — здесь же: видео не передаётся и не прерывается ----------------

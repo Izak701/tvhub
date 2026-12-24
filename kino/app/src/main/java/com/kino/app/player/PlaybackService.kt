@@ -208,7 +208,7 @@ class PlaybackService : Service() {
         mp.setEventListener(null)
         // stop/release у LibVLC может ждать сеть несколько секунд — не на главном потоке (было «зависание»)
         val m = mp; val lib = libVlc; val p = pfd; pfd = null
-        detachNow(m)
+        dropPicture()
         vlcStopper.execute { runCatching { m.stop() }; runCatching { m.release() }; runCatching { lib.release() }; runCatching { p?.close() } }
         super.onDestroy()
     }
@@ -219,6 +219,7 @@ class PlaybackService : Service() {
     fun setPlaylist(list: List<Item>, start: Int, referer: String, titleId: String?, sourceId: String?, startAtMs: Long = -1L) {
         loopOne = false
         savePos()
+        if (referer != this.referer || !referer.startsWith("http")) pickedH = 0   // другое видео, а не свежая ссылка или серия
         items.clear(); items += list
         index = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         this.referer = referer; this.titleId = titleId; this.sourceId = sourceId
@@ -373,7 +374,8 @@ class PlaybackService : Service() {
     private fun startMedia(it: Item, startMs: Long) {
         closePfd()
         durationMs = 0L; maxTime = 0L
-        val q = qualities.getOrNull(qualityIdx)
+        // «Авто» — один раз, при старте, лучшее под экран (сам VLC менял бы качество посреди просмотра)
+        val q = qualities.getOrNull(qualityIdx)?.let { if (it.url == null && it.maxHeight == 0) qualities[bestIndex(qualities)] else it }
         // «[1080p]a,[720p]b» без найденных вариантов — берём последнюю ссылку
         val raw = q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
         val ref = StreamHeaders.referer(raw, referer)
@@ -398,7 +400,8 @@ class PlaybackService : Service() {
         media.setHWDecoderEnabled(hw && !swDecode, false)
         media.addOption(":http-user-agent=${Play.currentUa}")
         if (ref.isNotBlank() && !viaProxy) media.addOption(":http-referrer=$ref")
-        if (q != null && q.maxHeight > 0) media.addOption(":adaptive-maxheight=${q.maxHeight}")
+        media.addOption(":adaptive-logic=highest")   // держать качество, не снижать при слабой сети
+        media.addOption(":adaptive-maxheight=${q?.maxHeight?.takeIf { h -> h > 0 } ?: deviceMaxHeight()}")
         audioNow = q?.audio?.let { a0 ->
             // запасной звук: 1 — та же дорожка напрямую (без посредника), дальше — другие дорожки
             val a = if (audioStep >= 2) q.audioAlts.getOrNull(audioStep - 2) ?: a0 else a0
@@ -483,6 +486,26 @@ class PlaybackService : Service() {
     }
     /** VLC занят сменой/остановкой потока: прямой вопрос к нему сейчас подвесил бы экран. */
     val vlcIsBusy: Boolean get() = vlcBusy.get() > 0
+
+    /**
+     * Экран исчезает, а VLC занят сменой/остановкой потока: его окно само зовёт setVideoTrack(-1) и ждёт секунды — «зависание».
+     * Обнуляем его счётчик картинок, тогда он не ждёт, а дорожку выключаем в фоне следом.
+     */
+    fun freePicture() {
+        if (!vlcIsBusy) return
+        val m = mp
+        runCatching { voutCount.setInt(m, 0) }.onFailure { android.util.Log.e("KinoPlay", "mVoutCount", it) }
+        vlcBg { if (!m.vlcVout.areViewsAttached()) m.setVideoTrackEnabled(false) }
+    }
+
+    /** Отвязать картинку от экрана (звук идёт дальше), не подвешивая экран. */
+    fun dropPicture() {
+        if (vlcIsBusy) freePicture() else runCatching { mp.setVideoTrackEnabled(false) }
+        runCatching { mp.detachViews() }
+    }
+
+    /** Картинка снова нужна. */
+    fun showPicture() = vlcDo { if (mp.videoTrack == -1) mp.setVideoTrackEnabled(true) }
 
     /** Дорожки звука и субтитров и какие из них включены (-1 — выключено). */
     data class Tracks(val audio: List<MediaPlayer.TrackDescription> = emptyList(), val spu: List<MediaPlayer.TrackDescription> = emptyList(),
@@ -582,9 +605,13 @@ class PlaybackService : Service() {
 
     fun setSpeed(r: Float) { rate = r; ext?.setRate(r); vlcDo { mp.setRate(r) }; updateSession() }
 
+    /** качество, выбранное руками: держим его при обновлении ссылки и на следующих сериях (0 — не выбирали) */
+    private var pickedH = 0
+
     fun setQuality(i: Int) {
         if (i !in qualities.indices) return
         qualityIdx = i
+        pickedH = maxOf(qualities[i].height, qualities[i].maxHeight)
         prefs().edit().putInt("qualityH", qualities[i].height.coerceAtLeast(qualities[i].maxHeight)).apply()
         val pos = vlcTime()
         playCurrent(pos, keepQuality = true)
@@ -745,13 +772,7 @@ class PlaybackService : Service() {
             else -> {
                 handler.removeCallbacks(audioCheck)
                 android.util.Log.w("KinoYT", "нет звука — запасные варианты кончились")
-                // последнее средство: поток, где звук вместе с видео (обычно 360p)
-                val i = qualities.indexOfFirst { it.audio == null && it.height > 0 && it.url != null }
-                if (i >= 0) {
-                    qualityIdx = i
-                    listener?.onInfo("Звук не загрузился — включаю ${qualities[i].label}")
-                    playCurrent(vlcTime().coerceAtLeast(0L), keepQuality = true)
-                }
+                listener?.onInfo("Звук не загрузился — попробуйте другое качество в меню плеера")
             }
         }
     }
@@ -842,8 +863,8 @@ class PlaybackService : Service() {
     private var swDecode = false
 
     /**
-     * Играет, а время стоит 15 с: пробуем по очереди — качество ниже, программное декодирование,
-     * страницу сайта во встроенном браузере. Чтобы не сидеть перед чёрным экраном без объяснений.
+     * Играет, а время стоит 15 с: пробуем по очереди — программное декодирование,
+     * страницу сайта во встроенном браузере. Качество сами не снижаем: его выбирает зритель. Чтобы не сидеть перед чёрным экраном без объяснений.
      */
     private val stallCheck = object : Runnable {
         override fun run() {
@@ -855,15 +876,7 @@ class PlaybackService : Service() {
             if (stallSince == 0L) { stallSince = now; return }
             if (now - stallSince < 15_000) return
             stallSince = 0L
-            val curH = qualities.getOrNull(qualityIdx)?.let { maxOf(it.height, it.maxHeight) } ?: 0
-            val lower = qualities.withIndex().filter { (i, q) -> i != qualityIdx && maxOf(q.height, q.maxHeight) in 1 until curH }
-                .maxByOrNull { maxOf(it.value.height, it.value.maxHeight) }?.index
             when {
-                stallStep == 0 && lower != null -> {
-                    stallStep = 1
-                    listener?.onInfo("Видео не идёт — пробую качество ${qualities[lower].label}")
-                    qualityIdx = lower; playCurrent(t, keepQuality = true)
-                }
                 stallStep <= 1 && hw && !swDecode -> {
                     stallStep = 2; swDecode = true
                     listener?.onInfo("Видео не идёт — пробую программное декодирование")
@@ -895,7 +908,7 @@ class PlaybackService : Service() {
         val m = mp
         val gen = tracksGen
         if (!vlcIsBusy) runCatching { m.pause() }   // занят — ждать не будем: остановка всё равно следом в очереди
-        detachNow(m)
+        dropPicture()
         // в фоне; если за это время включили другое видео — его не трогаем
         vlcBg { if (gen == tracksGen) m.stop() }
         AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
@@ -1152,6 +1165,7 @@ class PlaybackService : Service() {
     /** «Авто» (если есть) или ближайшее не выше сохранённого; без настройки — лучшее. */
     private fun preferredQuality(q: List<Quality>): Int {
         if (q.isEmpty()) return 0
+        if (pickedH > 0) q.withIndex().filter { it.value.height in 1..pickedH }.maxByOrNull { it.value.height }?.let { return it.index }
         // YouTube: «Качество по умолчанию» из Настроек YouTube — лучшее, но не выше выбранного
         val ytCap = prefs().getInt("yt_max_h", 0)
         if (ytCap > 0 && current()?.uri?.let { YouTube.isYoutube(it) } == true) {
@@ -1250,6 +1264,8 @@ class PlaybackService : Service() {
     companion object {
         /** Остановка плеера в фоне, по порядку (stop → release). */
         internal val vlcStopper = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+        private val voutCount by lazy { MediaPlayer::class.java.getDeclaredField("mVoutCount").apply { isAccessible = true } }
 
         /** Отвязать картинку ДО остановки в фоне. Иначе экран, закрываясь, сам отвязывает её через VLC,
          *  а тот ждёт, пока фоновая остановка отпустит плеер (сеть — секунды): «зависание» на главном потоке. */

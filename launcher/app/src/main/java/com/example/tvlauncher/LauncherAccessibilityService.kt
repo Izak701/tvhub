@@ -201,6 +201,12 @@ class LauncherAccessibilityService : AccessibilityService() {
         return homeComps
     }
 
+    /** «Домой» с назначенной кнопки: сразу наш экран; окно выбора лаунчера, если система его покажет, закроем. */
+    fun goHome() {
+        lastHome = SystemClock.uptimeMillis()
+        launchOurs()
+    }
+
     private fun launchOurs() {
         try {
             val i = Intent(this, MainActivity::class.java)
@@ -264,8 +270,7 @@ class LauncherAccessibilityService : AccessibilityService() {
         if (r.getOrDefault(false)) return true
         if (event.keyCode != KeyEvent.KEYCODE_HOME || !enabled()) return false
         if (event.action == KeyEvent.ACTION_UP) {
-            lastHome = SystemClock.uptimeMillis()
-            launchOurs()
+            goHome()
         }
         return true
     }
@@ -283,6 +288,7 @@ class LauncherAccessibilityService : AccessibilityService() {
         if (pkg != "android" && pkg != "com.android.systemui") {
             if (pkg != fgPkg) lastKey = now // сменилось приложение — это действие пользователя
             fgPkg = pkg
+            if (pkg == Keys.KINO) Cleaner.kinoClosed = false
             fgCls = cls
         }
         if (pkg == packageName) {
@@ -295,7 +301,7 @@ class LauncherAccessibilityService : AccessibilityService() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
             return
         }
-        if (!enabled()) return
+        if (!enabled() && now - lastHome > 6000) return
         val chooser = pkg == "android" &&
             (cls.contains("Resolver", true) || cls.contains("Chooser", true))
         val full = if (cls.startsWith(".")) pkg + "/" + pkg + cls else "${pkg}/${cls}"

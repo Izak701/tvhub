@@ -59,6 +59,7 @@ class DownloadService : Service() {
         startForeground(NOTIF_ID, progressNotif(intent.getStringExtra("name") ?: "Видео", -1, "В очереди"))
         queue.add(Job(url, intent.getStringExtra("name") ?: "video", intent.getStringExtra("referer").orEmpty(),
             intent.getStringExtra("ua") ?: Play.UA, intent.getStringExtra("cookies").orEmpty(), intent.getIntExtra("ytHeight", 0)))
+        running = true
         if (worker == null) worker = Thread { loop() }.also { it.start() }
         return START_NOT_STICKY
     }
@@ -89,7 +90,7 @@ class DownloadService : Service() {
                 }
             }
         }
-        worker = null
+        worker = null; running = false
         // полоску загрузки убираем совсем (с DETACH она оставалась висеть бесконечно рядом с «Скачано»)
         androidx.core.app.ServiceCompat.stopForeground(this, androidx.core.app.ServiceCompat.STOP_FOREGROUND_REMOVE)
         nm.cancel(NOTIF_ID)
@@ -467,6 +468,7 @@ class DownloadService : Service() {
     }
 
     companion object {
+        @Volatile var running = false; private set
         const val CHANNEL = "downloads"
         const val NOTIF_ID = 4242
         const val ACTION_CANCEL = "com.kino.app.download.CANCEL"

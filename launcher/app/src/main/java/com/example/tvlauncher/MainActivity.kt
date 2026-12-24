@@ -3,7 +3,6 @@ package com.example.tvlauncher
 import android.Manifest
 import android.animation.ValueAnimator
 import android.app.Activity
-import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.Dialog
@@ -774,8 +773,11 @@ class MainActivity : Activity() {
 
     private fun isInstalled(pkg: String) = try { packageManager.getPackageInfo(pkg, 0); true } catch (e: Throwable) { false }
 
+    private var kinoLast: List<AppInfo>? = null
+
     /** Недосмотренное из Kino (Kino отдаёт список только своим приложениям). */
     private fun kinoContinue(): MutableList<AppInfo> {
+        if (Cleaner.kinoClosed) kinoLast?.let { return it.toMutableList() }
         val out = mutableListOf<AppInfo>()
         try {
             val hidden = prefs.getStringSet("kino_hidden", emptySet())!!
@@ -806,6 +808,7 @@ class MainActivity : Activity() {
         // YouTube в Kino — подписки и поиск в один клик (новые версии Kino)
         val yt = Intent("com.kino.app.YOUTUBE").setPackage(KINO).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (prefs.getBoolean("kino_show_yttile", true) && packageManager.resolveActivity(yt, 0) != null) out += AppInfo(L.t("YouTube · подписки"), KINO, yt, false)
+        kinoLast = out.toList()
         return out
     }
 
@@ -2624,33 +2627,16 @@ class MainActivity : Activity() {
 
     // ---------- Очистка быстрой памяти ----------
 
-    private fun availMb(): Long {
-        val mi = ActivityManager.MemoryInfo()
-        (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mi)
-        return mi.availMem / 1048576
-    }
-
     private fun cleanMemory() {
         try {
-            val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
-            val before = availMb()
-            val protect = recentPackages().firstOrNull()
-            val keep = setOf("com.example.pult", "com.example.peredacha")
-            for (a in fullApps) {
-                if (a.pkg == protect || a.pkg == packageName || a.pkg in keep) continue
-                try {
-                    am.killBackgroundProcesses(a.pkg)
-                } catch (e: Throwable) {
-                }
-            }
-            saveRecent(listOfNotNull(protect) + recentPackages().filter { it in keep && it != protect })
+            Toast.makeText(this, L.t("Закрываю всё, кроме лаунчера…"), Toast.LENGTH_SHORT).show()
+            saveRecent(emptyList())
             fillRows()
-            Toast.makeText(this, L.t("Очищаю… (Пульт и Передача не закрываются)"), Toast.LENGTH_SHORT).show()
-            handler.postDelayed({
-                val freed = availMb() - before
+            Cleaner.run(this, null) { freed ->
                 val got = if (freed > 0) L.f("Освобождено ≈ {} МБ.", freed) else L.t("Почти ничего не освободилось.")
-                Toast.makeText(this, got, Toast.LENGTH_LONG).show()
-            }, 1500)
+                val hint = if (Health.launcherService(this)) "" else "\n" + L.t("Включите службу лаунчера — очистка будет полной.")
+                Toast.makeText(this, got + hint, Toast.LENGTH_LONG).show()
+            }
         } catch (e: Throwable) {
             Toast.makeText(this, L.f("Ошибка очистки: {}", e), Toast.LENGTH_LONG).show()
         }
@@ -2788,6 +2774,7 @@ class MainActivity : Activity() {
     }
 
     private fun startSafe(intent: Intent) {
+        if (KINO == (intent.component?.packageName ?: intent.`package`)) Cleaner.kinoClosed = false
         try {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {

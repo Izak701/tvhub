@@ -93,11 +93,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // телефон, играет YouTube/ВК (уведомление, «Продолжить на…», передача с другого устройства…) — только экран просмотра
             if (intent?.getBooleanExtra(EXTRA_PIP, false) != true && toWatch(intent?.getBooleanExtra(EXTRA_HANDOFF, false) == true)) return
             MiniPlayer.active = false
-            runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } // картинка могла быть в мини-плеере
+            s.dropPicture() // картинка могла быть в мини-плеере
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
             s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this@PlayerActivity))
             if (com.kino.app.player.Ambilight.enabled(this@PlayerActivity)) handler.post(ambiTick)
-            s.mp.setVideoTrackEnabled(true)
+            s.showPicture()
             s.mp.setVideoScale(scales[scaleIdx].first)
             onStateChanged()
             syncPlayState()
@@ -252,7 +252,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun goMini(): Boolean {
         if (fromWatch) {   // назад в экран просмотра: картинку он заберёт сам
             toMini = true
-            svc?.let { s -> runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() } }
+            svc?.let { s -> s.dropPicture() }
             finish(); overridePendingTransition(0, 0)
             return true
         }
@@ -263,7 +263,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         // картинку отдаём мини-окну правильно: выключить видео → отвязать экран (звук идёт дальше);
         // мини-плеер привяжет своё окно и включит видео. Иначе экран отвязывался уже ПОСЛЕ мини-окна — чёрный экран и зависание
         val playing = s.mp.isPlaying
-        runCatching { s.mp.setVideoTrackEnabled(false); s.mp.detachViews() }
+        s.dropPicture()
         MiniPlayer.minimize(playing)
         finish()
         overridePendingTransition(0, android.R.anim.fade_out)
@@ -307,10 +307,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             when {
                 isFinishing && toMini -> { if (bound) { unbindService(conn); bound = false }; svc = null; return } // мини-плеер уже держит картинку — не трогаем
                 isFinishing -> s.close() // «Назад» — остановить
-                !prefs().getBoolean("bg", true) -> { s.pause(); s.mp.setVideoTrackEnabled(false) }
-                else -> s.mp.setVideoTrackEnabled(false) // в фоне — только звук
+                !prefs().getBoolean("bg", true) -> s.pause()
             }
-            s.mp.detachViews()
+            s.dropPicture()   // в фоне — только звук
         }
         if (bound) { unbindService(conn); bound = false }
         svc = null

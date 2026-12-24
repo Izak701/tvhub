@@ -232,7 +232,7 @@ object Keys {
         val am = s.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         when (code) {
             KeyEvent.KEYCODE_BACK -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-            KeyEvent.KEYCODE_HOME -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+            KeyEvent.KEYCODE_HOME -> s.goHome()   // системное «Домой» спрашивало бы, какой лаунчер открыть
             KeyEvent.KEYCODE_VOLUME_UP -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
             KeyEvent.KEYCODE_VOLUME_DOWN -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
             KeyEvent.KEYCODE_VOLUME_MUTE -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
@@ -276,7 +276,7 @@ object Keys {
             a == "apps" -> home(s, "apps")
             a == "tune" -> home(s, "tune")
             a == "settings" -> start(s, Intent(Settings.ACTION_SETTINGS))
-            a == "home" -> home(s)
+            a == "home" -> s.goHome()
             a == "back" -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             a == "recents" -> s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
             a == "play" -> media(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
@@ -310,18 +310,10 @@ object Keys {
 
     const val KINO = "com.kino.app"
 
-    /** Очистить память: закрыть фоновые приложения (кроме того, что на экране, Kino, Пульта и Передачи) и показать, сколько освободилось. */
+    /** Очистить память: закрыть всё, кроме лаунчера и того, что на экране. */
     private fun clean(s: LauncherAccessibilityService) {
-        val am = s.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-        fun avail() = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem shr 20
-        val before = avail()
-        val keep = setOf(s.packageName, s.fgPkg, KINO, "com.example.pult", "com.example.peredacha", "com.example.spectrum")
-        val pm = s.packageManager
-        val q = listOf(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))
-        q.flatMap { runCatching { pm.queryIntentActivities(it, 0) }.getOrDefault(emptyList()) }.map { it.activityInfo.packageName }.distinct()
-            .filter { it !in keep }.forEach { runCatching { am.killBackgroundProcesses(it) } }
         toast(s, "Очищаю память…")
-        h.postDelayed({ val d = avail() - before; toast(s, if (d > 0) L.f("Освобождено ≈ {} МБ", d) else L.t("Память уже свободна")) }, 1500)
+        Cleaner.run(s, s.fgPkg) { d -> toast(s, if (d > 0) L.f("Освобождено ≈ {} МБ", d) else L.t("Память уже свободна")) }
     }
 
     fun kinoSearch(c: Context, q: String?): Boolean {

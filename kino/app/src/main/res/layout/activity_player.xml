@@ -5,7 +5,7 @@
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@android:color/black" android:keepScreenOn="true">
 
-    <org.videolan.libvlc.util.VLCVideoLayout android:id="@+id/videoLayout"
+    <com.kino.app.ui.VideoLayout android:id="@+id/videoLayout"
         android:layout_width="match_parent" android:layout_height="match_parent" />
 
     <!-- аудиофайл: обложка-заглушка -->

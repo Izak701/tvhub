@@ -53,8 +53,8 @@ object MiniPlayer {
             }
             handler.removeCallbacks(bgOff)
             // только переставить картинку: выключение/включение видеодорожки при каждом переходе давало рывок и перезапуск
-            video?.let { v -> runCatching { if (s.mp.vlcVout.areViewsAttached()) s.mp.detachViews(); s.mp.attachViews(v, null, false, false)
-                if (s.mp.videoTrack == -1) s.mp.setVideoTrackEnabled(true)
+            video?.let { v -> runCatching { if (s.mp.vlcVout.areViewsAttached()) { s.freePicture(); s.mp.detachViews() }; s.mp.attachViews(v, null, false, false)
+                s.showPicture()
                 // размер картинки — по мини-окну (иначе VLC мог оставить размер прошлого экрана)
                 s.mp.setVideoScale(org.videolan.libvlc.MediaPlayer.ScaleType.SURFACE_BEST_FIT)
                 v.post { runCatching { s.mp.updateVideoSurfaces() } } }
@@ -118,7 +118,7 @@ object MiniPlayer {
         }
         val bar = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
         val box = FrameLayout(a).apply { setBackgroundColor(Color.BLACK) }
-        val v = VLCVideoLayout(a)
+        val v = VideoLayout(a)
         box.addView(v, FrameLayout.LayoutParams(-1, -1))
         // обложка, пока картинка переезжает в мини-окно (без чёрного кадра)
         val cv = android.widget.ImageView(a).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.BLACK) }
@@ -221,7 +221,7 @@ object MiniPlayer {
                     android.util.Log.i("KinoMini", "picture black — refresh ($healTries) playing=${s.mp.isPlaying}")
                     runCatching {
                         if (!s.mp.vlcVout.areViewsAttached()) s.mp.attachViews(v, null, false, false)
-                        if (s.mp.videoTrack == -1) s.mp.setVideoTrackEnabled(true)
+                        s.showPicture()
                         s.seekTo(s.vlcTime())   // кадр с текущего места — сразу, и на паузе тоже
                     }
                     checkPicture(v, s)
@@ -257,7 +257,7 @@ object MiniPlayer {
     }
 
     private fun hide() {
-        svc?.let { s -> runCatching { if (s.mp.vlcVout.areViewsAttached()) s.mp.detachViews() } } // звук продолжается
+        svc?.let { s -> runCatching { if (s.mp.vlcVout.areViewsAttached()) { s.freePicture(); s.mp.detachViews() } } } // звук продолжается
         handler.removeCallbacks(bgOff); handler.postDelayed(bgOff, 2000)
         if (bound) { runCatching { host?.applicationContext?.unbindService(conn) }; bound = false }
         handler.removeCallbacks(tick)
