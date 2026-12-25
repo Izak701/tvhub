@@ -411,9 +411,8 @@ object YouTube {
          * (так делает yt-dlp): H.264 до 1080p и AAC. Спрашиваем им тот же ролик и подменяем ответ; отказ — остаётся прежний ответ.
          */
         private fun kidsRetry(request: Request, u: String, code: Int, body: String): String? = runCatching {
-            if (code != 200 || !u.contains("/youtubei/v1/player") || !body.contains("UNPLAYABLE")) return null
+            if (code != 200 || !u.contains("/youtubei/v1/player")) return null
             fun status(b: String) = org.json.JSONObject(b).optJSONObject("playabilityStatus")?.optString("status")
-            if (status(body) != "UNPLAYABLE") return null
             val rq = org.json.JSONObject(String(request.dataToSend() ?: return null, Charsets.UTF_8))
             val client = rq.getJSONObject("context").getJSONObject("client")
             if (client.optString("clientName") != "VISIONOS") return null
