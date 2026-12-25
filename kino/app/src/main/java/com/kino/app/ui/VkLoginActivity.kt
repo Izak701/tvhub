@@ -17,7 +17,7 @@ class VkLoginActivity : AppCompatActivity() {
         val web = WebView(this)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
-        web.webViewClient = object : WebViewClient() {
+        web.webViewClient = object : com.kino.app.player.SafeWebClient() {
             override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = intercept(r.url.toString())
             @Deprecated("Deprecated in Java")
             override fun shouldOverrideUrlLoading(view: WebView, url: String) = intercept(url)

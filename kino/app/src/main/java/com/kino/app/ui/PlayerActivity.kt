@@ -1456,7 +1456,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     // ---------- ролик, который YouTube не отдаёт нашему плееру: играет плеер YouTube, кнопки и пульт — наши ----------
     private var embed: com.kino.app.player.YtEmbed? = null
 
-    override fun onNeedYtSite(url: String) {
+    /** ролик, на котором плеер YouTube уже один раз закрылся сам */
+    private var goneId: String? = null
+
+    override fun onNeedYtSite(url: String) = startEmbed(url, 0)
+
+    private fun startEmbed(url: String, startSec: Long) {
         val id = com.kino.app.player.YouTube.videoId(url) ?: run { onNeedWeb(url, true); return }
         buffering(false); hideSplash()
         val e = embed ?: com.kino.app.player.YtEmbed(this).also { em ->
@@ -1478,9 +1483,20 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 val s = svc ?: com.kino.app.player.PlaybackService.instance   // в фоне экран отвязан — очередь у службы
                 if (s != null && s.index < s.items.lastIndex) s.playIndex(s.index + 1) else onYoutubeEnded()
             }
-            override fun onFailed(code: Int) { info("Плеер YouTube: ошибка $code — открываю сайт"); onNeedWeb(url, true) }
+            override fun onFailed(code: Int) {
+                if (code == com.kino.app.player.YtEmbed.GONE) {
+                    // сайт YouTube ещё тяжелее плеера — туда не уходим: одна новая попытка с того же места, потом честная ошибка
+                    val at = e.timeMs / 1000
+                    stopEmbed()
+                    if (isFinishing || isDestroyed) return
+                    if (goneId != id) { goneId = id; startEmbed(url, at) }
+                    else { buffering(false); onError(com.kino.app.player.YtEmbed.GONE_TEXT) }
+                    return
+                }
+                info("Плеер YouTube: ошибка $code — открываю сайт"); onNeedWeb(url, true)
+            }
         }
-        e.load(id); svc?.rate?.let { if (it != 1f) e.setRate(it) }
+        e.load(id, startSec); svc?.rate?.let { if (it != 1f) e.setRate(it) }
         svc?.attachExt(e)   // наушники, шторка, экран блокировки, история — через плеер YouTube
         setControls(true)
     }

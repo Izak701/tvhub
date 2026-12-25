@@ -150,7 +150,16 @@ class WebPlayerActivity : AppCompatActivity() {
         web.setOnTouchListener { _, _ -> lastTouch = System.currentTimeMillis(); false }
         installStreamHook()
 
-        web.webViewClient = object : WebViewClient() {
+        web.webViewClient = object : com.kino.app.player.SafeWebClient({
+            if (!isFinishing && !isDestroyed) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - goneAt > 60_000) {   // первый раз — открываем ту же страницу заново, а не выбрасываем на главную
+                    web.url?.takeIf { it.startsWith("http") }?.let { intent.putExtra("url", it) }
+                    recreate()
+                } else { Toast.makeText(this, "Страница закрылась: устройству не хватило памяти", Toast.LENGTH_LONG).show(); finish() }
+                goneAt = now
+            }
+        }) {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
                 val s = target.toString()
@@ -1332,6 +1341,9 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     }
 
     companion object {
+        /** когда процесс страницы закрылся в прошлый раз */
+        private var goneAt = -60_000L
+
         /** Последний открытый экран Kino (не браузер) — ставит KinoApp. */
         @Volatile var prevScreen: String = ""
         @Volatile var prevVk: Boolean = false

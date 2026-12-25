@@ -176,7 +176,7 @@ class MultiSearchActivity : AppCompatActivity() {
         w.settings.apply { javaScriptEnabled = true; blockNetworkLoads = true; blockNetworkImage = true; domStorageEnabled = false }
         var once = false
         fun end(items: List<Item>) { if (once) return; once = true; runCatching { hidden.removeView(w); w.destroy() }; done(items) }
-        w.webViewClient = object : WebViewClient() {
+        w.webViewClient = object : com.kino.app.player.SafeWebClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest) = true
             override fun onPageFinished(view: WebView, u: String?) {
                 view.evaluateJavascript(extractJs(false)) { r -> end(parse(r, q, false)) }
@@ -225,7 +225,7 @@ class MultiSearchActivity : AppCompatActivity() {
             tick()
         }
         val (startUrl, direct) = if (s.yandex) s.home to true else SiteSearch.startUrl(this, s.home, q)
-        w.webViewClient = object : WebViewClient() {
+        w.webViewClient = object : com.kino.app.player.SafeWebClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest): Boolean {
                 val sc = req.url.scheme ?: return true
                 return sc != "http" && sc != "https"   // intent:// и прочее — не открываем

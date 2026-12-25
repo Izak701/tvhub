@@ -9,7 +9,6 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import org.json.JSONObject
 
 /**
@@ -26,6 +25,13 @@ class YtEmbed(ctx: Context) : PlaybackService.Ext {
         fun onFailed(code: Int) {}
     }
 
+    companion object {
+        /** процесс плеера YouTube закрылся (упал или не хватило памяти) */
+        const val GONE = -100
+        const val GONE_TEXT = "Плеер YouTube закрылся: устройству не хватило памяти. Закройте другие приложения и включите ролик ещё раз."
+    }
+
+    private var released = false
     var cb: Callback? = null
     /** касания не забирает: жесты и кнопки — у экрана Kino поверх */
     val view: WebView = object : WebView(ctx) {
@@ -59,7 +65,7 @@ class YtEmbed(ctx: Context) : PlaybackService.Ext {
         view.settings.domStorageEnabled = true
         view.settings.mediaPlaybackRequiresUserGesture = false
         view.webChromeClient = WebChromeClient()
-        view.webViewClient = WebViewClient()
+        view.webViewClient = SafeWebClient { if (!released) cb?.onFailed(GONE) }
         view.addJavascriptInterface(Bridge(), "K")
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
     }
@@ -95,6 +101,7 @@ function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0
     private fun svc() = PlaybackService.instance?.takeIf { it.ext === this }
 
     fun release() {
+        released = true
         svc()?.attachExt(null)
         ui.removeCallbacksAndMessages(null)
         runCatching { view.loadUrl("about:blank"); (view.parent as? android.view.ViewGroup)?.removeView(view); view.destroy() }

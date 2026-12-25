@@ -5,6 +5,38 @@ import com.kino.app.data.Repo
 import com.kino.app.ui.ImageLoader
 
 class KinoApp : Application() {
+    /**
+     * Вылеты, которых Java не видит (падение внутри VLC или WebView, нехватка памяти): Android 11+ помнит причину.
+     * Записываем её как обычную ошибку — она попадёт в «Сообщить об ошибке».
+     */
+    private fun noteLastExit() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        Thread {
+            runCatching {
+                val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+                val x = am.getHistoricalProcessExitReasons(packageName, 0, 5).firstOrNull { it.processName == packageName } ?: return@runCatching
+                val p = getSharedPreferences("exit_info", MODE_PRIVATE)
+                if (x.timestamp <= p.getLong("at", 0L)) return@runCatching
+                p.edit().putLong("at", x.timestamp).apply()
+                if (System.currentTimeMillis() - x.timestamp > 24 * 3600_000L) return@runCatching
+                val visible = x.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                val why = when (x.reason) {
+                    android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "падение внутри плеера или WebView"
+                    android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Android закрыл Kino: не хватило памяти"
+                    android.app.ApplicationExitInfo.REASON_SIGNALED -> "система закрыла Kino (сигнал ${x.status})"
+                    else -> return@runCatching
+                }
+                if (!visible && x.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) return@runCatching   // закрыли в фоне — это обычное дело
+                val line = "$why · память Kino ${x.pss / 1024} МБ · ${x.description.orEmpty()}"
+                com.kino.app.Trail.add("вылет", line)
+                val v = packageManager.getPackageInfo(packageName, 0).versionName
+                val f = java.io.File(filesDir, "crash_last.txt")
+                f.writeText("$packageName $v · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\nПрошлый запуск: $line")
+                if (com.kino.app.DevErrors.enabled(this)) com.kino.app.DevErrors.external("Вылет (прошлый запуск)", line)
+            }
+        }.start()
+    }
+
     override fun onCreate() {
         super.onCreate()
         com.kino.app.CrashLog.install(this)
@@ -16,6 +48,7 @@ class KinoApp : Application() {
         com.kino.app.CrashLog.direct = { if (com.kino.app.data.Cloud.signedIn()) ({ t: String -> com.kino.app.data.Cloud.addErrorReport(t) }) else null }
         com.kino.app.DevErrors.init(this)   // режим разработчика: ошибки всплывают на экране
         com.kino.app.Trail.init(this)       // события за последние 15 минут (старое удаляется само)
+        noteLastExit()
         com.kino.app.data.Profiles.init(this) // до загрузки истории: у профиля свои файлы
         Repo.init(this)
         runCatching { com.kino.app.data.Sites.ensurePresets(this) }   // плитка HDrezka на главной (один раз, можно удалить)

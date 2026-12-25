@@ -12,6 +12,10 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
         /** Особые ключи чипа уже однажды подвесили декодер — больше их не ставим (до перезапуска Пульта). */
         @Volatile
         var vendorOff = false
+
+        /** Прошлый декодер ещё гасится в фоне и держит поверхность. */
+        @Volatile
+        private var closing: Thread? = null
     }
 
     private var codec: MediaCodec? = null
@@ -50,30 +54,73 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
         onNeedKey?.invoke()
     }
 
+    /** Выбран программный декодер: свой декодер чипа не подошёл. */
+    @Volatile
+    private var soft = false
+    /** Декодер чипа принял настройки, но упал на самом видео — дальше только программный. */
+    private var chipBad = false
+    @Volatile
+    private var dead = false
+
     fun start() {
+        val e = tryStart() ?: return
+        // та же поверхность ещё занята прошлым декодером (он гасится в фоне) — дождаться и попробовать снова
+        val t = closing
+        if (t != null && t.isAlive) thread(isDaemon = true) {
+            t.join(4000)
+            if (dead) return@thread
+            val e2 = tryStart()
+            if (dead) close(false) else if (e2 != null) fail(e2) else onNeedKey?.invoke()
+        } else fail(e)
+    }
+
+    private fun fail(e: Throwable) {
+        error = L.f("Не удалось запустить декодер: {}", "$e (${w}x$h)")
+        Dbg.log(error)
+    }
+
+    /** Программные декодеры Android: медленнее, зато берут размеры, от которых отказывается чип дешёвых планшетов. */
+    private fun softNames(): List<String> = try {
+        android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { i -> !i.isEncoder && i.supportedTypes.any { it.equals("video/avc", true) } }
+            .map { it.name }.filter { isSoft(it) }
+    } catch (e: Throwable) {
+        emptyList()
+    }
+
+    private fun isSoft(n: String) = n.lowercase().let { it.startsWith("omx.google.") || it.startsWith("c2.android.") }
+
+    /** null — запустился, иначе причина отказа. */
+    private fun tryStart(): Throwable? {
         try {
             var found: MediaCodec? = null
             var last: Throwable? = null
-            // слабые ТВ-декодеры иногда не принимают «низкую задержку» или приоритет — тогда без них
-            for (fast in listOf(true, false)) {
-                val f = MediaFormat.createVideoFormat("video/avc", w.coerceAtLeast(16), h.coerceAtLeast(16))
-                f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (w * h * 3 / 2).coerceAtLeast(512 * 1024))
-                if (fast) {
-                    if (Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-                    f.setInteger(MediaFormat.KEY_PRIORITY, 0)
-                }
-                val cc = MediaCodec.createDecoderByType("video/avc")
-                if (fast && !vendorOff) lowLatencyKeys(f, cc.name.lowercase())
+            // слабые ТВ-декодеры иногда не принимают «низкую задержку» или приоритет — тогда без них;
+            // не подошёл и так (размер не по силам чипу) — программный декодер
+            val tries = ArrayList<Pair<String?, Boolean>>()
+            if (!chipBad) { tries += null to true; tries += null to false }
+            softNames().forEach { tries += it to false }
+            for ((name, fast) in tries) {
+                var cc: MediaCodec? = null
                 try {
+                    cc = if (name == null) MediaCodec.createDecoderByType("video/avc") else MediaCodec.createByCodecName(name)
+                    val f = MediaFormat.createVideoFormat("video/avc", w.coerceAtLeast(16), h.coerceAtLeast(16))
+                    f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (w * h * 3 / 2).coerceAtLeast(512 * 1024))
+                    if (fast) {
+                        if (Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                        f.setInteger(MediaFormat.KEY_PRIORITY, 0)
+                        if (!vendorOff) lowLatencyKeys(f, cc.name.lowercase())
+                    }
                     cc.configure(f, surface, null, 0)
                     cc.start()
                     found = cc
+                    soft = isSoft(cc.name)
                     Dbg.log("декодер: ${cc.name} запущен ${w}x${h}" + if (fast) "" else " (без режима низкой задержки)")
                     break
                 } catch (e: Throwable) {
-                    last = e
-                    Dbg.log("декодер: настройка не принята (fast=$fast): $e")
-                    try { cc.release() } catch (x: Throwable) {}
+                    if (last == null) last = e
+                    Dbg.log("декодер: ${name ?: "чип"} не принял ${w}x${h} (fast=$fast): $e")
+                    try { cc?.release() } catch (x: Throwable) {}
                 }
             }
             val c: MediaCodec = found ?: throw (last ?: IllegalStateException("decoder"))
@@ -97,10 +144,10 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
                     }
                 }
             }
+            return null
         } catch (e: Throwable) {
             running = false
-            error = L.f("Не удалось запустить декодер: {}", e)
-            Dbg.log(error)
+            return e
         }
     }
 
@@ -133,7 +180,7 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
             lastOut = System.currentTimeMillis() // отсчёт зависания — с первого принятого ключевого кадра
         }
         try {
-            val i = c.dequeueInputBuffer(4_000)
+            val i = c.dequeueInputBuffer(if (soft) 30_000 else 4_000)
             if (i < 0) { lost(); return }
             val b = c.getInputBuffer(i) ?: return
             b.clear()
@@ -154,6 +201,13 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
             }
             if (fed++ == 0) Dbg.log("декодер: получен первый кадр (${data.size} байт)")
         } catch (e: Throwable) {
+            if (!running || dead) return // декодер в это время закрыли
+            if (!soft && !chipBad) {
+                Dbg.log("декодер чипа упал на видео ($e) — перехожу на программный")
+                chipBad = true
+                restart()
+                return
+            }
             if (error.isEmpty()) {
                 error = L.f("Ошибка декодера: {}", e)
                 Dbg.log(error)
@@ -162,18 +216,25 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
     }
 
     private fun restart() {
-        stop(wait = true) // та же поверхность: новый декодер подключится, только когда старый отпустит её
+        if (dead) return
+        close(true) // та же поверхность: новый декодер подключится, только когда старый отпустит её
         error = ""
         gotKey = false
         start()
+        if (dead) { close(false); return } // закрыли, пока перезапускали
         onNeedKey?.invoke()
     }
 
     /**
      * На слабых ТВ-чипах MediaCodec.stop() может висеть секундами — в главном потоке это «экран не отвечает».
-     * Поэтому по умолчанию гасим декодер в фоне; wait = true — дождаться (перезапуск на той же поверхности).
+     * Поэтому гасим декодер в фоне; close(true) — дождаться (перезапуск на той же поверхности).
      */
-    fun stop(wait: Boolean = false) {
+    fun stop() {
+        dead = true
+        close(false)
+    }
+
+    private fun close(wait: Boolean) {
         running = false
         val c = codec ?: return
         codec = null
@@ -181,6 +242,6 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
             try { c.stop() } catch (e: Throwable) {}
             try { c.release() } catch (e: Throwable) {}
         }
-        if (wait) kill.run() else Thread(kill, "decoder-stop").apply { isDaemon = true }.start()
+        if (wait) kill.run() else closing = Thread(kill, "decoder-stop").apply { isDaemon = true; start() }
     }
 }
