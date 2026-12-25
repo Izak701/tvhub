@@ -310,9 +310,9 @@ object Keys {
 
     const val KINO = "com.kino.app"
 
-    /** Очистить память: закрыть всё, кроме лаунчера и того, что на экране. */
+    /** Очистка памяти в фоне; то, что на экране, не трогаем. */
     private fun clean(s: LauncherAccessibilityService) {
-        toast(s, "Очищаю память…")
+        toast(s, "Очистка")
         Cleaner.run(s, s.fgPkg) { d -> toast(s, if (d > 0) L.f("Освобождено ≈ {} МБ", d) else L.t("Память уже свободна")) }
     }
 

@@ -21,7 +21,7 @@
 
 | | Приложение | Версия | Для чего | Скачать |
 |:-:|---|:-:|---|:-:|
-| <img src="docs/img/launcher.png" width="56"> | **Лаунчер**<br><sub>`com.example.tvlauncher`</sub> | 14.41 | Главный экран в стиле Android TV: строки приложений, обои, IPTV, заставки, кнопки пульта под себя, голосовой поиск, детский замок | [Launcher.apk](https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk) |
+| <img src="docs/img/launcher.png" width="56"> | **Лаунчер**<br><sub>`com.example.tvlauncher`</sub> | 14.42 | Главный экран в стиле Android TV: строки приложений, обои, IPTV, заставки, кнопки пульта под себя, голосовой поиск, детский замок | [Launcher.apk](https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk) |
 | <img src="docs/img/kino.png" width="56"> | **Kino**<br><sub>`com.kino.app`</sub> | 4.73 | Плеер почти любых форматов и каталог фильмов для телефона и ТВ: свой YouTube без рекламы, браузер без рекламы, серии, субтитры, озвучка, загрузки, синхронизация | [Kino.apk](https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk)<br><sub>[телефон](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm64.apk) · [ТВ‑приставка](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm32.apk)</sub> |
 | <img src="docs/img/pult.png" width="56"> | **Пульт**<br><sub>`com.example.pult`</sub> | 3.28 | Телефон как пульт: трекпад, клавиатура, голосовые команды, «открыть скопированное» на ТВ, показ экрана в обе стороны, управление компьютером | [Pult.apk](https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk) |
 | <img src="docs/img/peredacha.png" width="56"> | **Передача**<br><sub>`com.example.peredacha`</sub> | 3.12 | Файлы, текст и ссылки между устройствами по Wi‑Fi и Bluetooth, даже без роутера; докачка после обрыва | [Peredacha.apk](https://github.com/Izak701/tvhub/releases/latest/download/Peredacha.apk) |
@@ -86,7 +86,7 @@
 - Заставки: чёрный экран, выключение экрана, «Спектр», «Часы и погода» (open‑meteo, без ключа)
 
 **Устройство**
-- **Очистка памяти** закрывает всё, кроме лаунчера, включая Kino в фоне; со включённой службой лаунчера останавливает и то, что Android сам закрыть не даёт. Не трогаются клавиатура, службы спец. возможностей, VPN и идущее скачивание в Kino
+- **Очистка памяти** в один клик: тихо освобождает память от фоновых процессов и очищает «Недавние» лаунчера. Окна настроек не открываются, приложения принудительно не останавливаются
 - Кнопки «Сон» (экран выключен, устройство работает) и «Выключить», таймер сна
 - Детский замок: выбранные приложения открываются только по PIN
 - «Состояние системы», облегчённый режим для слабых приставок, своё окно Bluetooth
