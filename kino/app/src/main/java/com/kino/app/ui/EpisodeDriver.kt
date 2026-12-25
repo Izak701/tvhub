@@ -105,7 +105,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
                 h.post { frameReports[frame] = json }
             }
         }, "KinoEpBridge")
-        w.webViewClient = object : WebViewClient() {
+        w.webViewClient = object : com.kino.app.player.SafeWebClient() {
             override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest): WebResourceResponse? {
                 val u = r.url
                 if (!r.isForMainFrame && AdBlock.isAd(u, android.net.Uri.parse(loaded).host.orEmpty()))

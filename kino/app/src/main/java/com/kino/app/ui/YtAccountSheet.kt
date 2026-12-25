@@ -133,7 +133,7 @@ object YtAccountSheet {
             runCatching { w.stopLoading(); w.destroy() }; changed() }
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
-        w.webViewClient = object : WebViewClient() {
+        w.webViewClient = object : com.kino.app.player.SafeWebClient() {
             override fun onPageFinished(view: WebView, u: String?) {
                 val p = android.net.Uri.parse(u ?: return)
                 if (p.host?.endsWith("youtube.com") == true && p.path?.startsWith("/signin") != true) ui.postDelayed({ finish() }, 500)

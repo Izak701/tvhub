@@ -1150,7 +1150,8 @@ class ControlActivity : Activity(), PadView.PadSink {
         val fps = if (q == 1) 30 else 60
         val dm = resources.displayMetrics
         val s = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
-        val f = minOf(1f, short.toFloat() / s)
+        // длинная сторона — не больше 1920: вытянутый экран (2400 точек) декодеры простых планшетов и ТВ не принимают
+        val f = minOf(1f, short.toFloat() / s, 1920f / maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1))
         val w = maxOf(16, (dm.widthPixels * f).toInt() / 16 * 16)
         val h = maxOf(16, (dm.heightPixels * f).toInt() / 16 * 16)
         return Plan(w, h, fps, if (q == 1) 10000 else 8000, L.t("игровой режим"))

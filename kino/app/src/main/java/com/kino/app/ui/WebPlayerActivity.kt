@@ -150,7 +150,9 @@ class WebPlayerActivity : AppCompatActivity() {
         web.setOnTouchListener { _, _ -> lastTouch = System.currentTimeMillis(); false }
         installStreamHook()
 
-        web.webViewClient = object : WebViewClient() {
+        web.webViewClient = object : com.kino.app.player.SafeWebClient({
+            if (!isFinishing) { Toast.makeText(this, "Страница закрылась: устройству не хватило памяти", Toast.LENGTH_LONG).show(); finish() }
+        }) {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
                 val s = target.toString()

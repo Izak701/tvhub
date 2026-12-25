@@ -610,7 +610,10 @@ class YtWatchActivity : AppCompatActivity() {
     // ---------- ролик, который YouTube не отдаёт нашему плееру: играет плеер YouTube, кнопки — наши ----------
     private var embed: com.kino.app.player.YtEmbed? = null
 
-    private fun startEmbed(url: String) {
+    /** ролик, на котором плеер YouTube уже один раз закрылся сам */
+    private var goneId: String? = null
+
+    private fun startEmbed(url: String, startSec: Long = 0) {
         val id = YouTube.videoId(url) ?: run { listener.onNeedWeb(url, true); return }
         spinner.visibility = View.GONE; hideError(); hideEnd()
         val e = embed ?: com.kino.app.player.YtEmbed(this).also { embed = it; videoBox.addView(it.view, 1, FrameLayout.LayoutParams(-1, -1)) }
@@ -621,9 +624,19 @@ class YtWatchActivity : AppCompatActivity() {
                 if (s != null && s.sleepAtEnd) { s.setSleep(null, false, null); s.sleptAtEnd = true; s.pause(); ended() }
                 else if (s != null && s.index < s.items.lastIndex && (autoplay() || s.hasQueued())) s.playIndex(s.index + 1) else ended()
             }
-            override fun onFailed(code: Int) { toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true) }
+            override fun onFailed(code: Int) {
+                if (code == com.kino.app.player.YtEmbed.GONE) {
+                    // сайт YouTube ещё тяжелее плеера — туда не уходим: одна новая попытка с того же места, потом честная ошибка
+                    val at = e.timeMs / 1000
+                    stopEmbed()
+                    if (isFinishing || isDestroyed) return
+                    if (goneId != id) { goneId = id; startEmbed(url, at) } else showError(com.kino.app.player.YtEmbed.GONE_TEXT)
+                    return
+                }
+                toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true)
+            }
         }
-        e.load(id); svc?.rate?.let { if (it != 1f) e.setRate(it) }
+        e.load(id, startSec); svc?.rate?.let { if (it != 1f) e.setRate(it) }
         zoom = 1f; videoBox.post { applyScale() }
         svc?.attachExt(e)   // наушники, шторка, экран блокировки, история — через плеер YouTube
         showControls()
