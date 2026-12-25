@@ -111,6 +111,7 @@ class VideoDecoder(private val surface: Surface, private val w: Int, private val
                         f.setInteger(MediaFormat.KEY_PRIORITY, 0)
                         if (!vendorOff) lowLatencyKeys(f, cc.name.lowercase())
                     }
+                    if (name == null) throw IllegalArgumentException()
                     cc.configure(f, surface, null, 0)
                     cc.start()
                     found = cc

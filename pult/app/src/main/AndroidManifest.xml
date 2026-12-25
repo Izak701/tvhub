@@ -168,5 +168,5 @@
         <service
             android:name="com.itsaky.androidide.logsender.LogSenderService"
             tools:node="remove" />
-    </application>
+    <activity android:name=".DecTest" android:exported="true"/></application>
 </manifest>
