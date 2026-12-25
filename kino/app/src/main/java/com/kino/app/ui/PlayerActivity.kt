@@ -1484,6 +1484,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 if (s != null && s.index < s.items.lastIndex) s.playIndex(s.index + 1) else onYoutubeEnded()
             }
             override fun onFailed(code: Int) {
+                android.util.Log.i("KinoGone", "onFailed $code"); if (code != com.kino.app.player.YtEmbed.GONE) return
                 if (code == com.kino.app.player.YtEmbed.GONE) {
                     // сайт YouTube ещё тяжелее плеера — туда не уходим: одна новая попытка с того же места, потом честная ошибка
                     val at = e.timeMs / 1000

@@ -9,14 +9,14 @@ echo "T== PULT"; adb shell am start -W -n com.example.pult/.DecTest; sleep 25; a
 for t in phone tv; do echo "T== KINO $t"
  adb shell am force-stop $PKG
  cls=$([ $t = phone ] && echo YtWatchActivity || echo PlayerActivity)
- adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 12; A=$(adb shell pidof $PKG)
+ adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 8; adb push tools/e2e-uimode.sh /data/local/tmp/uimode.sh >/dev/null; adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh $t"; adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 6; A=$(adb shell pidof $PKG)
  adb shell "am start -W -n $PKG/.ui.$cls --esal uris 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --esal names 'BBB' --ei index 0"; sleep 20
  echo "T $(top)"; adb exec-out screencap -p > $OUT/$t-1.png; killr; sleep 15; echo "T after1 pid $A -> $(adb shell pidof $PKG) $(top)"; adb exec-out screencap -p > $OUT/$t-2.png
  killr; sleep 6; echo "T after2 pid $(adb shell pidof $PKG) $(top)"; adb exec-out screencap -p > $OUT/$t-3.png
 done
-echo "T== SITE"; adb shell am start -W -n $PKG/.ui.WebPlayerActivity --es url https://example.com; sleep 10; echo "T $(top)"; killr; sleep 5; echo "T aftersite $(adb shell pidof $PKG) $(top)"
+echo "T== SITE"; adb shell am start -W -n $PKG/.ui.WebPlayerActivity --es url https://example.com; sleep 10; echo "T $(top)"; killr; sleep 5; echo "T aftersite $(adb shell pidof $PKG) $(top)"; sleep 4; killr; sleep 5; echo "T aftersite2 $(adb shell pidof $PKG) $(top)"
 echo "T== EXIT"; adb shell kill -11 $(adb shell pidof $PKG); sleep 5; adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 8; adb shell cat /data/data/$PKG/files/crash_last.txt
-adb logcat -d | grep -E "KinoWeb|FATAL|AndroidRuntime|KinoYT" | tail -40
+adb logcat -d | grep -E "KinoWeb|KinoGone|FATAL|AndroidRuntime|KinoYT" | tail -40
 adb logcat -d > $OUT/logcat_full.txt
 pip install -q pillow; python3 - <<'P'
 import glob,base64,io

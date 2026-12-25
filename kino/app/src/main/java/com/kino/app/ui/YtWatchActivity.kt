@@ -625,6 +625,7 @@ class YtWatchActivity : AppCompatActivity() {
                 else if (s != null && s.index < s.items.lastIndex && (autoplay() || s.hasQueued())) s.playIndex(s.index + 1) else ended()
             }
             override fun onFailed(code: Int) {
+                android.util.Log.i("KinoGone", "onFailed $code"); if (code != com.kino.app.player.YtEmbed.GONE) return
                 if (code == com.kino.app.player.YtEmbed.GONE) {
                     // сайт YouTube ещё тяжелее плеера — туда не уходим: одна новая попытка с того же места, потом честная ошибка
                     val at = e.timeMs / 1000
