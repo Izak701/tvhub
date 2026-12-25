@@ -2,8 +2,6 @@ package com.example.tvlauncher
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
 import android.os.Handler
 import android.os.Looper
@@ -48,9 +46,6 @@ class LauncherAccessibilityService : AccessibilityService() {
     }
 
     private val h = Handler(Looper.getMainLooper())
-    private var busy = false
-    private val labelsStop = listOf("Принудительно остановить", "Остановить", "Force stop")
-    private val labelsOk = listOf("ОК", "OK", "Да", "Yes", "Остановить", "Force stop")
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -75,27 +70,6 @@ class LauncherAccessibilityService : AccessibilityService() {
         Cursor.hide(this)
         h.removeCallbacks(saverCheck)
         return super.onUnbind(intent)
-    }
-
-    private fun tryClick(labels: List<String>, tries: Int, cb: (Boolean) -> Unit) {
-        h.postDelayed({
-            var clicked = false
-            val root = rootInActiveWindow
-            if (root != null) {
-                loop@ for (l in labels) {
-                    for (n in root.findAccessibilityNodeInfosByText(l)) {
-                        if (!n.isEnabled) continue
-                        var t: AccessibilityNodeInfo? = n
-                        while (t != null && !t.isClickable) t = t.parent
-                        if (t != null && t.isEnabled && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                            clicked = true
-                            break@loop
-                        }
-                    }
-                }
-            }
-            if (clicked) cb(true) else if (tries > 1) tryClick(labels, tries - 1, cb) else cb(false)
-        }, 450)
     }
 
     /** Меню питания → «Выключить» (и подтверждение, если система спросит). done(false) — кнопка не нашлась. */
@@ -133,44 +107,6 @@ class LauncherAccessibilityService : AccessibilityService() {
         step(8, false)
     }
 
-    /** По очереди открывает «О приложении» и нажимает «Остановить». Возвращает, сколько закрыто. */
-    fun forceStopAll(pkgs: List<String>, done: (Int) -> Unit) {
-        if (busy) return
-        busy = true
-        val q = ArrayDeque(pkgs)
-        var ok = 0
-        fun next() {
-            val p = q.removeFirstOrNull()
-            if (p == null) {
-                busy = false
-                launchOurs()
-                done(ok)
-                return
-            }
-            try {
-                startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", p, null))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            } catch (e: Throwable) {
-                h.post { next() }
-                return
-            }
-            tryClick(labelsStop, 8) { clicked ->
-                if (!clicked) {
-                    h.postDelayed({ next() }, 300)
-                } else {
-                    h.postDelayed({
-                        tryClick(labelsOk, 6) { c2 ->
-                            if (c2) ok++
-                            h.postDelayed({ next() }, 500)
-                        }
-                    }, 600)
-                }
-            }
-        }
-        next()
-    }
     private var lastHome = 0L
     private var lastOurs = 0L
     private var lastBounce = 0L
@@ -279,7 +215,6 @@ class LauncherAccessibilityService : AccessibilityService() {
         if (event != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             SystemClock.uptimeMillis() < autoInstallUntil && event.packageName?.toString()?.contains("installer", true) == true)
             h.postDelayed({ autoInstallClick(0) }, 400)
-        if (busy) return
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString() ?: ""
@@ -288,7 +223,6 @@ class LauncherAccessibilityService : AccessibilityService() {
         if (pkg != "android" && pkg != "com.android.systemui") {
             if (pkg != fgPkg) lastKey = now // сменилось приложение — это действие пользователя
             fgPkg = pkg
-            if (pkg == Keys.KINO) Cleaner.kinoClosed = false
             fgCls = cls
         }
         if (pkg == packageName) {
