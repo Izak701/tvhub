@@ -1,0 +1,11 @@
+name: probe
+on: { push: { branches: ['e2e/probe'] } }
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/probe.py
+      - run: |
+          pip install -q -U yt-dlp
+          for v in _WVvPDwCT9g XqZsoesa55w dQw4w9WgXcQ; do yt-dlp -v -F "https://www.youtube.com/watch?v=$v" 2>&1 | grep -vE "Python|exe versions|Optional" | tail -30; done
