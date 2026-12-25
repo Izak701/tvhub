@@ -401,8 +401,38 @@ object YouTube {
                 val msg = c.responseMessage ?: ""
                 c.disconnect()
                 if (code == 429) throw org.schabi.newpipe.extractor.exceptions.ReCaptchaException("YouTube просит подтверждение (капча)", u)
-                return Response(code, msg, headers, body, u)
+                return Response(code, msg, headers, kidsRetry(request, u, code, body) ?: body, u)
             }
         }
+
+        /**
+         * Детские ролики («made for kids») YouTube не отдаёт клиенту visionOS, которым пользуется NewPipe: UNPLAYABLE.
+         * Раньше они шли через веб-плеер YouTube — на слабой приставке он тормозит. Клиенту IOS_PRODUCER YouTube их отдаёт
+         * (так делает yt-dlp): H.264 до 1080p и AAC. Спрашиваем им тот же ролик и подменяем ответ; отказ — остаётся прежний ответ.
+         */
+        private fun kidsRetry(request: Request, u: String, code: Int, body: String): String? = runCatching {
+            if (code != 200 || !u.contains("/youtubei/v1/player") || !body.contains("UNPLAYABLE")) return null
+            fun status(b: String) = org.json.JSONObject(b).optJSONObject("playabilityStatus")?.optString("status")
+            if (status(body) != "UNPLAYABLE") return null
+            val rq = org.json.JSONObject(String(request.dataToSend() ?: return null, Charsets.UTF_8))
+            val client = rq.getJSONObject("context").getJSONObject("client")
+            if (client.optString("clientName") != "VISIONOS") return null
+            client.put("clientName", "IOS_PRODUCER").put("clientVersion", "0.147.945")
+                .put("deviceModel", "iPhone16,2").put("osName", "iPhone").put("osVersion", "18.3.2.22D82")
+            val c = URL(u).openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 15000; c.readTimeout = 20000
+                c.requestMethod = "POST"; c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("X-Goog-Api-Format-Version", "2")
+                c.setRequestProperty("User-Agent", "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)")
+                c.outputStream.use { it.write(rq.toString().toByteArray()) }
+                val rc = c.responseCode
+                val b = if (rc == 200) c.inputStream.bufferedReader().use { it.readText() } else ""
+                val st = if (rc == 200) status(b) else "HTTP $rc"
+                android.util.Log.i("KinoYT", "kids retry IOS_PRODUCER: $st")
+                b.takeIf { st == "OK" }
+            } finally { c.disconnect() }
+        }.onFailure { android.util.Log.w("KinoYT", "kids retry failed: $it") }.getOrNull()
     }
 }
