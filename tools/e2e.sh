@@ -11,12 +11,7 @@ echo "T== YUPIX"
 adb shell am start -W -n $PKG/.ui.WebPlayerActivity --es url https://yupikex.com/serial/ledi-bag-i-kot-nuar/7-sezon/5-seriya >/dev/null
 sleep 20; key DPAD_CENTER; sleep 70
 key DPAD_CENTER; shot menu 2
-key DPAD_DOWN DPAD_RIGHT DPAD_RIGHT; shot seek 2
-key DPAD_DOWN; shot chips 1; key DPAD_CENTER; shot quality 1; key BACK
-key DPAD_RIGHT DPAD_CENTER; shot speed 1; key DPAD_DOWN DPAD_CENTER; shot speed2 1
-key DPAD_UP DPAD_UP DPAD_CENTER; shot playing 2; shot hidden 9
-key DPAD_UP; sleep 1; key DPAD_UP; shot top 1; key DPAD_DOWN DPAD_RIGHT DPAD_CENTER; shot next 60
-key DPAD_CENTER; shot menu6 2; key BACK; shot back1 1; key BACK; shot back2 2
+key BACK; shot pausedback 2; key DPAD_CENTER; sleep 1; key DPAD_CENTER; shot resumed 9; key DPAD_CENTER; sleep 1; key DPAD_RIGHT DPAD_CENTER; shot next 60; key DPAD_CENTER; shot menu6 2; key BACK BACK; shot page 2
 echo "T-- trail"; adb shell cat /data/data/$PKG/files/trail.log | cut -c15-200 | tail -25
 adb logcat -d -b crash | tail -20
 pip install -q pillow 2>&1 | tail -1; python3 - <<'P'
