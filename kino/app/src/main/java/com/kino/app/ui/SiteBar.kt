@@ -48,7 +48,7 @@ class SiteBar(private val a: Activity, private val parent: FrameLayout, private 
 
     private val box = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL; visibility = View.GONE
-        background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xE6000000.toInt(), 0x99000000.toInt(), 0))
+        background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xFF000000.toInt(), 0xF0000000.toInt(), 0xB0000000.toInt(), 0))
         setPadding(px(32f), px(40f), px(32f), px(22f))
         addView(title)
         val row1 = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
