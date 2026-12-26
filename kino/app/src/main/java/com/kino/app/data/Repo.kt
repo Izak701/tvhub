@@ -29,9 +29,20 @@ object Repo {
     /**
      * Одно и то же видео — одна запись в истории. Ссылки на поток с сайтов меняются при каждом открытии
      * (одноразовый токен), поэтому «одно и то же» определяем по странице сайта, а без неё — по ссылке без параметров.
+     * У некоторых сайтов каждая серия — своя страница («…/6-sezon/5-seriya», Юпикс): ключ общий на сериал,
+     * иначе каждая серия ложилась в историю отдельной карточкой.
      */
     fun recentKey(uri: String, page: String): String =
-        if (page.startsWith("http")) "p:" + page.substringBefore('#').trimEnd('/') else "u:" + bare(uri)
+        if (page.startsWith("http")) "p:" + seriesPage(page) else "u:" + bare(uri)
+
+    private val EP_PATH = Regex("""/(?:\d{1,2}-(?:sezon|season)|(?:sezon|season)-?\d{1,2})/(?:\d{1,4}-(?:seriya|seria|serija|episode)|(?:seriya|seria|serija|episode)-?\d{1,4})$""", RegexOption.IGNORE_CASE)
+
+    /** Адрес страницы сериала: без «сезон/серия» в конце; у остальных страниц — как есть. */
+    fun seriesPage(page: String): String {
+        val p = page.substringBefore('#').trimEnd('/')
+        if (!p.contains("seri", true) && !p.contains("episode", true)) return p   // быстрый выход: ключ считается часто
+        return p.substringBefore('?').trimEnd('/').let { b -> EP_PATH.find(b)?.let { b.substring(0, it.range.first) } } ?: p
+    }
 
     // ключ считается для каждой записи истории много раз (синхронизация, избранное, главная) — регулярное выражение
     // собираем один раз и помним последние ответы: на проекторе сотни вызовов подряд вешали экран больше 6 секунд
@@ -116,7 +127,8 @@ object Repo {
     val deleted: MutableMap<String, Long> = java.util.concurrent.ConcurrentHashMap()
 
     fun isDeleted(uri: String, page: String, time: Long): Boolean =
-        (deleted["*"] ?: 0L) >= time || (deleted[recentKey(uri, page)] ?: 0L) >= time
+        (deleted["*"] ?: 0L) >= time || (deleted[recentKey(uri, page)] ?: 0L) >= time ||
+            (page.startsWith("http") && (deleted["p:" + page.substringBefore('#').trimEnd('/')] ?: 0L) >= time)   // удалено старой версией — ключ был у серии
 
     fun removeRecent(uri: String) {
         val now = System.currentTimeMillis()

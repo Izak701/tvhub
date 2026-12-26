@@ -610,6 +610,9 @@ object Sync {
             val cur = byUri[u] ?: byKey[k]
             if (cur == null) { val n = Repo.Recent(u, it.optString("n"), t, it.optString("p"), it.optString("e"), it.optString("v"))
                 Repo.recent += n; byUri[u] = n; byKey[k] = n; rec = true }
+            else if (t > cur.time && p.startsWith("http") && cur.page != p) {   // другая серия того же сериала — она теперь последняя
+                val n = Repo.Recent(u, it.optString("n"), t, p, it.optString("e"), it.optString("v"))
+                Repo.recent -= cur; Repo.recent += n; byUri.remove(cur.uri); byUri[u] = n; byKey[k] = n; rec = true }
             else if (t > cur.time) { cur.time = t; cur.name = it.optString("n", cur.name)
                 it.optString("e").takeIf { e -> e.isNotBlank() }?.let { e -> cur.ep = e }; it.optString("v").takeIf { v -> v.isNotBlank() }?.let { v -> cur.voice = v }; rec = true }
         }
