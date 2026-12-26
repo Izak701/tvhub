@@ -480,6 +480,7 @@ XMLHttpRequest.prototype.open=function(m,u){this.__ku=u;return o.apply(this,argu
 XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener('load',function(){try{if(!x.responseType||x.responseType==='text')rep(x.responseURL||x.__ku,String(x.responseText).slice(0,64))}catch(e){}});return s.apply(this,arguments)};}catch(e){}
 try{var f=window.fetch;if(f)window.fetch=function(){return f.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();
 if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clone().text().then(function(t){rep(r.url,t.slice(0,64))}).catch(function(){})}}catch(e){}return r})}}catch(e){}
+try{setInterval(function(){var v=document.querySelector('video');if(v&&v.videoWidth&&window.KinoApp)KinoApp.kq(v.videoWidth+'x'+v.videoHeight+' t='+v.currentTime.toFixed(0)+' p='+v.paused+' '+(localStorage.getItem('pljsquality')))},3000)}catch(e){}
 try{var lt=0;document.addEventListener('timeupdate',function(e){try{var v=e.target,n=Date.now();if(!v||v.tagName!=='VIDEO'||!window.KinoApp||!(v.duration>=180)||n-lt<2000)return;lt=n;
 var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x){}},true)}catch(e){}
 try{['playing','pause','ended'].forEach(function(n){document.addEventListener(n,function(e){try{var v=e.target;
@@ -1301,6 +1302,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
         }
 
         /** Видео на странице начало/перестало играть. */
+        @JavascriptInterface fun kq(x: String) { android.util.Log.i("KQV", x) }
         @JavascriptInterface fun mstate(playing: Boolean) = runOnUiThread { setWebPlaying(playing) }
 
         /** kino.js присылает новые классы/id страницы — отвечаем, какие из них рекламные. */
