@@ -222,6 +222,7 @@ class WebPlayerActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!fullMode && !nextBoot) progress.visibility = View.VISIBLE
                 found.clear(); handed.clear(); pageQualities.clear(); siteTime = 0.0; siteStream = null
+                siteQualities = emptyList(); siteQualityNow = ""
                 if (siteFull) setSiteFull(false)
                 sitePlaying = false; siteEverPlayed = false; pagePlayer = false; pageTouch = lastTouch
                 com.kino.app.Trail.add("web", "страница " + com.kino.app.Trail.link(url))
@@ -483,7 +484,15 @@ try{var lt=0;document.addEventListener('timeupdate',function(e){try{var v=e.targ
 var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x){}},true)}catch(e){}
 try{['playing','pause','ended'].forEach(function(n){document.addEventListener(n,function(e){try{var v=e.target;
 if(v&&v.tagName==='VIDEO'&&window.KinoApp)KinoApp.siteState(n==='playing',v.duration||0)}catch(x){}},true)});
-window.addEventListener('message',function(e){var d=e.data;if(!d||!d.__kino)return;var v=null,s=-1;
+/* PlayerJS (Юпикс и многие другие) сам берёт низкое качество: один раз при старте ставим лучшее под экран */
+var qn=0,qdone=0,pj=function(){var n=['player','playerInstance','playerjs'];for(var i=0;i<n.length;i++){var o=window[n[i]];if(o&&typeof o.api==='function')return o}return null},
+ql=function(p){var l=p.api('qualities');if(typeof l==='string')l=l.split(',');return Array.prototype.map.call(l||[],String)},
+qh=function(t){t=t.toLowerCase();var m=t.match(/(\d{3,4})/);return /4k/.test(t)?2160:/2k/.test(t)?1440:m?+m[1]:0},
+qset=function(max){var p=pj();if(!p)return false;var l=ql(p),b=-1,w=-1;l.forEach(function(t,i){var h=qh(t);if(!h)return;if(h<=max&&(b<0||h>qh(l[b])))b=i;if(w<0||h<qh(l[w]))w=i});
+if(b<0)b=w;if(b<0)return false;p.api('quality',b);window.KinoApp&&KinoApp.siteQuality(JSON.stringify(l.filter(qh)),l[b]);return true},
+qstart=function(){if(qdone||!window.KinoApp)return;var ok=false;try{ok=qset(KinoApp.siteMaxH())}catch(x){}if(ok)qdone=1;else if(qn++<15)setTimeout(qstart,1000)};
+document.addEventListener('playing',function(e){try{if(e.target.tagName==='VIDEO'&&e.target.duration>=180&&!qdone&&!qn)qstart()}catch(x){}},true);
+window.addEventListener('message',function(e){var d=e.data;if(!d||!d.__kino)return;if(d.__kino==='quality'){try{qset(d.v)}catch(x){}}var v=null,s=-1;
 Array.prototype.forEach.call(document.querySelectorAll('video'),function(q){var a=q.offsetWidth*q.offsetHeight;if((q.currentSrc||q.src)&&a>s){v=q;s=a}});
 try{if(v){if(d.__kino==='play'||(d.__kino==='toggle'&&v.paused)){var p=v.play();if(p&&p.catch)p.catch(function(){})}
 else if(d.__kino==='pause'||d.__kino==='toggle')v.pause();
@@ -785,14 +794,38 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             "fwd" -> siteCmd("seek", 10)
             "prev" -> siteEpisode(-1)
             "next" -> siteEpisode(1)
+            "quality" -> pickQuality()
             "page" -> { setSiteFull(false); updatePlayButton(); findViewById<View>(R.id.wPlay).takeIf { it.visibility == View.VISIBLE }?.requestFocus() }
             else -> siteCmd(cmd)
         }
     }.also { bar = it }
 
+    /** качества плеера сайта и какое включено (пусто — плеер выбирать не даёт) */
+    private var siteQualities = emptyList<String>()
+    private var siteQualityNow = ""
+
+    private fun siteMax(): Int {
+        val picked = prefs().getInt("siteQualityH", 0)
+        if (picked > 0) return picked
+        @Suppress("DEPRECATION") val m = windowManager.defaultDisplay.mode
+        return minOf(m.physicalWidth, m.physicalHeight).coerceAtLeast(720)
+    }
+
+    private fun pickQuality() {
+        fun h(t: String) = if (t.contains("4k", true)) 2160 else if (t.contains("2k", true)) 1440 else Regex("\\d{3,4}").find(t)?.value?.toInt() ?: 0
+        val l = siteQualities.sortedByDescending { h(it) }
+        if (l.isEmpty()) { Toast.makeText(this, "Этот плеер не даёт выбрать качество", Toast.LENGTH_SHORT).show(); return }
+        val auto = prefs().getInt("siteQualityH", 0) == 0
+        MaterialAlertDialogBuilder(this).setTitle("Качество")
+            .setSingleChoiceItems((listOf("Лучшее для экрана") + l).toTypedArray(), if (auto) 0 else l.indexOf(siteQualityNow) + 1) { d, w ->
+                prefs().edit().putInt("siteQualityH", if (w == 0) 0 else h(l[w - 1])).apply()
+                siteCmd("quality", siteMax()); d.dismiss(); bar?.keep()
+            }.show()
+    }
+
     private fun openBar() {
         siteToast?.cancel()
-        siteBar().run { show(siteName()); episodes(null, null) }
+        siteBar().run { show(siteName()); episodes(null, null); quality(siteQualityNow) }
         around { p, n -> bar?.episodes(p?.label, n?.label) }
     }
 
@@ -1244,6 +1277,19 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             siteToast?.cancel()
             siteToast = Toast.makeText(this@WebPlayerActivity, (if (paused) "❚❚  " else "▶  ") + PlayerActivity.fmt((sec * 1000).toLong()) +
                 (if (dur > 0 && !dur.isInfinite()) " / " + PlayerActivity.fmt((dur * 1000).toLong()) else ""), Toast.LENGTH_SHORT).also { it.show() }
+        }
+
+        /** Не выше какого качества брать в плеере сайта: выбранное в меню, иначе — под экран. */
+        @JavascriptInterface fun siteMaxH(): Int = siteMax()
+
+        /** Плеер сайта переключён на [now]; [json] — какие качества у него есть. */
+        @JavascriptInterface fun siteQuality(json: String, now: String) {
+            com.kino.app.Trail.add("web", "качество в плеере сайта: $now из $json")
+            android.util.Log.i("KinoWeb", "site quality $now of $json")
+            runOnUiThread {
+                siteQualities = runCatching { JSONArray(json).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
+                siteQualityNow = now; bar?.quality(now)
+            }
         }
 
         /** Видео на странице начало/перестало играть. */
