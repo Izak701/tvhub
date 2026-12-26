@@ -18,7 +18,7 @@ import org.json.JSONObject
  * обрезаны: окно плеера выше экрана на 80px сверху и снизу — видео 16:9 остаётся целиком, а полосы с надписями уходят за край.
  */
 @SuppressLint("SetJavaScriptEnabled")
-class YtEmbed(ctx: Context) : PlaybackService.Ext {
+class YtEmbed(ctx: Context) : YtPlayer {
     interface Callback {
         fun onTick() {}
         fun onEnded() {}
@@ -37,19 +37,19 @@ class YtEmbed(ctx: Context) : PlaybackService.Ext {
     }
 
     private var released = false
-    var cb: Callback? = null
+    override var cb: Callback? = null
     /** касания не забирает: жесты и кнопки — у экрана Kino поверх */
-    val view: WebView = object : WebView(ctx) {
+    override val view: WebView = object : WebView(ctx) {
         override fun dispatchTouchEvent(e: android.view.MotionEvent) = false
     }
     override var timeMs = 0L; private set
     override var lenMs = 0L; private set
     /** 1 играет, 2 пауза, 3 буферизация, 0 конец, -1 ещё не началось */
-    var state = -1; private set
-    var captions = false; private set
+    override var state = -1; private set
+    override var captions = false; private set
     /** скорость: плеер YouTube умеет 0.25…2 */
     var rate = 1f; private set
-    var videoId: String? = null; private set
+    override var videoId: String? = null; private set
     override val playing get() = state == 1
     /** не на паузе пользователем и не досмотрено: идёт или грузится — заставке нельзя */
     val busy get() = state == 1 || state == 3 || state == -1 || state == 5
@@ -100,15 +100,13 @@ function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0
     private fun js(code: String) = view.evaluateJavascript("if(window.p&&ready){$code}", null)
     override fun play() { js("p.playVideo()"); state = 1 }
     override fun pause() { js("p.pauseVideo()"); state = 2 }
-    fun toggle() = if (playing) pause() else play()
     override fun seekTo(ms: Long) { val t = ms.coerceAtLeast(0); timeMs = t; js("p.seekTo(${t / 1000.0},true)") }
-    fun seekBy(ms: Long) = seekTo((timeMs + ms).coerceIn(0, if (lenMs > 0) lenMs else Long.MAX_VALUE))
     override fun setRate(r: Float) { rate = r.coerceIn(0.25f, 2f); js("p.setPlaybackRate($rate)") }
-    fun setCaptions(on: Boolean) { captions = on; view.evaluateJavascript("window.cap&&cap($on)", null) }
+    override fun setCaptions(on: Boolean) { captions = on; view.evaluateJavascript("window.cap&&cap($on)", null) }
 
     private fun svc() = PlaybackService.instance?.takeIf { it.ext === this }
 
-    fun release() {
+    override fun release() {
         released = true
         svc()?.attachExt(null)
         ui.removeCallbacksAndMessages(null)

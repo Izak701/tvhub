@@ -62,6 +62,8 @@ class PlaybackService : Service() {
         fun onNeedWeb(url: String, stay: Boolean = false) {}
         /** ролик YouTube не отдаётся нашему плееру — играть его плеером YouTube (YtEmbed) прямо в экране Kino, с нашими кнопками */
         fun onNeedYtSite(url: String) { onNeedWeb(url, true) }
+        /** у ролика YouTube только поток HLS — его играет [YtHls] на экране Kino; true — экран взял ролик */
+        fun onYtHls(play: (YtHls) -> Unit): Boolean = false
         /** режим «Спрашивать качество»: найдено несколько вариантов */
         fun onAskQuality() {}
         /** короткое сообщение поверх видео */
@@ -382,6 +384,7 @@ class PlaybackService : Service() {
         // «[1080p]a,[720p]b» без найденных вариантов — берём последнюю ссылку
         val raw = q?.url ?: if (LinkResolver.isMulti(it.uri)) it.uri.substringAfterLast(']').substringBefore(',').trim() else it.uri
         val ref = StreamHeaders.referer(raw, referer)
+        if (YtHls.handles(raw) && YouTube.isYoutube(it.uri)) { startHls(it, raw, startMs); return }
         com.kino.app.Trail.add("плеер", "открываю " + com.kino.app.Trail.link(raw) + " · откуда " + com.kino.app.Trail.link(ref) + " · страница " + com.kino.app.Trail.link(referer))
         // видео с сайта — через посредника: куки, Origin/Referer плеера, снятие маскировки кусков
         val viaProxy = raw.startsWith("http") && referer.startsWith("http") && !YouTube.isYoutube(raw) && !YouTube.isYoutube(referer) &&
@@ -439,6 +442,47 @@ class PlaybackService : Service() {
         if (YouTube.isYoutube(it.uri)) youtubeExtras(it)
         updateSession()
         listener?.onStateChanged()
+    }
+
+    /** Поток HLS готового ролика YouTube: VLC на нём падает вместе с Kino — играет ExoPlayer ([YtHls]). */
+    private fun startHls(it: Item, hls: String, startMs: Long) {
+        com.kino.app.Trail.add("плеер", "у ролика только HLS — играет ExoPlayer")
+        listOf(stallCheck, loopCheck, audioCheck).forEach { r -> handler.removeCallbacks(r) }
+        audioNow = null; pendingStart = 0L; noSaveUntil = 0L; startedAt = startMs
+        tracksGen++; tracks = Tracks(); tracksAsked.set(false)
+        val m = mp; vlcBg { runCatching { m.stop() } }   // прежний ролик VLC отпускает декодер
+        Repo.touchRecent(it.uri, it.name, referer)
+        val token = loadToken; val id = YouTube.videoId(it.uri).orEmpty(); val cap = hlsCap()
+        Thread {
+            val subs = YouTube.subtitles(it.uri)
+            handler.post {
+                if (token != loadToken || current()?.uri != it.uri) return@post
+                youtubeExtras(it)
+                val play = { e: YtHls -> e.load(id, hls, startMs, cap, rate, subs) }
+                listener?.onStateChanged()
+                // экран свёрнут — следующий ролик берёт тот же плеер, если он уже был
+                if (listener?.onYtHls(play) != true) (ext as? YtHls)?.let(play)
+                    ?: err("Этот ролик играет только на экране просмотра — откройте его ещё раз.")
+                updateSession()
+            }
+        }.start()
+    }
+
+    /** Качество для HLS по тем же правилам, что и у обычных роликов. */
+    private fun hlsCap(): Int {
+        if (pickedH > 0) return pickedH
+        prefs().getInt("yt_max_h", 0).let { if (it > 0) return it }
+        return when (qualityMode()) {
+            "best", "ask" -> deviceMaxHeight()
+            "data" -> 144
+            else -> prefs().getInt("qualityH", 0).takeIf { it > 0 } ?: deviceMaxHeight()
+        }
+    }
+
+    /** Качество HLS выбрали руками — держим и на следующих роликах. */
+    fun pickHlsHeight(h: Int) {
+        pickedH = h; prefs().edit().putInt("qualityH", h).apply()
+        ext?.let { (it as? YtHls)?.pickHeight(h) }
     }
 
     // ---------------- управление ----------------
@@ -616,7 +660,7 @@ class PlaybackService : Service() {
         qualityIdx = i
         pickedH = maxOf(qualities[i].height, qualities[i].maxHeight)
         prefs().edit().putInt("qualityH", qualities[i].height.coerceAtLeast(qualities[i].maxHeight)).apply()
-        val pos = vlcTime()
+        val pos = posNow()
         playCurrent(pos, keepQuality = true)
     }
 
@@ -641,7 +685,7 @@ class PlaybackService : Service() {
             // субтитры YouTube — дорожками в меню «Субтитры»
             val subs = YouTube.subtitles(u)
             if (subs.isNotEmpty()) handler.post {
-                if (current()?.uri != u) return@post
+                if (current()?.uri != u || ext != null) return@post
                 subs.forEach { (_, url) -> vlcDo { mp.addSlave(org.videolan.libvlc.interfaces.IMedia.Slave.Type.Subtitle, Uri.parse(url), false) } }
             }
             // SponsorBlock
@@ -661,11 +705,11 @@ class PlaybackService : Service() {
         override fun run() {
             val seg = sponsor
             if (seg.isEmpty()) return
-            val t = vlcTime()
+            val t = posNow()
             // сами пропускаем только «Пропускать сразу»; «Спрашивать» — кнопка в плеере
             for ((a, b, cat) in seg) if (t in a until b - 500 && a !in skipped && Segments.mode(this@PlaybackService, cat) == Segments.AUTO) {
                 skipped += a
-                vlcDo { mp.setTime(b) }
+                ext?.seekTo(b) ?: vlcDo { mp.setTime(b) }
                 listener?.onInfo("Пропущено: " + YouTube.sponsorName(cat))
                 break
             }
@@ -1048,6 +1092,7 @@ class PlaybackService : Service() {
 
     /** «Продолжить с …» в вопросе: проверить, что стоим на этом месте (если нет — перемотать и проверить ещё раз). */
     fun ensureResume(at: Long) {
+        if (ext != null) return   // YtHls сразу стартовал с этого места
         startedAt = at; resumeTries = 0
         if (durationMs > 0 && vlcTime() > 0) { pendingStart = 0; resumeSeek(at) } else pendingStart = at
     }
@@ -1057,7 +1102,7 @@ class PlaybackService : Service() {
     /** «Сначала» в вопросе о продолжении. */
     fun restartFromBeginning() {
         resumeAsk = 0; pendingStart = 0; noSaveUntil = 0
-        vlcDo { mp.setTime(0) }
+        ext?.seekTo(0) ?: vlcDo { mp.setTime(0) }
         current()?.let { c -> progressKeys(c).forEach { k -> Repo.progress[k]?.apply { position = 0; time = System.currentTimeMillis() } }; Repo.saveProgress() }
         startedAt = 0
         updateSession()
