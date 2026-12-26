@@ -808,8 +808,10 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     private fun siteMax(): Int {
         val picked = prefs().getInt("siteQualityH", 0)
         if (picked > 0) return picked
-        @Suppress("DEPRECATION") val m = windowManager.defaultDisplay.mode
-        return minOf(m.physicalWidth, m.physicalHeight).coerceAtLeast(720)
+        val dm = resources.displayMetrics
+        @Suppress("DEPRECATION") val screen = if (android.os.Build.VERSION.SDK_INT >= 23) windowManager.defaultDisplay.mode.let { minOf(it.physicalWidth, it.physicalHeight) }
+            else minOf(dm.widthPixels, dm.heightPixels)
+        return screen.coerceAtLeast(720)
     }
 
     private fun pickQuality() {
