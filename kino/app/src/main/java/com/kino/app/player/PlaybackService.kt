@@ -498,6 +498,8 @@ class PlaybackService : Service() {
         fun pause()
         fun seekTo(ms: Long)
         fun setRate(r: Float)
+        /** звук (аудиофокус) берёт себе сам; служба его держать не должна — иначе каждый старт ролика для неё «звук забрали», и она ставит паузу */
+        val ownFocus: Boolean get() = false
     }
     var ext: Ext? = null; private set
 
@@ -506,7 +508,7 @@ class PlaybackService : Service() {
         ext = e
         if (e != null) {
             runCatching { mp.pause() }
-            requestFocus()
+            focusForNow()
             handler.removeCallbacks(saver); handler.postDelayed(saver, 10_000)
             // история YouTube: как и у нашего плеера — через 15 секунд просмотра
             handler.removeCallbacks(markWatched); handler.postDelayed(markWatched, 15_000)
@@ -582,7 +584,7 @@ class PlaybackService : Service() {
 
     private fun lenNow(): Long = ext?.lenMs ?: durationMs
 
-    fun play() { requestFocus(); ext?.let { it.play(); updateSession(); return }; vlcDo { mp.play() }; updateSession() }
+    fun play() { focusForNow(); ext?.let { it.play(); updateSession(); return }; vlcDo { mp.play() }; updateSession() }
     fun pause() { ext?.let { it.pause(); updateSession(); return }; vlcDo { mp.pause() }; savePos(); updateSession() }
 
     /** Сразу, а если VLC сейчас занят сменой потока — следом за ней в фоне (иначе экран ждал бы). */
@@ -966,6 +968,12 @@ class PlaybackService : Service() {
     }
 
     private fun requestFocus() { AudioManagerCompat.requestAudioFocus(am, focusRequest) }
+    /** Взять звук для того, кто играет сейчас; плеер YouTube берёт его сам. */
+    private fun focusForNow() {
+        if (ext?.ownFocus != true) { requestFocus(); return }
+        resumeOnFocus = false
+        AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
+    }
 
     // ---------------- события ----------------
 
