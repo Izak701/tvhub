@@ -498,12 +498,19 @@ var now=qh(qt(head));if(!now&&!box.querySelector('[f2id]'))return false;
 head.click();setTimeout(function(){try{var it=Array.prototype.filter.call(box.querySelectorAll('[f2id]'),function(e){return qh(qt(e))>0}),l=it.map(qt),b=qpick(l,max);if(b<0)return;if(qh(l[b])!==now)it[b].click();else{var bk=box.querySelector('[f2id="0"]');if(bk&&!qh(qt(bk)))bk.click()}qsay(l,l[b])}catch(x){}},200);return true},
 qstart=function(){if(qdone||!window.KinoApp)return;var ok=false;try{ok=qset(KinoApp.siteMaxH())}catch(x){}if(ok)qdone=1;else if(qn++<15)setTimeout(qstart,1000)};
 document.addEventListener('playing',function(e){try{if(e.target.tagName==='VIDEO'&&e.target.duration>=180&&!qdone&&!qn)qstart()}catch(x){}},true);
+/* пока открыто меню Kino, всё вокруг видео (кнопки сайта) прозрачно */
+var qbare=function(v,on){if(!document.getElementById('__kinoBare')){var st=document.createElement('style');st.id='__kinoBare';st.textContent='html.kino-bare [data-kino-ui]{opacity:0!important}';document.head.appendChild(st)}
+if(on)for(var c=v;c&&c.parentElement&&c!==document.body;c=c.parentElement)Array.prototype.forEach.call(c.parentElement.children,function(x){if(x!==c&&x.tagName!=='STYLE'&&x.tagName!=='SCRIPT')x.setAttribute('data-kino-ui','')});
+document.documentElement.classList.toggle('kino-bare',!!on)};
 window.addEventListener('message',function(e){var d=e.data;if(!d||!d.__kino)return;if(d.__kino==='quality'){try{qset(d.v)}catch(x){}}var v=null,s=-1;
 Array.prototype.forEach.call(document.querySelectorAll('video'),function(q){var a=q.offsetWidth*q.offsetHeight;if((q.currentSrc||q.src)&&a>s){v=q;s=a}});
 try{if(v){if(d.__kino==='play'||(d.__kino==='toggle'&&v.paused)){var p=v.play();if(p&&p.catch)p.catch(function(){})}
 else if(d.__kino==='pause'||d.__kino==='toggle')v.pause();
+else if(d.__kino==='rate')v.playbackRate=d.v/100;
+else if(d.__kino==='bare')qbare(v,d.v);
+else if(d.__kino==='seekto'&&v.duration)v.currentTime=Math.max(0,Math.min(v.duration-1,d.v));
 else if(d.__kino==='seek'&&v.duration)v.currentTime=Math.max(0,Math.min(v.duration-1,v.currentTime+d.v));
-if(window.KinoApp)KinoApp.siteInfo(v.currentTime,v.duration||0,v.paused)}}catch(x){}
+if(window.KinoApp&&d.__kino!=='bare'&&d.__kino!=='rate')KinoApp.siteInfo(v.currentTime,v.duration||0,v.paused)}}catch(x){}
 Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try{f.contentWindow.postMessage(d,'*')}catch(x){}})})}catch(e){}
 })();""" + EpisodeDriver.FRAME_EP_LAZY_JS
         runCatching {
@@ -793,16 +800,16 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     /** «ОК» нажат и ещё не отпущен: меню открылось этим же нажатием, кнопке в нём его не отдаём */
     private var okHeld = false
 
-    private fun siteBar() = bar ?: SiteBar(this, full.parent as FrameLayout) { cmd ->
+    private fun siteBar() = bar ?: SiteBar(this, full.parent as FrameLayout) { cmd, x ->
         when (cmd) {
-            "hidden" -> if (siteFull) web.requestFocus()
-            "back" -> siteCmd("seek", -10)
-            "fwd" -> siteCmd("seek", 10)
+            "hidden" -> { siteCmd("bare", 0); if (siteFull) web.requestFocus() }
+            "close" -> { bar?.hide(); goBack() }
+            "speed" -> pickSpeed()
             "prev" -> siteEpisode(-1)
             "next" -> siteEpisode(1)
             "quality" -> pickQuality()
             "page" -> { setSiteFull(false); updatePlayButton(); findViewById<View>(R.id.wPlay).takeIf { it.visibility == View.VISIBLE }?.requestFocus() }
-            else -> siteCmd(cmd)
+            else -> siteCmd(cmd, x)
         }
     }.also { bar = it }
 
@@ -831,10 +838,22 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             }.show()
     }
 
+    /** скорость в плеере сайта: держится и на следующих сериях, пока открыт этот экран */
+    private var siteRate = 1f
+
+    private fun pickSpeed() {
+        val l = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+        MaterialAlertDialogBuilder(this).setTitle("Скорость")
+            .setSingleChoiceItems(l.map { "${it}×" }.toTypedArray(), l.indexOf(siteRate)) { d, w ->
+                siteRate = l[w]; siteCmd("rate", (siteRate * 100).toInt()); bar?.speed(siteRate); d.dismiss(); bar?.keep()
+            }.show()
+    }
+
     private fun openBar() {
         siteToast?.cancel()
-        siteBar().run { show(siteName()); episodes(null, null); quality(siteQualityNow) }
-        around { p, n -> bar?.episodes(p?.label, n?.label) }
+        siteCmd("bare", 1)   // кнопки сайта под нашими не нужны
+        siteBar().run { show(siteName(), host()); episodes(null, null, host()); quality(siteQualityNow); speed(siteRate) }
+        around { p, n -> bar?.episodes(p?.label, n?.label, host()) }
     }
 
     /** Соседняя серия: своя страница (href) или кнопка в списке — на странице либо в окне плеера (frame). */
@@ -924,7 +943,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE ->
                 if (down && e.repeatCount == 0) {
                     okHeld = true
-                    if (siteEverPlayed || sitePlaying) { siteCmd("pause"); openBar() } else tapCenter()
+                    if (siteEverPlayed || sitePlaying) { openBar(); siteCmd("pause") } else tapCenter()
                 }
             KeyEvent.KEYCODE_DPAD_LEFT -> if (down) siteCmd("seek", if (e.repeatCount > 0) -30 else -10)
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) siteCmd("seek", if (e.repeatCount > 0) 30 else 10)
@@ -1274,7 +1293,11 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             sitePlaying = playing
             if (playing && (dur >= 180 || dur.isInfinite())) siteEverPlayed = true
             com.kino.app.Trail.add("web", "видео на странице: " + (if (playing) "играет" else "пауза") + ", длина ${dur.toLong()} с")
-            runOnUiThread { setWebPlaying(playing); if (playing && siteFull) endBoot(false) }
+            runOnUiThread {
+                setWebPlaying(playing)
+                if (playing && siteFull) endBoot(false)
+                if (playing && siteRate != 1f) siteCmd("rate", (siteRate * 100).toInt())
+            }
         }
 
         /** Ответ на команду пульта: показать место. */
