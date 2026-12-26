@@ -220,7 +220,7 @@ class WebPlayerActivity : AppCompatActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                if (!fullMode) progress.visibility = View.VISIBLE
+                if (!fullMode && !nextBoot) progress.visibility = View.VISIBLE
                 found.clear(); handed.clear(); pageQualities.clear(); siteTime = 0.0; siteStream = null
                 if (siteFull) setSiteFull(false)
                 sitePlaying = false; siteEverPlayed = false; pagePlayer = false; pageTouch = lastTouch
@@ -704,9 +704,10 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
                     pagePlayer = true; updatePlayButton()
                     com.kino.app.Trail.add("web", "найдено окно плеера, stay=$stayOnSite")
                     // пришли смотреть — включаем сами; сайту нужно время: сначала он может пересоздать окно плеера
-                    if (stayOnSite) web.postDelayed({ if (stayOnSite && pagePlayer && !siteFull && !isFinishing) startSiteFull() }, 3000)
+                    if (stayOnSite || nextBoot) web.postDelayed({ if ((stayOnSite || nextBoot) && pagePlayer && !siteFull && !isFinishing) startSiteFull() }, 3000)
                     else if (lastTouch == pageTouch) findViewById<View>(R.id.wPlay).let { it.requestFocus() || it.requestFocusFromTouch() }   // ничего ещё не нажимали
                 } else if (++findTries < 8) web.postDelayed(this, 1500)
+                else endBoot(true)
             }
         }
     }
@@ -722,10 +723,11 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
         siteFull = on
         web.removeCallbacks(siteBoot)
         web.evaluateJavascript(PLAYER_JS.replace("__ACT__", if (on) "on" else "off"), null)
-        findViewById<View>(R.id.toolbar).visibility = if (on || fullMode) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.toolbar).visibility = if (on || fullMode || nextBoot) View.GONE else View.VISIBLE
         findViewById<View>(R.id.wExitFull).visibility = if (!on && fullMode) View.VISIBLE else View.GONE
         if (on) findViewById<View>(R.id.webProgress).visibility = View.GONE
-        hideSystemUi(on || fullMode)
+        hideSystemUi(on || fullMode || nextBoot)
+        if (!on) bar?.hide()
         if (on) web.requestFocus()
         com.kino.app.Trail.add("web", if (on) "плеер сайта во весь экран" else "плеер сайта: обратно на страницу")
     }
@@ -738,12 +740,13 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             if (bootTries == 4 && siteStream == null && !sitePlaying && reloadedFor != web.url) {
                 reloadedFor = web.url
                 com.kino.app.Trail.add("web", "плеер сайта пуст — обновляю страницу")
-                stayOnSite = true   // после обновления включится само
+                nextBoot = true   // после обновления включится само
                 web.reload(); return
             }
             if (bootTries++ >= 6) {
                 com.kino.app.Trail.add("web", "плеер сайта не запустился после нажатий")
-                Toast.makeText(this@WebPlayerActivity, "Видео не запускается само. ОК — нажать ещё раз, ↑ — вернуться на страницу", Toast.LENGTH_LONG).show()
+                endBoot(false)
+                Toast.makeText(this@WebPlayerActivity, "Видео не запускается само. ОК — нажать ещё раз, «Назад» — на страницу", Toast.LENGTH_LONG).show()
                 return
             }
             // сайт мог пересоздать окно плеера — тогда растягиваем новое и нажимаем уже в нём
@@ -767,18 +770,124 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     private fun siteCmd(cmd: String, sec: Int = 0) =
         web.evaluateJavascript("window.postMessage({__kino:'$cmd',v:$sec},'*')", null)
 
-    /** Пульт, пока плеер сайта во весь экран. */
+    // ---------- меню поверх плеера сайта и переключение серий ----------
+
+    private var bar: SiteBar? = null
+    /** открываем страницу другой серии: как загрузится — сразу снова во весь экран */
+    private var nextBoot = false
+    /** «ОК» нажат и ещё не отпущен: меню открылось этим же нажатием, кнопке в нём его не отдаём */
+    private var okHeld = false
+
+    private fun siteBar() = bar ?: SiteBar(this, full.parent as FrameLayout) { cmd ->
+        when (cmd) {
+            "hidden" -> if (siteFull) web.requestFocus()
+            "back" -> siteCmd("seek", -10)
+            "fwd" -> siteCmd("seek", 10)
+            "prev" -> siteEpisode(-1)
+            "next" -> siteEpisode(1)
+            "page" -> { setSiteFull(false); updatePlayButton(); findViewById<View>(R.id.wPlay).takeIf { it.visibility == View.VISIBLE }?.requestFocus() }
+            else -> siteCmd(cmd)
+        }
+    }.also { bar = it }
+
+    private fun openBar() {
+        siteToast?.cancel()
+        siteBar().run { show(siteName()); episodes(null, null) }
+        around { p, n -> bar?.episodes(p?.label, n?.label) }
+    }
+
+    /** Соседняя серия: своя страница (href) или кнопка в списке — на странице либо в окне плеера (frame). */
+    private class Near(val label: String, val href: String, val frame: String = "", val index: Int = -1, val season: Int = -1)
+
+    /** Предыдущая и следующая серии: сначала ссылки на странице («7 серия →»), иначе — список серий. */
+    private fun around(cb: (Near?, Near?) -> Unit) {
+        val at = web.url
+        epFrames.clear()
+        web.evaluateJavascript("window.postMessage({kino:'scan'},'*')", null)
+        web.evaluateJavascript(NEAR_JS) { r ->
+            val o = runCatching { JSONObject(org.json.JSONTokener(r).nextValue().toString()) }.getOrNull()
+            fun near(k: String) = o?.optJSONObject(k)?.let { x -> Near(x.optString("t"), x.optString("h")) }?.takeIf { it.href.startsWith("http") }
+            val p = near("p"); val n = near("n")
+            if (isFinishing) return@evaluateJavascript
+            if (p != null || n != null || o?.optBoolean("me") == true) { cb(p, n); return@evaluateJavascript }
+            web.postDelayed({
+                if (isFinishing || web.url != at) return@postDelayed
+                web.evaluateJavascript(EpisodeDriver.FIND_JS) { t ->
+                    val top = runCatching { org.json.JSONTokener(t).nextValue().toString() }.getOrNull()
+                    val l = (listOf("" to top) + epFrames.map { it.key to it.value }).firstNotNullOfOrNull { (f, j) -> fromList(f, j) }
+                    cb(l?.first, l?.second)
+                }
+            }, 450)
+        }
+    }
+
+    private fun fromList(frame: String, json: String?): Pair<Near?, Near?>? = runCatching {
+        val es = JSONObject(json!!).getJSONArray("eps")
+        val all = (0 until es.length()).map { es.getJSONObject(it) }
+        val i = all.indexOfFirst { it.optBoolean("a") }
+        if (all.size < 2 || i < 0) return null
+        fun at(k: Int) = all.getOrNull(k)?.let { Near(it.optString("t"), it.optString("h"), frame, it.optInt("i"), it.optInt("s", -1)) }
+        at(i - 1) to at(i + 1)
+    }.getOrNull()
+
+    /** Включить соседнюю серию (меню, гарнитура). */
+    private fun siteEpisode(dir: Int, none: (() -> Unit)? = null) {
+        if (nextBoot) return   // уже открываем
+        around { p, n ->
+            val e = if (dir > 0) n else p
+            com.kino.app.Trail.add("серии", "на сайте ${if (dir > 0) "следующая" else "предыдущая"}: ${e?.label ?: "нет"}")
+            android.util.Log.i("KinoEp", "site ${if (dir > 0) "next" else "prev"}: ${e?.label} ${e?.href}")
+            when {
+                e == null -> none?.invoke() ?: Toast.makeText(this, if (dir > 0) "Следующей серии на сайте нет" else "Предыдущей серии на сайте нет", Toast.LENGTH_SHORT).show()
+                e.href.isNotBlank() -> {
+                    if (siteFull) {
+                        nextBoot = true
+                        siteCmd("pause"); bar?.hide(); siteBar().cover("Открываю: ${e.label}…")
+                        web.removeCallbacks(bootLimit); web.postDelayed(bootLimit, 45_000)
+                    }
+                    web.loadUrl(e.href)
+                }
+                else -> {
+                    bar?.hide()
+                    val f = JSONObject.quote(e.frame)
+                    fun click(kind: String, i: Int) = web.evaluateJavascript(if (e.frame.isEmpty())
+                        "(function(){var x=document.querySelector('[data-kino-$kind=\"$i\"]');if(x)x.click()})()"
+                        else "(function(){var d={kino:'$kind',i:$i,frame:$f};document.querySelectorAll('iframe').forEach(function(x){try{x.contentWindow.postMessage(d,'*')}catch(e){}})})()", null)
+                    Toast.makeText(this, e.label, Toast.LENGTH_SHORT).show()
+                    if (siteFull) { siteEverPlayed = false; siteStream = null; bootTries = 0; web.removeCallbacks(siteBoot); web.postDelayed(siteBoot, 4000) }
+                    click("ep", e.index)
+                }
+            }
+        }
+    }
+
+    private val bootLimit = Runnable { endBoot(false) }
+
+    /** Страница серии открылась (или не вышло): убрать чёрный экран с надписью. */
+    private fun endBoot(failed: Boolean) {
+        if (!nextBoot) return
+        nextBoot = false
+        web.removeCallbacks(bootLimit)
+        bar?.cover(null)
+        if (!siteFull) { hideSystemUi(fullMode); findViewById<View>(R.id.toolbar).visibility = if (fullMode) View.GONE else View.VISIBLE }
+        if (failed) Toast.makeText(this, "На странице серии не нашёлся плеер", Toast.LENGTH_LONG).show()
+    }
+
+    /** Пульт, пока плеер сайта во весь экран. Выход — только «Назад» и «Домой». */
     private fun siteKey(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
+        val ok = e.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || e.keyCode == KeyEvent.KEYCODE_SPACE
+        if (ok && okHeld) { if (!down) okHeld = false; return true }
+        bar?.takeIf { it.shown }?.let { return it.key(e) }
         when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE ->
-                if (down && e.repeatCount == 0) { if (siteEverPlayed) siteCmd("toggle") else tapCenter() }
+                if (down && e.repeatCount == 0) {
+                    okHeld = true
+                    if (siteEverPlayed || sitePlaying) { siteCmd("pause"); openBar() } else tapCenter()
+                }
             KeyEvent.KEYCODE_DPAD_LEFT -> if (down) siteCmd("seek", if (e.repeatCount > 0) -30 else -10)
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) siteCmd("seek", if (e.repeatCount > 0) 30 else 10)
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> if (!down) {
-                setSiteFull(false); updatePlayButton()
-                findViewById<View>(R.id.wPlay).takeIf { it.visibility == View.VISIBLE }?.requestFocus()
-            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> if (!down) openBar()   // меню без паузы
             else -> return false
         }
         return true
@@ -1024,7 +1133,14 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
      */
     private fun webCmd(cmd: String, fallbackKey: Int) {
         if (!::web.isInitialized) return
-        if (siteFull) { when (cmd) { "fwd" -> siteCmd("seek", 10); "back" -> siteCmd("seek", -10); "next", "prev" -> {}; else -> siteCmd(cmd) }; return }
+        if (nextBoot) return   // открывается другая серия
+        // гарнитура считает, что видео всегда играет (так её кнопки приходят сюда), и шлёт одну «паузу»: на паузе она значит «дальше»
+        val cmd = if (cmd == "pause" && !webPlaying) "play" else cmd
+        if (siteFull) { when (cmd) { "fwd" -> siteCmd("seek", 10); "back" -> siteCmd("seek", -10); "next" -> siteEpisode(1); "prev" -> siteEpisode(-1); else -> siteCmd(cmd) }; return }
+        if (cmd == "next") siteEpisode(1) { pageCmd(cmd, fallbackKey) } else if (cmd == "prev") siteEpisode(-1) { pageCmd(cmd, fallbackKey) } else pageCmd(cmd, fallbackKey)
+    }
+
+    private fun pageCmd(cmd: String, fallbackKey: Int) {
         web.evaluateJavascript("window.__kinoMedia?__kinoMedia('$cmd'):'none'") { r ->
             if (r == null || r.contains("none")) {
                 web.requestFocus()
@@ -1073,6 +1189,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (siteFull && customView == null && siteKey(event)) return true
+        if (nextBoot && event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER) return true   // чёрный экран «Открываю…»
         // «ОК» на пульте — тоже действие пользователя (как касание): видео, запущенное им, можно переносить в плеер
         if (event.action == KeyEvent.ACTION_UP && (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER))
             lastTouch = System.currentTimeMillis()
@@ -1116,12 +1233,14 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             sitePlaying = playing
             if (playing && (dur >= 180 || dur.isInfinite())) siteEverPlayed = true
             com.kino.app.Trail.add("web", "видео на странице: " + (if (playing) "играет" else "пауза") + ", длина ${dur.toLong()} с")
-            runOnUiThread { setWebPlaying(playing) }
+            runOnUiThread { setWebPlaying(playing); if (playing && siteFull) endBoot(false) }
         }
 
         /** Ответ на команду пульта: показать место. */
         @JavascriptInterface fun siteInfo(sec: Double, dur: Double, paused: Boolean) = runOnUiThread {
             if (!siteFull || isFinishing) return@runOnUiThread
+            setWebPlaying(!paused)
+            bar?.takeIf { it.shown }?.let { it.state(sec, dur, paused); return@runOnUiThread }
             siteToast?.cancel()
             siteToast = Toast.makeText(this@WebPlayerActivity, (if (paused) "❚❚  " else "▶  ") + PlayerActivity.fmt((sec * 1000).toLong()) +
                 (if (dur > 0 && !dur.isInfinite()) " / " + PlayerActivity.fmt((dur * 1000).toLong()) else ""), Toast.LENGTH_SHORT).also { it.show() }
@@ -1264,6 +1383,8 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     private fun goBack() {
         when {
             customView != null -> chrome?.onHideCustomView()
+            nextBoot -> { endBoot(false); setSiteFull(false); updatePlayButton(); if (stayOnSite) finish() }
+            siteFull && bar?.shown == true -> bar?.hide()
             siteFull -> { setSiteFull(false); updatePlayButton(); if (stayOnSite) finish() }
             picking -> setPicking(false)
             web.canGoBack() -> web.goBack()
@@ -1380,6 +1501,25 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
  set(best,{position:'fixed',left:'0',top:'0',right:'auto',bottom:'auto',width:'100vw',height:'100vh','max-width':'none','max-height':'none','min-height':'0',margin:'0',padding:'0',border:'0','border-radius':'0','z-index':'2147483647',background:'#000',transform:'none'});
  window[K]=saved; return 'ok'
 })('__ACT__')"""
+
+        /**
+         * Соседние серии по ссылкам страницы: адреса вида «…/7-sezon/6-seriya» (Юпикс: «← 5 серия», «7 серия →»)
+         * или ссылка «Следующая серия». me — номер текущей серии понятен из адреса.
+         */
+        const val NEAR_JS = """
+(function(){
+ var re=/^(.*?)\/(\d{1,2})-(?:sezon|season)\/(\d{1,3})-(?:seriya|seria|serija|episode)\/?$/i;
+ function path(u){try{var x=new URL(u,location.href);return x.host===location.host?decodeURIComponent(x.pathname):''}catch(e){return ''}}
+ var me=path(location.href).match(re),p=null,n=null,as=Array.prototype.slice.call(document.querySelectorAll('a[href]'));
+ if(me){var S=+me[2],E=+me[3];
+  as.forEach(function(a){var m=path(a.href).match(re);if(!m||m[1]!==me[1])return;var s=+m[2],e=+m[3],t=(s===S?'':s+' сезон, ')+e+' серия';
+   if(!n&&((s===S&&e===E+1)||(s===S+1&&e===1)))n={h:a.href,t:t};
+   if(s===S&&e===E-1)p={h:a.href,t:t}; else if(s===S-1&&E===1&&(!p||e>p.e))p={h:a.href,t:t,e:e};});}
+ else as.forEach(function(a){var t=((a.innerText||'')+' '+(a.title||'')+' '+(a.getAttribute('aria-label')||'')).replace(/\s+/g,' ').toLowerCase();
+  if(!n&&/след[а-я]*\s*(сери|эпизод)|next\s*(episode|ep)/.test(t))n={h:a.href,t:'Следующая серия'};
+  if(!p&&/пред[а-я]*\s*(сери|эпизод)|prev[a-z]*\s*(episode|ep)/.test(t))p={h:a.href,t:'Предыдущая серия'};});
+ return JSON.stringify({me:!!me,p:p,n:n});
+})()"""
 
         /** Управление видео на странице для кнопок наушников. 'none' — видео не найдено (оно в чужом iframe). */
         const val MEDIA_JS = """

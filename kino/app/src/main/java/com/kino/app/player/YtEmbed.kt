@@ -28,6 +28,11 @@ class YtEmbed(ctx: Context) : PlaybackService.Ext {
     companion object {
         /** процесс плеера YouTube закрылся (упал или не хватило памяти) */
         const val GONE = -100
+        /** плеер YouTube за [START_MS] так и не начал играть */
+        const val SILENT = -101
+        private const val START_MS = 45_000L
+        /** YouTube требует, чтобы приложение представлялось адресом со своим именем пакета, иначе отказывает (ошибки 152/153) */
+        private const val ME = "https://com.kino.app"
         const val GONE_TEXT = "Плеер YouTube закрылся: устройству не хватило памяти. Закройте другие приложения и включите ролик ещё раз."
     }
 
@@ -58,6 +63,8 @@ class YtEmbed(ctx: Context) : PlaybackService.Ext {
         }
     }
 
+    private val silent = Runnable { if (!released && timeMs == 0L && (state == -1 || state == 5)) cb?.onFailed(SILENT) }
+
     init {
         view.isFocusable = false; view.isFocusableInTouchMode = false
         view.setBackgroundColor(Color.BLACK)
@@ -72,21 +79,22 @@ class YtEmbed(ctx: Context) : PlaybackService.Ext {
 
     fun load(id: String, startSec: Long = 0) {
         videoId = id; timeMs = 0; lenMs = 0; state = -1
-        val html = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        val html = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin">
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{position:fixed;left:0;top:-80px;width:100%;height:calc(100% + 160px);pointer-events:none}</style></head>
 <body><div id="p"></div><script>
 var p,ready=false,cc=false;
 function noCc(){try{if(!cc){p.unloadModule('captions');p.unloadModule('cc');}}catch(e){}}
 function onYouTubeIframeAPIReady(){p=new YT.Player('p',{width:'100%',height:'100%',videoId:'$id',
- playerVars:{autoplay:1,playsinline:1,controls:0,rel:0,fs:0,iv_load_policy:3,disablekb:1,cc_load_policy:0,start:$startSec,origin:'https://kino.app'},
+ playerVars:{autoplay:1,playsinline:1,controls:0,rel:0,fs:0,iv_load_policy:3,disablekb:1,cc_load_policy:0,start:$startSec,origin:'$ME',widget_referrer:'$ME'},
  events:{onReady:function(e){ready=true;try{e.target.setPlaybackRate($rate)}catch(x){}e.target.playVideo();noCc();},
   onApiChange:function(){noCc();},
   onStateChange:function(e){if(e.data==1)noCc();K.state(e.data);},onError:function(e){K.error(e.data);}}});}
 function cap(on){cc=on;try{if(on){p.loadModule('captions');p.setOption('captions','track',{languageCode:'ru'});}else noCc();}catch(e){}}
 function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0,d:p.getDuration()||0,s:p.getPlayerState()});}
 </script><script src="https://www.youtube.com/iframe_api"></script></body></html>"""
-        view.loadDataWithBaseURL("https://kino.app/", html, "text/html", "utf-8", null)
+        view.loadDataWithBaseURL("$ME/", html, "text/html", "utf-8", null)
         ui.removeCallbacks(poll); ui.post(poll)
+        ui.removeCallbacks(silent); ui.postDelayed(silent, START_MS)
     }
 
     private fun js(code: String) = view.evaluateJavascript("if(window.p&&ready){$code}", null)
@@ -119,7 +127,7 @@ function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0
     private inner class Bridge {
         @JavascriptInterface fun state(s: Int) { ui.post { state = s; cb?.onTick(); svc()?.extChanged(); if (s == 0) cb?.onEnded() } }
         /** 101/150 — автор запретил встраивание; 2/5/100 — ролик не открылся */
-        @JavascriptInterface fun error(code: Int) { ui.post { cb?.onFailed(code) } }
+        @JavascriptInterface fun error(code: Int) { ui.post { ui.removeCallbacks(silent); com.kino.app.Trail.add("youtube", "встроенный плеер: ошибка $code"); cb?.onFailed(code) } }
     }
 }
 

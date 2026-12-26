@@ -36,7 +36,7 @@ class ConnectActivity : Activity() {
             if (pc) L.t("Запустите pult_pc.py на компьютере") else L.t("На другом устройстве: Пульт → «Принять управление»"))
         if (!pc) {
             Ui.section(root, L.t("ПО КАБЕЛЮ"))
-            Ui.add(root, Ui.row(this, L.t("Подключить по USB-кабелю"), "→", L.t("Телефон — в USB-порт приставки, проектора или ТВ. На той стороне: Пульт → «Принять управление» → «Телефон по кабелю». Wi‑Fi не нужен.")) { connectWire(true) }, 6f)
+            Ui.add(root, Ui.row(this, L.t("Подключить по USB-кабелю"), "→", L.t("Соедините телефон с приставкой, проектором, ТВ или планшетом. На той стороне: Пульт → «Принять управление» → «Телефон по кабелю». Wi‑Fi не нужен.")) { connectWire(true) }, 6f)
         }
         Ui.section(root, L.t("МОИ УСТРОЙСТВА"))
         savedBox = android.widget.LinearLayout(this)
@@ -63,23 +63,48 @@ class ConnectActivity : Activity() {
 
     private var wiring = false
 
+    /**
+     * Главный на кабеле — приставка: открываем то, что она предложила. Она молчит — возможно, главный сам телефон
+     * (на том конце планшет): тогда ищем и переключаем его сами. Планшет переподключается, и там спрашивают разрешение — ждём.
+     */
+    private fun wireOpen(byButton: Boolean, done: (Boolean) -> Unit) {
+        if (Wire.canControl) { done(true); return }
+        if (Wire.Phone.accessory(this)?.model == Wire.MODEL) { Wire.Phone.open(this, done); return }
+        if (!byButton || !Wire.Tv.supported(this)) { done(false); return }
+        Wire.Tv.connect(this, true)
+        val end = System.currentTimeMillis() + 60_000
+        ui.post(object : Runnable {
+            override fun run() {
+                if (isFinishing) return
+                when {
+                    Wire.canControl -> done(true)
+                    // за это время кабель мог предложить и сам планшет или приставка
+                    Wire.Phone.accessory(this@ConnectActivity)?.model == Wire.MODEL -> Wire.Phone.open(this@ConnectActivity, done)
+                    System.currentTimeMillis() > end || !Wire.Tv.searching -> done(false)
+                    else -> ui.postDelayed(this, 500)
+                }
+            }
+        })
+    }
+
     /** Провод открыт — узнаём, что за устройство на том конце (у него мог сохраниться вход), и подключаемся как обычно. */
     private fun connectWire(byButton: Boolean) {
         if (wiring) return
         wiring = true
         status.text = L.t("Подключаюсь по кабелю…")
-        Wire.Phone.open(this) { ok ->
+        wireOpen(byButton) { ok ->
             if (!ok) {
                 wiring = false
                 status.text = L.t("Кабель пока не подключён.")
                 if (byButton) Ui.confirm(this, L.t("Устройство на кабеле не найдено"),
-                    L.t("1. Соедините телефон кабелем с USB-портом приставки, проектора или ТВ (кабель должен передавать данные, а не только заряжать).\n2. На том устройстве откройте Пульт → «Принять управление» → «Телефон по кабелю».\n3. На телефоне согласитесь открыть Пульт.\n\nПереходник USB‑C → HDMI сюда не подходит: ему нужен видеовыход в порте телефона."),
+                    L.t("1. Нужен кабель, который передаёт данные, а не только заряжает.\n2. На втором устройстве откройте Пульт → «Принять управление». На приставке, проекторе и ТВ нажмите ещё «Телефон по кабелю».\n3. Согласитесь, когда Android спросит про USB, — на обоих устройствах.\n4. Планшет не находится — выньте кабель, вставьте и нажмите снова.\n\nПереходник USB‑C → HDMI сюда не подходит.") +
+                        Wire.Tv.status.let { if (it.isEmpty()) "" else "\n\nUSB: $it" },
                     L.t("Понятно"), L.t("Закрыть"), {})
-                return@open
+                return@wireOpen
             }
             thread(isDaemon = true) {
                 var o: JSONObject? = null
-                for (i in 1..6) {
+                for (i in 1..(if (Wire.Tv.port() > 0) 30 else 6)) {   // на планшете ещё спрашивают разрешение на USB
                     o = runCatching {
                         Socket().use { s ->
                             s.connect(Wire.addr(Wire.HOST), 1000); s.soTimeout = 2500

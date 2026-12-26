@@ -22,6 +22,8 @@ class ReceiveActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        // экран открыт системе (кабель) — чужое приложение приём так не включит
+        if (intent.action == android.hardware.usb.UsbManager.ACTION_USB_ACCESSORY_ATTACHED && !Wire.Phone.toReceive(this)) { finish(); return }
         Ui.accent = Ui.readAccent(this)
         val (sv, root) = Ui.page(this, L.t("Принять управление"), L.t("Это устройство можно будет вести с другого телефона"))
         info = Ui.label(this, "", 20f, Color.WHITE, true)
@@ -69,6 +71,7 @@ class ReceiveActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing) return
         tick = true
         refresh()
     }
@@ -119,11 +122,13 @@ class ReceiveActivity : Activity() {
                 if (!p2p) requestPermissions(Direct.permissions(), 56)
             }, 8f)
         }
-        if (Wire.Tv.supported(this)) {
-            Ui.add(steps, Ui.row(this, if (Wire.Tv.ready) L.t("✓ Телефон по кабелю") else L.t("Телефон по кабелю"),
-                if (Wire.Tv.ready) L.t("готово") else L.t("нажмите"),
-                Wire.Tv.status.ifEmpty { L.t("Воткните телефон USB-кабелем в это устройство и нажмите. Картинка и управление пойдут по проводу, без Wi‑Fi.") }) {
-                Wire.Tv.connect(this)
+        Wire.Phone.receive(this)
+        val wired = Wire.receiving
+        if (wired || Wire.Tv.supported(this)) {
+            Ui.add(steps, Ui.row(this, if (wired) L.t("✓ Телефон по кабелю") else L.t("Телефон по кабелю"),
+                if (wired) L.t("готово") else L.t("нажмите"),
+                if (Wire.Phone.ready) L.t("Телефон на кабеле — подключайтесь с него") else Wire.Tv.status.ifEmpty { L.t("Воткните телефон USB-кабелем в это устройство и нажмите. Картинка и управление пойдут по проводу, без Wi‑Fi.") }) {
+                if (!wired) Wire.Tv.connect(this)
                 refresh()
             }, 8f)
         }

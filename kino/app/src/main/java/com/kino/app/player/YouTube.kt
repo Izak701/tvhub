@@ -318,6 +318,10 @@ object YouTube {
         return pi.name.orEmpty() to pi.relatedItems.orEmpty().filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>().map { vid(it) }
     }
 
+    private val refusals = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Что YouTube ответил на запрос ролика, который он не отдал («LOGIN_REQUIRED: …»); пусто — не знаем. */
+    fun refusal(id: String): String = refusals[id].orEmpty()
+
     fun videoId(url: String): String? = Regex("""(?:v=|youtu\.be/|shorts/|embed/|youtube:)([\w-]{11})""").find(url)?.groupValues?.get(1)
 
     fun related(url: String): List<Vid> {
@@ -413,6 +417,7 @@ object YouTube {
         private fun kidsRetry(request: Request, u: String, code: Int, body: String): String? = runCatching {
             if (code != 200 || !u.contains("/youtubei/v1/player") || !body.contains("UNPLAYABLE")) return null
             fun status(b: String) = org.json.JSONObject(b).optJSONObject("playabilityStatus")?.optString("status")
+            fun reason(b: String) = org.json.JSONObject(b).optJSONObject("playabilityStatus")?.optString("reason").orEmpty()
             if (status(body) != "UNPLAYABLE") return null
             val rq = org.json.JSONObject(String(request.dataToSend() ?: return null, Charsets.UTF_8))
             val client = rq.getJSONObject("context").getJSONObject("client")
@@ -431,6 +436,10 @@ object YouTube {
                 val b = if (rc == 200) c.inputStream.bufferedReader().use { it.readText() } else ""
                 val st = if (rc == 200) status(b) else "HTTP $rc"
                 android.util.Log.i("KinoYT", "kids retry IOS_PRODUCER: $st")
+                com.kino.app.Trail.add("youtube", "детский ролик, запасной способ: $st")
+                rq.optString("videoId").takeIf { it.isNotEmpty() }?.let { id ->
+                    if (st == "OK") refusals.remove(id) else refusals[id] = listOf(st.orEmpty(), if (rc == 200) reason(b) else "").filter { it.isNotBlank() }.joinToString(": ")
+                }
                 b.takeIf { st == "OK" }
             } finally { c.disconnect() }
         }.onFailure { android.util.Log.w("KinoYT", "kids retry failed: $it") }.getOrNull()
