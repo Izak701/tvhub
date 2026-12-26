@@ -484,12 +484,18 @@ try{var lt=0;document.addEventListener('timeupdate',function(e){try{var v=e.targ
 var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x){}},true)}catch(e){}
 try{['playing','pause','ended'].forEach(function(n){document.addEventListener(n,function(e){try{var v=e.target;
 if(v&&v.tagName==='VIDEO'&&window.KinoApp)KinoApp.siteState(n==='playing',v.duration||0)}catch(x){}},true)});
-/* PlayerJS (Юпикс и многие другие) сам берёт низкое качество: один раз при старте ставим лучшее под экран */
-var qn=0,qdone=0,pj=function(){var n=['player','playerInstance','playerjs'];for(var i=0;i<n.length;i++){var o=window[n[i]];if(o&&typeof o.api==='function')return o}return null},
-ql=function(p){var l=p.api('qualities');if(typeof l==='string')l=l.split(',');return Array.prototype.map.call(l||[],String)},
-qh=function(t){t=t.toLowerCase();var m=t.match(/(\d{3,4})/);return /4k/.test(t)?2160:/2k/.test(t)?1440:m?+m[1]:0},
-qset=function(max){var p=pj();if(!p)return false;var l=ql(p),b=-1,w=-1;l.forEach(function(t,i){var h=qh(t);if(!h)return;if(h<=max&&(b<0||h>qh(l[b])))b=i;if(w<0||h<qh(l[w]))w=i});
-if(b<0)b=w;if(b<0)return false;p.api('quality',b);window.KinoApp&&KinoApp.siteQuality(JSON.stringify(l.filter(qh)),l[b]);return true},
+/* PlayerJS (Юпикс и многие другие) сам берёт низкое качество: один раз при старте ставим лучшее под экран.
+   Команда api() есть не везде — тогда нажимаем пункт «Качество» в его же настройках ([fid] — разделы, [f2id] — варианты) */
+var qn=0,qdone=0,qh=function(t){t=String(t).toLowerCase();var m=t.match(/(\d{3,4})/);return /4k/.test(t)?2160:/2k/.test(t)?1440:m?+m[1]:0},
+qt=function(e){return (e.textContent||'').replace(/\s+/g,' ').trim()},
+qpick=function(l,max){var b=-1,w=-1;l.forEach(function(t,i){var h=qh(t);if(!h)return;if(h<=max&&(b<0||h>qh(l[b])))b=i;if(w<0||h<qh(l[w]))w=i});return b<0?w:b},
+qsay=function(l,t){if(window.KinoApp)KinoApp.siteQuality(JSON.stringify(l.filter(qh)),t)},
+qset=function(max){var n=['player','playerInstance','playerjs'],p=null;n.forEach(function(k){var o=window[k];if(!p&&o&&typeof o.api==='function')p=o});
+if(p){var l=p.api('qualities');if(typeof l==='string')l=l.split(',');l=Array.prototype.map.call(l||[],String);var b=qpick(l,max);if(b<0)return false;p.api('quality',b);qsay(l,l[b]);return true}
+var box=document.querySelector('[id${"$"}="_settings"]');if(!box)return false;
+var head=Array.prototype.filter.call(box.querySelectorAll('[fid]'),function(e){return /quality|качеств|якість|сапа/i.test(qt(e))})[0];if(!head)return false;
+var now=qh(qt(head));if(!now&&!box.querySelector('[f2id]'))return false;
+head.click();setTimeout(function(){try{var it=Array.prototype.filter.call(box.querySelectorAll('[f2id]'),function(e){return qh(qt(e))>0}),l=it.map(qt),b=qpick(l,max);if(b<0)return;if(qh(l[b])!==now)it[b].click();else{var bk=box.querySelector('[f2id="0"]');if(bk&&!qh(qt(bk)))bk.click()}qsay(l,l[b])}catch(x){}},200);return true},
 qstart=function(){if(qdone||!window.KinoApp)return;var ok=false;try{ok=qset(KinoApp.siteMaxH())}catch(x){}if(ok)qdone=1;else if(qn++<15)setTimeout(qstart,1000)};
 document.addEventListener('playing',function(e){try{if(e.target.tagName==='VIDEO'&&e.target.duration>=180&&!qdone&&!qn)qstart()}catch(x){}},true);
 window.addEventListener('message',function(e){var d=e.data;if(!d||!d.__kino)return;if(d.__kino==='quality'){try{qset(d.v)}catch(x){}}var v=null,s=-1;
