@@ -24,8 +24,10 @@ import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 
 /**
- * Пульт по USB-кабелю: телефон — USB-порт приставки, проектора или телевизора (Android Open Accessory).
- * Главный на шине — приставка: она просит телефон перейти в режим «аксессуар», дальше обе стороны пишут в провод через [WireMux].
+ * Пульт по USB-кабелю (Android Open Accessory). Главный на шине просит вторую сторону перейти в режим «аксессуар»,
+ * дальше обе стороны пишут в провод через [WireMux].
+ * Приставка, проектор и ТВ всегда главные. Между телефоном и планшетом (USB‑C с обеих сторон) главным может оказаться
+ * любой из них, поэтому кто кем управляет, решает не USB, а нажатая кнопка: [MODEL] — главный принимает управление, [MODEL_RX] — главный управляет.
  * Wi‑Fi и отладка по USB не нужны. Обычный переходник USB‑C → HDMI здесь ни при чём: он ждёт готовый видеосигнал.
  */
 object Wire {
@@ -33,10 +35,19 @@ object Wire {
     const val HOST = "usb"
     const val MAKER = "Izak701"
     const val MODEL = "Pult"
+    /** Главный на шине — управляющий телефон, а «аксессуар» принимает управление. */
+    const val MODEL_RX = "PultRx"
     private const val PERM = "com.example.pult.USB_PERMISSION"
 
     fun addr(host: String): InetSocketAddress =
-        if (host == HOST) InetSocketAddress("127.0.0.1", Phone.port()) else InetSocketAddress(host, P.PORT)
+        if (host == HOST) InetSocketAddress("127.0.0.1", port()) else InetSocketAddress(host, P.PORT)
+
+    /** Провод, через который это устройство управляет другим. Порт 1 закрыт: «провода нет» = обычный отказ в соединении. */
+    private fun port() = Phone.port().takeIf { it > 0 } ?: Tv.port().takeIf { it > 0 } ?: 1
+    /** По проводу можно управлять другим устройством. */
+    val canControl: Boolean get() = Phone.port() > 0 || Tv.port() > 0
+    /** По проводу управляют этим устройством. */
+    val receiving: Boolean get() = (Phone.ready && Phone.port() == 0) || (Tv.ready && Tv.port() == 0)
 
     private fun usb(c: Context) = c.getSystemService(Context.USB_SERVICE) as? UsbManager
 
@@ -49,7 +60,7 @@ object Wire {
         if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED) else c.registerReceiver(r, f)
     }
 
-    // ======================= телефон (аксессуар) =======================
+    // ======================= «аксессуар»: телефон на приставке или планшет на телефоне =======================
 
     object Phone {
         @Volatile private var mux: WireMux? = null
@@ -58,11 +69,24 @@ object Wire {
         private var waiting: ((Boolean) -> Unit)? = null
 
         val ready: Boolean get() = mux?.alive == true
-        fun port() = mux?.localPort ?: 1   // порт 1 закрыт: «провода нет» = обычный отказ в соединении
+        fun port() = mux?.takeIf { it.alive }?.localPort ?: 0
 
         fun accessory(c: Context): UsbAccessory? = runCatching {
-            usb(c)?.accessoryList?.firstOrNull { it.manufacturer == MAKER && it.model == MODEL }
+            usb(c)?.accessoryList?.firstOrNull { it.manufacturer == MAKER && (it.model == MODEL || it.model == MODEL_RX) }
         }.getOrNull()
+
+        /** Нас подключили кабелем к телефону, который хочет управлять этим устройством. */
+        fun toReceive(c: Context) = accessory(c)?.model == MODEL_RX
+        private var askedFor: UsbAccessory? = null
+
+        /** Открыть провод на приём управления. Спрашиваем один раз на каждое подключение кабеля. */
+        fun receive(c: Context) {
+            val a = accessory(c)
+            if (a == null) { askedFor = null; return }
+            if (a.model != MODEL_RX || ready || (a == askedFor && usb(c)?.hasPermission(a) != true)) return
+            askedFor = a
+            open(c) { }
+        }
 
         /** Открыть провод (при необходимости спросив разрешение). */
         fun open(c: Context, done: (Boolean) -> Unit) {
@@ -74,7 +98,7 @@ object Wire {
                 receiver = true
                 listen(app, object : BroadcastReceiver() {
                     override fun onReceive(x: Context, i: Intent) {
-                        if (i.action == UsbManager.ACTION_USB_ACCESSORY_DETACHED) { close(); return }
+                        if (i.action == UsbManager.ACTION_USB_ACCESSORY_DETACHED) { askedFor = null; close(); return }
                         val w = waiting; waiting = null
                         w?.invoke(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && accessory(app)?.let { start(m, it) } == true)
                     }
@@ -85,14 +109,15 @@ object Wire {
 
         private fun start(m: UsbManager, a: UsbAccessory): Boolean {
             close()
-            val fd = runCatching { m.openAccessory(a) }.getOrNull() ?: run { Dbg.log("USB: телефон не открыл провод"); return false }
+            val fd = runCatching { m.openAccessory(a) }.getOrNull() ?: run { Dbg.log("USB: аксессуар не открылся"); return false }
             pfd = fd
             val ins = FileInputStream(fd.fileDescriptor); val out = FileOutputStream(fd.fileDescriptor)
-            val x = WireMux({ b -> ins.read(b) }, { b, n -> runCatching { out.write(b, 0, n) }.isSuccess }, 0, Dbg::log)
+            val x = WireMux({ b -> ins.read(b) }, { b, n -> runCatching { out.write(b, 0, n) }.isSuccess },
+                if (a.model == MODEL_RX) P.PORT else 0, Dbg::log)
             x.onClose = { runCatching { fd.close() }; Dbg.log("USB: провод отключён") }
             mux = x
             x.start()
-            Dbg.log("USB: провод открыт (телефон)")
+            Dbg.log("USB: провод открыт (аксессуар ${a.model})")
             return true
         }
 
@@ -103,7 +128,7 @@ object Wire {
         }
     }
 
-    // ======================= приставка (главный на шине) =======================
+    // ======================= главный на шине: приставка или управляющий телефон =======================
 
     object Tv {
         private val h = Handler(Looper.getMainLooper())
@@ -116,10 +141,14 @@ object Wire {
         /** нажали «Подключить телефон по кабелю» — до этого момента ищем телефон */
         private var until = 0L
 
+        /** нажали «Подключить по USB-кабелю» на управляющем телефоне: главный — он */
+        private var control = false
+
         @Volatile var status = ""; private set
+        fun port() = mux?.takeIf { it.alive }?.localPort ?: 0
         val ready: Boolean get() = mux?.alive == true
         /** Телефон принимает геймпад по этому кабелю (Android Open Accessory 2.0). */
-        val hid: Boolean get() = (ready && aoa >= 2) || hidTest
+        val hid: Boolean get() = (ready && port() == 0 && aoa >= 2) || hidTest
         @Volatile private var aoa = 0
         /** Только автотест отладочной сборки: провода нет, запросы пишутся в журнал. */
         @Volatile private var hidTest = false
@@ -150,16 +179,24 @@ object Wire {
             scan()
         }
 
-        /** Кнопка в «Принять управление». */
-        fun connect(c: Context) {
+        /** На кабеле есть кого подключать (или он как раз переподключается). */
+        val searching: Boolean get() = started && !failed && (System.currentTimeMillis() - switchedAt < 15_000 ||
+            usb(app)?.deviceList?.values?.any { isAccessory(it) || looksLikePhone(it) } == true)
+        @Volatile private var switchedAt = 0L
+        @Volatile private var failed = false
+        private fun fail(s: String) { status = s; failed = true; Dbg.log("USB: $s") }
+
+        /** Кнопка в «Принять управление»; [toControl] — «Подключить по USB-кабелю» на управляющем телефоне. */
+        fun connect(c: Context, toControl: Boolean = false) {
             start(c)
             if (!started || ready) return
+            control = toControl
             until = System.currentTimeMillis() + 60_000
-            asked.clear()
+            asked.clear(); failed = false
             status = L.t("Ищу телефон на кабеле…")
             scan()
             if (usb(app)?.deviceList?.values?.none { isAccessory(it) || looksLikePhone(it) } != false)
-                status = L.t("Телефон на кабеле не виден. Нужен кабель с передачей данных, воткнутый в USB-порт этого устройства.")
+                status = L.t("Телефон на кабеле не виден. Нужен кабель с передачей данных. Если это планшет, начните с телефона: Пульт → «Android-устройство» → «Подключить по USB-кабелю».")
         }
 
         private fun isAccessory(d: UsbDevice) = d.vendorId == 0x18D1 && d.productId in 0x2D00..0x2D05 && d.productId != 0x2D02 && d.productId != 0x2D03
@@ -174,6 +211,8 @@ object Wire {
         }
 
         private fun prefs() = app.getSharedPreferences("pult", Context.MODE_PRIVATE)
+        /** Кем мы были, когда переключали то, что сейчас на кабеле: вторая сторона помнит это до переподключения кабеля. */
+        private fun linkedToControl() = prefs().getBoolean("wire_control", false)
         /** этот телефон уже подключали кнопкой — дальше сам, как только воткнули */
         private fun known(d: UsbDevice) = prefs().getInt("wire_vid", 0) == d.vendorId
 
@@ -188,6 +227,7 @@ object Wire {
                     if (asked.add(d.deviceName)) { status = L.t("Разрешите Пульту доступ к телефону"); m.requestPermission(d, permIntent(app)) }
                     return
                 }
+                if (acc && System.currentTimeMillis() < until && linkedToControl() != control) { fail(L.t("Выньте кабель и вставьте снова.")); return }
                 thread(isDaemon = true, name = "wire-open") { if (acc) open(m, d) else switch(m, d) }
                 return
             }
@@ -195,18 +235,20 @@ object Wire {
 
         /** Попросить телефон стать «аксессуаром» — после этого он переподключится уже с нашим проводом. */
         private fun switch(m: UsbManager, d: UsbDevice) {
-            val c = runCatching { m.openDevice(d) }.getOrNull() ?: run { status = L.t("Не удалось открыть USB"); return }
+            val toControl = control && System.currentTimeMillis() < until   // сам, без кнопки, — только приём управления, как раньше
+            val c = runCatching { m.openDevice(d) }.getOrNull() ?: run { fail(L.t("Не удалось открыть USB")); return }
             try {
                 val v = ByteArray(2)
                 if (c.controlTransfer(0xC0, 51, 0, 0, v, 2, 1000) < 2 || (v[0].toInt() or v[1].toInt()) == 0) {
-                    status = L.t("Это устройство не умеет работать по кабелю"); return
+                    fail(L.t("Это устройство не умеет работать по кабелю")); return
                 }
-                listOf(MAKER, MODEL, "Пульт по кабелю", "1", "https://github.com/Izak701/tvhub", "1").forEachIndexed { i, s ->
+                listOf(MAKER, if (toControl) MODEL_RX else MODEL, "Пульт по кабелю", "1", "https://github.com/Izak701/tvhub", "1").forEachIndexed { i, s ->
                     val b = s.toByteArray(Charsets.UTF_8) + 0
                     c.controlTransfer(0x40, 52, 0, i, b, b.size, 1000)
                 }
-                if (c.controlTransfer(0x40, 53, 0, 0, null, 0, 1000) < 0) { status = L.t("Телефон не ответил"); return }
-                prefs().edit().putInt("wire_vid", d.vendorId).apply()
+                if (c.controlTransfer(0x40, 53, 0, 0, null, 0, 1000) < 0) { fail(L.t("Телефон не ответил")); return }
+                prefs().edit().putBoolean("wire_control", toControl).apply { if (!toControl) putInt("wire_vid", d.vendorId) }.apply()
+                switchedAt = System.currentTimeMillis()
                 status = L.t("Телефон переключается…")
                 Dbg.log("USB: телефон переключён в режим провода")
             } finally { c.close() }
@@ -216,10 +258,11 @@ object Wire {
         @Synchronized @TargetApi(26)
         private fun open(m: UsbManager, d: UsbDevice) {
             if (ready) return
+            val toControl = linkedToControl()
             val f = (0 until d.interfaceCount).map { d.getInterface(it) }.firstOrNull { x ->
                 x.endpointCount >= 2 && (0 until x.endpointCount).all { x.getEndpoint(it).type == UsbConstants.USB_ENDPOINT_XFER_BULK } } ?: return
             val c = runCatching { m.openDevice(d) }.getOrNull() ?: return
-            if (!c.claimInterface(f, true)) { c.close(); status = L.t("USB занят другим приложением"); return }
+            if (!c.claimInterface(f, true)) { c.close(); fail(L.t("USB занят другим приложением")); return }
             val ver = ByteArray(2)
             aoa = if (c.controlTransfer(0xC0, 51, 0, 0, ver, 2, 1000) == 2) (ver[0].toInt() and 0xFF) or ((ver[1].toInt() and 0xFF) shl 8) else 0
             val eps = (0 until f.endpointCount).map { f.getEndpoint(it) }
@@ -230,7 +273,7 @@ object Wire {
             val x = WireMux({ b ->
                 bb.clear()
                 if (!req.queue(bb) || c.requestWait() !== req) -1 else { bb.flip(); val n = bb.remaining(); bb.get(b, 0, n); n }
-            }, { b, n -> c.bulkTransfer(epOut, b, n, 4000) == n }, P.PORT, Dbg::log)
+            }, { b, n -> c.bulkTransfer(epOut, b, n, 4000) == n }, if (toControl) 0 else P.PORT, Dbg::log)
             x.onClose = {
                 opened = null; status = L.t("Кабель отключён")
                 runCatching { req.close() }; runCatching { c.releaseInterface(f) }; runCatching { c.close() }
@@ -238,8 +281,8 @@ object Wire {
             }
             conn = c; opened = d.deviceName; mux = x
             x.start()
-            status = L.t("Телефон на кабеле — подключайтесь с него")
-            Dbg.log("USB: провод открыт (приставка), протокол $aoa")
+            status = if (toControl) "" else L.t("Телефон на кабеле — подключайтесь с него")
+            Dbg.log("USB: провод открыт (главный, ${if (toControl) "управляю" else "принимаю"}), протокол $aoa")
         }
 
         fun close() { val x = mux; mux = null; conn = null; x?.close() }

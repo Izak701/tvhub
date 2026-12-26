@@ -372,6 +372,11 @@ class YtWatchActivity : AppCompatActivity() {
         orient.enable(); armedLand = false
     }
 
+    override fun onResume() {
+        super.onResume()
+        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u) }
+    }
+
     override fun onDestroy() { stopEmbed(); super.onDestroy() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -633,7 +638,10 @@ class YtWatchActivity : AppCompatActivity() {
                     if (goneId != id) { goneId = id; startEmbed(url, at) } else showError(com.kino.app.player.YtEmbed.GONE_TEXT)
                     return
                 }
-                toast("Плеер YouTube: ошибка $code — открываю сайт"); listener.onNeedWeb(url, true)
+                // не уходим с экрана сами: говорим причину, дальше решает зритель
+                stopEmbed(); spinner.visibility = View.GONE
+                YtRefused.show(this@YtWatchActivity, url, code, retry = { startEmbed(url) }, login = { loginFor = url }) {
+                    showError("YouTube не включил этот ролик") }
             }
         }
         e.load(id, startSec); svc?.rate?.let { if (it != 1f) e.setRate(it) }
@@ -641,6 +649,9 @@ class YtWatchActivity : AppCompatActivity() {
         svc?.attachExt(e)   // наушники, шторка, экран блокировки, история — через плеер YouTube
         showControls()
     }
+
+    /** ушли входить в YouTube ради этого ролика */
+    private var loginFor: String? = null
 
     private fun stopEmbed() { embed?.release(); embed = null }
     private val EMBED_QUALITY = "Этот ролик идёт через плеер YouTube: качество он выбирает сам по скорости интернета — выбрать вручную YouTube не даёт"

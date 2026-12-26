@@ -85,7 +85,16 @@
         <activity
             android:name=".ReceiveActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|density"
-            android:exported="false" />
+            android:launchMode="singleTop"
+            android:exported="true">
+            <!-- планшет воткнули кабелем в телефон, который будет им управлять -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
+                android:resource="@xml/usb_accessory_rx" />
+        </activity>
         <activity
             android:name=".DiagActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|density"
