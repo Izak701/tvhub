@@ -1855,6 +1855,7 @@ class MainActivity : Activity() {
         if (!sleep && ClockSaver.active(this) && ClockSaver.launch(this)) return
         if (prefs.getInt("saver_mode", 0) == 1 && isAdminActive()) {
             try {
+                Power.stayAwake(this)
                 (getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager).lockNow()
                 return
             } catch (e: Throwable) {
