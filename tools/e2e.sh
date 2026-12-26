@@ -9,5 +9,5 @@ shot() { sleep $2; n=$((n+1)); adb exec-out screencap -p > $OUT/$n-$1.png; echo 
 key() { for k in "$@"; do adb shell input keyevent $k; sleep 0.8; done; }
 echo "T== YUPIX"
 adb shell am start -W -n $PKG/.ui.WebPlayerActivity --es url https://yupikex.com/serial/ledi-bag-i-kot-nuar/7-sezon/5-seriya >/dev/null
-sleep 20; key DPAD_CENTER; sleep 70
+sleep 20; key DPAD_CENTER; sleep 85
 adb logcat -d | grep " KQV " | sed "s/.* KQV *: /KQ /" | grep -E "OBJ|INL|EMB"
