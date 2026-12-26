@@ -32,7 +32,7 @@ class YtEmbed(ctx: Context) : YtPlayer {
         const val SILENT = -101
         private const val START_MS = 45_000L
         /** YouTube требует, чтобы приложение представлялось адресом со своим именем пакета, иначе отказывает (ошибки 152/153) */
-        private const val ME = "https://com.kino.app"
+        private const val ME = "http://com.kino.app"
         const val GONE_TEXT = "Плеер YouTube закрылся: устройству не хватило памяти. Закройте другие приложения и включите ролик ещё раз."
     }
 
@@ -52,7 +52,7 @@ class YtEmbed(ctx: Context) : YtPlayer {
     override var videoId: String? = null; private set
     override val playing get() = state == 1
     /** WebView сам просит звук, когда ролик пошёл, и сам ставит паузу, если звук забрало другое приложение */
-    override val ownFocus get() = true
+    override val ownFocus get() = !java.io.File(view.context.filesDir, "old").exists()
     /** не на паузе пользователем и не досмотрено: идёт или грузится — заставке нельзя */
     val busy get() = state == 1 || state == 3 || state == -1 || state == 5
 
@@ -93,7 +93,12 @@ function onYouTubeIframeAPIReady(){p=new YT.Player('p',{width:'100%',height:'100
   onStateChange:function(e){if(e.data==1)noCc();K.state(e.data);},onError:function(e){K.error(e.data);}}});}
 function cap(on){cc=on;try{if(on){p.loadModule('captions');p.setOption('captions','track',{languageCode:'ru'});}else noCc();}catch(e){}}
 function st(){if(!ready)return '';return JSON.stringify({t:p.getCurrentTime()||0,d:p.getDuration()||0,s:p.getPlayerState()});}
-</script><script src="https://www.youtube.com/iframe_api"></script></body></html>"""
+
+window.YT={Player:function(id,o){var v=document.createElement('video');v.src='http://10.0.2.2:8000/v.mp4';v.style.cssText='width:100%;height:100%';document.getElementById(id).appendChild(v);
+var me=this,s=-1;function set(x){s=x;console.log('YTSTUB '+x+' t='+v.currentTime);o.events.onStateChange({data:x})}
+v.onplaying=function(){set(1)};v.onpause=function(){set(2)};v.onwaiting=function(){set(3)};v.onended=function(){set(0)};
+this.playVideo=function(){v.play()};this.pauseVideo=function(){v.pause()};this.setPlaybackRate=function(){};this.getCurrentTime=function(){return v.currentTime};this.getDuration=function(){return v.duration||0};this.getPlayerState=function(){return s};this.seekTo=function(t){v.currentTime=t};this.unloadModule=function(){};
+setTimeout(function(){o.events.onReady({target:me})},300);}};onYouTubeIframeAPIReady();</script></body></html>"""
         view.loadDataWithBaseURL("$ME/", html, "text/html", "utf-8", null)
         ui.removeCallbacks(poll); ui.post(poll)
         ui.removeCallbacks(silent); ui.postDelayed(silent, START_MS)
