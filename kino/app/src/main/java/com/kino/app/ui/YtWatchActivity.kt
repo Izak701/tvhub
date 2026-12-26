@@ -232,6 +232,7 @@ class YtWatchActivity : AppCompatActivity() {
             finish()
         }
         override fun onNeedYtSite(url: String) { startEmbed(url) }
+        override fun onYtHls(play: (com.kino.app.player.YtHls) -> Unit): Boolean { startHls(play); return true }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
         override fun onSegments() { ui.post { drawSegments() } }
@@ -613,22 +614,24 @@ class YtWatchActivity : AppCompatActivity() {
     }
 
     // ---------- ролик, который YouTube не отдаёт нашему плееру: играет плеер YouTube, кнопки — наши ----------
-    private var embed: com.kino.app.player.YtEmbed? = null
+    private var embed: com.kino.app.player.YtPlayer? = null
 
     /** ролик, на котором плеер YouTube уже один раз закрылся сам */
     private var goneId: String? = null
 
+    private fun embedEnded() {
+        val s = svc ?: PlaybackService.instance   // в фоне экран отвязан — очередь у службы
+        if (s != null && s.sleepAtEnd) { s.setSleep(null, false, null); s.sleptAtEnd = true; s.pause(); ended() }
+        else if (s != null && s.index < s.items.lastIndex && (autoplay() || s.hasQueued())) s.playIndex(s.index + 1) else ended()
+    }
+
     private fun startEmbed(url: String, startSec: Long = 0) {
         val id = YouTube.videoId(url) ?: run { listener.onNeedWeb(url, true); return }
         spinner.visibility = View.GONE; hideError(); hideEnd()
-        val e = embed ?: com.kino.app.player.YtEmbed(this).also { embed = it; videoBox.addView(it.view, 1, FrameLayout.LayoutParams(-1, -1)) }
+        val e = embed as? com.kino.app.player.YtEmbed ?: com.kino.app.player.YtEmbed(this).also { showEmbed(it) }
         e.cb = object : com.kino.app.player.YtEmbed.Callback {
             override fun onTick() { paintPlay(); tick() }
-            override fun onEnded() {
-                val s = svc ?: PlaybackService.instance   // в фоне экран отвязан — очередь у службы
-                if (s != null && s.sleepAtEnd) { s.setSleep(null, false, null); s.sleptAtEnd = true; s.pause(); ended() }
-                else if (s != null && s.index < s.items.lastIndex && (autoplay() || s.hasQueued())) s.playIndex(s.index + 1) else ended()
-            }
+            override fun onEnded() = embedEnded()
             override fun onFailed(code: Int) {
                 if (code == com.kino.app.player.YtEmbed.GONE) {
                     // сайт YouTube ещё тяжелее плеера — туда не уходим: одна новая попытка с того же места, потом честная ошибка
@@ -650,10 +653,42 @@ class YtWatchActivity : AppCompatActivity() {
         showControls()
     }
 
+    private fun showEmbed(e: com.kino.app.player.YtPlayer) { stopEmbed(); embed = e; videoBox.addView(e.view, 1, FrameLayout.LayoutParams(-1, -1)) }
+
+    /** у ролика только поток HLS — играет ExoPlayer, не вышло — плеер YouTube */
+    private fun startHls(play: (com.kino.app.player.YtHls) -> Unit) {
+        hideError(); hideEnd(); spinner.visibility = View.VISIBLE
+        val e = embed as? com.kino.app.player.YtHls ?: com.kino.app.player.YtHls(this).also { showEmbed(it) }
+        e.cb = object : com.kino.app.player.YtEmbed.Callback {
+            override fun onTick() { spinner.visibility = if (e.state == 3) View.VISIBLE else View.GONE; paintPlay(); tick() }
+            override fun onEnded() = embedEnded()
+            override fun onFailed(code: Int) {
+                val at = e.timeMs / 1000; val url = svc?.current()?.uri
+                stopEmbed()
+                if (!isFinishing && !isDestroyed && url != null) startEmbed(url, at)
+            }
+        }
+        play(e)
+        zoom = 1f; videoBox.post { applyScale() }
+        svc?.attachExt(e)
+        showControls()
+    }
+
     /** ушли входить в YouTube ради этого ролика */
     private var loginFor: String? = null
 
     private fun stopEmbed() { embed?.release(); embed = null }
+    /** «Качество», когда играет не VLC: у HLS выбор есть, у плеера сайта YouTube — нет. */
+    private fun embedQuality() {
+        val e = embed ?: return; val s = svc ?: return; val hs = e.heights
+        when {
+            e is com.kino.app.player.YtHls && s.qualities.size > 1 -> YtSheet.choice(this, "Качество", s.qualities.map { it.label }, s.qualityIdx) { w -> s.setQuality(w) }
+            hs.size > 1 -> YtSheet.choice(this, "Качество", hs.map { "${it}p" }, hs.indexOf(e.height)) { w -> s.pickHlsHeight(hs[w]) }
+            e is com.kino.app.player.YtHls -> toast("У этого ролика только одно качество" + if (e.height > 0) " (${e.height}p)" else "")
+            else -> toast(EMBED_QUALITY)
+        }
+    }
+    private fun embedQualityLabel() = embed?.height?.takeIf { it > 0 }?.let { "${it}p" } ?: "Авто"
     private val EMBED_QUALITY = "Этот ролик идёт через плеер YouTube: качество он выбирает сам по скорости интернета — выбрать вручную YouTube не даёт"
 
     private fun isPlaying() = embed?.playing ?: (svc?.mp?.isPlaying == true)
@@ -1514,7 +1549,7 @@ class YtWatchActivity : AppCompatActivity() {
         val s = svc ?: return
         val items = ArrayList<YtSheet.Item>()
         val e = embed
-        if (e != null) items += YtSheet.Item(R.drawable.ic_layers, "Качество", "Авто") { toast(EMBED_QUALITY) }
+        if (e != null) items += YtSheet.Item(R.drawable.ic_layers, "Качество", embedQualityLabel()) { embedQuality() }
         else if (s.qualities.isNotEmpty()) items += YtSheet.Item(R.drawable.ic_layers, "Качество", s.qualities.getOrNull(s.qualityIdx)?.label?.substringBefore(" ·") ?: "Авто") {
             YtSheet.choice(this, "Качество", s.qualities.map { it.label }, s.qualityIdx) { w -> s.setQuality(w) }
         }
