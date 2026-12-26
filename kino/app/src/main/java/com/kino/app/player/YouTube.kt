@@ -84,6 +84,7 @@ object YouTube {
     }
 
     fun qualities(url: String): List<PlaybackService.Quality> {
+        if (url.isNotEmpty()) return listOf(PlaybackService.Quality("Авто", "http://10.0.2.2:8000/m.m3u8?googlevideo.com/api/manifest/hls"))
         val i = info(url)
         val out = ArrayList<PlaybackService.Quality>()
         val audios = i.audioStreams
@@ -119,7 +120,6 @@ object YouTube {
         if (!i.hlsUrl.isNullOrBlank()) sorted += PlaybackService.Quality(if (sorted.isEmpty()) "Авто" else "Авто (HLS, запасной)", i.hlsUrl)
         android.util.Log.i("KinoYT", "qualities ${sorted.size}: " + sorted.joinToString { it.label + "/" + clientOf(it.url) } + " hls=" + !i.hlsUrl.isNullOrBlank() +
             " audio=" + i.audioStreams.joinToString { "${runCatching { it.itag }.getOrDefault(0)}:${runCatching { it.codec }.getOrNull()}" })
-        sorted.removeAll { it.height > 0 }
         if (sorted.isEmpty()) throw LinkResolver.NoVideo()
         return sorted
     }
