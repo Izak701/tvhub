@@ -479,6 +479,14 @@ XMLHttpRequest.prototype.open=function(m,u){this.__ku=u;return o.apply(this,argu
 XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener('load',function(){try{if(!x.responseType||x.responseType==='text')rep(x.responseURL||x.__ku,String(x.responseText).slice(0,64))}catch(e){}});return s.apply(this,arguments)};}catch(e){}
 try{var f=window.fetch;if(f)window.fetch=function(){return f.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();
 if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clone().text().then(function(t){rep(r.url,t.slice(0,64))}).catch(function(){})}}catch(e){}return r})}}catch(e){}
+try{if(window!==window.top){var L=function(x){console.log('KQ '+String(x).slice(0,3500))};var N=0;
+setTimeout(function(){L('frame '+location.href.split('?')[0]+' scripts '+Array.prototype.map.call(document.scripts,function(x){return x.src?x.src.split('?')[0]:'inline'+x.textContent.length}).join(' '))},9000);
+setInterval(function(){var v=document.querySelector('video');if(!v)return;N++;var b=0;try{b=v.buffered.length?v.buffered.end(v.buffered.length-1)-v.currentTime:0}catch(e){}
+L('v '+v.videoWidth+'x'+v.videoHeight+' t='+v.currentTime.toFixed(1)+' buf='+b.toFixed(1)+' box='+v.offsetWidth+'x'+v.offsetHeight+' dpr='+devicePixelRatio+' src='+(v.currentSrc||'').slice(0,40));
+if(N===4){L('keys '+Object.keys(window).filter(function(k){var x=window[k];try{return x&&typeof x==='object'&&(/play|hls|vid|dash|shaka/i.test(k)||x.levels||x.hls)}catch(e){return false}}).join(','));L('ls '+JSON.stringify(localStorage));
+ var c=v.parentElement;while(c.parentElement&&c.parentElement!==document.body)c=c.parentElement;var h=c.outerHTML.replace(/<svg[\s\S]*?<\/svg>/g,'<svg/>').replace(/ style="[^"]*"/g,'');for(var i=0;i<h.length&&i<21000;i+=3400)L('html'+i+' '+h.substr(i,3400))}
+if(N===2){for(var k in v)if(/hls|player|level/i.test(k))L('vprop '+k)}
+},4000)}}catch(e){}
 try{var lt=0;document.addEventListener('timeupdate',function(e){try{var v=e.target,n=Date.now();if(!v||v.tagName!=='VIDEO'||!window.KinoApp||!(v.duration>=180)||n-lt<2000)return;lt=n;
 var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x){}},true)}catch(e){}
 try{['playing','pause','ended'].forEach(function(n){document.addEventListener(n,function(e){try{var v=e.target;
