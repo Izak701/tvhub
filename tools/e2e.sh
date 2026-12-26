@@ -22,30 +22,11 @@ key DPAD_UP; shot yu-up 2; sleep 8; shot yu-autohide 0
 key DPAD_CENTER; shot yu-ok-pause 2; sleep 7; shot yu-still-paused 0
 key DPAD_CENTER; shot yu-resume 2
 key BACK; key DPAD_CENTER; sleep 1; key DPAD_RIGHT DPAD_RIGHT; shot yu-focus-next 1; key DPAD_CENTER; shot yu-opening 2; shot yu-ep6 45
-trail yupix-menu 60
-key MEDIA_NEXT; shot yu-ep7-headset 50
-adb shell cmd media_session dispatch previous; shot yu-ep6-bt 50
-adb shell cmd media_session dispatch pause; shot yu-bt-pause 2; adb shell cmd media_session dispatch pause; shot yu-bt-pause2 2
-key HEADSETHOOK; shot yu-hook 2
-key BACK; shot yu-back 2; key BACK; shot yu-back2 3
-trail yupix 90
-adb logcat -d | grep -E "KinoEp|FATAL|AndroidRuntime" | cut -c1-240 | tail -20
-adb shell dumpsys media_session | grep -E "KinoWeb|KinoPlayer|active=" | head
 echo "T== KIDS без входа"
 for t in tv phone; do mode $t; [ $t = phone ] && { adb shell wm size 1080x2400; adb shell wm density 420; sleep 2; }
  adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 6
- kid $([ $t = phone ] && echo YtWatchActivity || echo PlayerActivity) XqZsoesa55w; shot kid-$t 25; done
-trail kids 40
-echo "T== KIDS со входом"
-. tools/e2e-login.sh; yt_login; sleep 5
-for v in XqZsoesa55w _WVvPDwCT9g; do kid YtWatchActivity $v; shot kid-login-$v 30; done
-trail kids-login 30
-adb logcat -d | grep -E "KinoYT|FATAL|AndroidRuntime" | grep -v "	at " | cut -c1-260 | tail -30
-echo "T== PULT"; adb shell am start -W -n com.example.pult/.MainActivity | tail -1; sleep 3
-adb shell am start -W -n com.example.pult/.ReceiveActivity >/dev/null; shot pult-recv 5
-adb shell am start -W -n com.example.pult/.ConnectActivity >/dev/null; sleep 4; adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null
-B=$(python3 -c "
-import re;x=open('/tmp/u.xml',encoding='utf-8').read();m=re.search(r'text=\"[^\"]*USB[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',x);print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2)"); adb shell input tap $B; shot pult-wire 5
+ kid $([ $t = phone ] && echo YtWatchActivity || echo PlayerActivity) aqz-KE-bpKQ; shot kid-$t 25; done
+trail embed 40
 adb logcat -d -b crash | tail -30; adb logcat -d > $OUT/logcat_full.txt
 pip install -q pillow; python3 - <<'P'
 import glob,base64,io

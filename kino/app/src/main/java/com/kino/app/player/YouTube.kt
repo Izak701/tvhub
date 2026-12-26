@@ -84,6 +84,7 @@ object YouTube {
     }
 
     fun qualities(url: String): List<PlaybackService.Quality> {
+        if (url.isNotEmpty()) throw Exception("UNPLAYABLE test")
         val i = info(url)
         val out = ArrayList<PlaybackService.Quality>()
         val audios = i.audioStreams
