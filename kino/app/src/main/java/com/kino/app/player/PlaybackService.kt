@@ -209,6 +209,9 @@ class PlaybackService : Service() {
         // stop/release у LibVLC может ждать сеть несколько секунд — не на главном потоке (было «зависание»)
         val m = mp; val lib = libVlc; val p = pfd; pfd = null
         dropPicture()
+        // плеер вот-вот исчезнет: экраны, у которых ещё осталась ссылка на службу, больше его не спрашивают.
+        // Вопрос к нему в момент release() ронял всё приложение внутри VLC
+        vlcBusy.addAndGet(1_000_000)
         vlcStopper.execute { runCatching { m.stop() }; runCatching { m.release() }; runCatching { lib.release() }; runCatching { p?.close() } }
         super.onDestroy()
     }
