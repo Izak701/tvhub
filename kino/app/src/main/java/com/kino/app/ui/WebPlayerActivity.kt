@@ -749,7 +749,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
         findViewById<View>(R.id.wExitFull).visibility = if (!on && fullMode) View.VISIBLE else View.GONE
         if (on) findViewById<View>(R.id.webProgress).visibility = View.GONE
         hideSystemUi(on || fullMode || nextBoot)
-        if (!on) bar?.hide()
+        if (!on) { bar?.hide(); siteCmd("bare", 0) }
         if (on) web.requestFocus()
         com.kino.app.Trail.add("web", if (on) "плеер сайта во весь экран" else "плеер сайта: обратно на страницу")
     }
@@ -802,7 +802,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
 
     private fun siteBar() = bar ?: SiteBar(this, full.parent as FrameLayout) { cmd, x ->
         when (cmd) {
-            "hidden" -> { siteCmd("bare", 0); if (siteFull) web.requestFocus() }
+            "hidden" -> { if (webPlaying || !siteFull) siteCmd("bare", 0); if (siteFull) web.requestFocus() }   // на паузе кнопки сайта не показываем
             "close" -> { bar?.hide(); goBack() }
             "speed" -> pickSpeed()
             "prev" -> siteEpisode(-1)
@@ -852,7 +852,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     private fun openBar() {
         siteToast?.cancel()
         siteCmd("bare", 1)   // кнопки сайта под нашими не нужны
-        siteBar().run { show(siteName(), host()); episodes(null, null, host()); quality(siteQualityNow); speed(siteRate) }
+        siteBar().run { show(siteName().replace(Regex("(?i)\\s+смотреть\\s.*$"), ""), host()); episodes(null, null, host()); quality(siteQualityNow); speed(siteRate) }
         around { p, n -> bar?.episodes(p?.label, n?.label, host()) }
     }
 
@@ -1296,6 +1296,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             runOnUiThread {
                 setWebPlaying(playing)
                 if (playing && siteFull) endBoot(false)
+                if (playing && siteFull && bar?.shown != true) siteCmd("bare", 0)
                 if (playing && siteRate != 1f) siteCmd("rate", (siteRate * 100).toInt())
             }
         }
