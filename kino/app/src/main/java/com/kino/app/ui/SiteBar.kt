@@ -43,8 +43,9 @@ class SiteBar(private val a: Activity, private val parent: FrameLayout, private 
     private val play = icon(R.drawable.ic_pause, "Пауза", "toggle")
     private val fwd = chip("+10 с", "fwd")
     private val next = chip("Следующая  ⏭", "next")
-    private val page = chip("На страницу сайта", "page")
-    private val buttons = listOf(prev, back, play, fwd, next, page)
+    private val qual = chip("Качество", "quality")
+    private val page = chip("На сайт", "page")
+    private val buttons = listOf(prev, back, play, fwd, next, qual, page)
 
     private val box = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL; visibility = View.GONE
@@ -104,6 +105,8 @@ class SiteBar(private val a: Activity, private val parent: FrameLayout, private 
         prev.text = "⏮  " + (p ?: "Предыдущая"); next.text = (n ?: "Следующая") + "  ⏭"
         prev.alpha = if (p == null) .45f else 1f; next.alpha = if (n == null) .45f else 1f
     }
+
+    fun quality(now: String) { qual.text = now.ifBlank { "Качество" }; qual.alpha = if (now.isBlank()) .45f else 1f }
 
     fun cover(t: String?) { cover.text = t.orEmpty(); cover.visibility = if (t == null) View.GONE else View.VISIBLE }
 

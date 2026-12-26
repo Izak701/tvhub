@@ -222,6 +222,7 @@ class WebPlayerActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!fullMode && !nextBoot) progress.visibility = View.VISIBLE
                 found.clear(); handed.clear(); pageQualities.clear(); siteTime = 0.0; siteStream = null
+                siteQualities = emptyList(); siteQualityNow = ""
                 if (siteFull) setSiteFull(false)
                 sitePlaying = false; siteEverPlayed = false; pagePlayer = false; pageTouch = lastTouch
                 com.kino.app.Trail.add("web", "страница " + com.kino.app.Trail.link(url))
@@ -483,7 +484,21 @@ try{var lt=0;document.addEventListener('timeupdate',function(e){try{var v=e.targ
 var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x){}},true)}catch(e){}
 try{['playing','pause','ended'].forEach(function(n){document.addEventListener(n,function(e){try{var v=e.target;
 if(v&&v.tagName==='VIDEO'&&window.KinoApp)KinoApp.siteState(n==='playing',v.duration||0)}catch(x){}},true)});
-window.addEventListener('message',function(e){var d=e.data;if(!d||!d.__kino)return;var v=null,s=-1;
+/* PlayerJS (Юпикс и многие другие) сам берёт низкое качество: один раз при старте ставим лучшее под экран.
+   Команда api() есть не везде — тогда нажимаем пункт «Качество» в его же настройках ([fid] — разделы, [f2id] — варианты) */
+var qn=0,qdone=0,qh=function(t){t=String(t).toLowerCase();var m=t.match(/(\d{3,4})/);return /4k/.test(t)?2160:/2k/.test(t)?1440:m?+m[1]:0},
+qt=function(e){return (e.textContent||'').replace(/\s+/g,' ').trim()},
+qpick=function(l,max){var b=-1,w=-1;l.forEach(function(t,i){var h=qh(t);if(!h)return;if(h<=max&&(b<0||h>qh(l[b])))b=i;if(w<0||h<qh(l[w]))w=i});return b<0?w:b},
+qsay=function(l,t){if(window.KinoApp)KinoApp.siteQuality(JSON.stringify(l.filter(qh)),t)},
+qset=function(max){var n=['player','playerInstance','playerjs'],p=null;n.forEach(function(k){var o=window[k];if(!p&&o&&typeof o.api==='function')p=o});
+if(p){var l=p.api('qualities');if(typeof l==='string')l=l.split(',');l=Array.prototype.map.call(l||[],String);var b=qpick(l,max);if(b<0)return false;p.api('quality',b);qsay(l,l[b]);return true}
+var box=document.querySelector('[id${"$"}="_settings"]');if(!box)return false;
+var head=Array.prototype.filter.call(box.querySelectorAll('[fid]'),function(e){return /quality|качеств|якість|сапа/i.test(qt(e))})[0];if(!head)return false;
+var now=qh(qt(head));if(!now&&!box.querySelector('[f2id]'))return false;
+head.click();setTimeout(function(){try{var it=Array.prototype.filter.call(box.querySelectorAll('[f2id]'),function(e){return qh(qt(e))>0}),l=it.map(qt),b=qpick(l,max);if(b<0)return;if(qh(l[b])!==now)it[b].click();else{var bk=box.querySelector('[f2id="0"]');if(bk&&!qh(qt(bk)))bk.click()}qsay(l,l[b])}catch(x){}},200);return true},
+qstart=function(){if(qdone||!window.KinoApp)return;var ok=false;try{ok=qset(KinoApp.siteMaxH())}catch(x){}if(ok)qdone=1;else if(qn++<15)setTimeout(qstart,1000)};
+document.addEventListener('playing',function(e){try{if(e.target.tagName==='VIDEO'&&e.target.duration>=180&&!qdone&&!qn)qstart()}catch(x){}},true);
+window.addEventListener('message',function(e){var d=e.data;if(!d||!d.__kino)return;if(d.__kino==='quality'){try{qset(d.v)}catch(x){}}var v=null,s=-1;
 Array.prototype.forEach.call(document.querySelectorAll('video'),function(q){var a=q.offsetWidth*q.offsetHeight;if((q.currentSrc||q.src)&&a>s){v=q;s=a}});
 try{if(v){if(d.__kino==='play'||(d.__kino==='toggle'&&v.paused)){var p=v.play();if(p&&p.catch)p.catch(function(){})}
 else if(d.__kino==='pause'||d.__kino==='toggle')v.pause();
@@ -785,14 +800,40 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             "fwd" -> siteCmd("seek", 10)
             "prev" -> siteEpisode(-1)
             "next" -> siteEpisode(1)
+            "quality" -> pickQuality()
             "page" -> { setSiteFull(false); updatePlayButton(); findViewById<View>(R.id.wPlay).takeIf { it.visibility == View.VISIBLE }?.requestFocus() }
             else -> siteCmd(cmd)
         }
     }.also { bar = it }
 
+    /** качества плеера сайта и какое включено (пусто — плеер выбирать не даёт) */
+    private var siteQualities = emptyList<String>()
+    private var siteQualityNow = ""
+
+    private fun siteMax(): Int {
+        val picked = prefs().getInt("siteQualityH", 0)
+        if (picked > 0) return picked
+        val dm = resources.displayMetrics
+        @Suppress("DEPRECATION") val screen = if (android.os.Build.VERSION.SDK_INT >= 23) windowManager.defaultDisplay.mode.let { minOf(it.physicalWidth, it.physicalHeight) }
+            else minOf(dm.widthPixels, dm.heightPixels)
+        return screen.coerceAtLeast(720)
+    }
+
+    private fun pickQuality() {
+        fun h(t: String) = if (t.contains("4k", true)) 2160 else if (t.contains("2k", true)) 1440 else Regex("\\d{3,4}").find(t)?.value?.toInt() ?: 0
+        val l = siteQualities.sortedByDescending { h(it) }
+        if (l.isEmpty()) { Toast.makeText(this, "Этот плеер не даёт выбрать качество", Toast.LENGTH_SHORT).show(); return }
+        val auto = prefs().getInt("siteQualityH", 0) == 0
+        MaterialAlertDialogBuilder(this).setTitle("Качество")
+            .setSingleChoiceItems((listOf("Лучшее для экрана") + l).toTypedArray(), if (auto) 0 else l.indexOf(siteQualityNow) + 1) { d, w ->
+                prefs().edit().putInt("siteQualityH", if (w == 0) 0 else h(l[w - 1])).apply()
+                siteCmd("quality", siteMax()); d.dismiss(); bar?.keep()
+            }.show()
+    }
+
     private fun openBar() {
         siteToast?.cancel()
-        siteBar().run { show(siteName()); episodes(null, null) }
+        siteBar().run { show(siteName()); episodes(null, null); quality(siteQualityNow) }
         around { p, n -> bar?.episodes(p?.label, n?.label) }
     }
 
@@ -1244,6 +1285,19 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             siteToast?.cancel()
             siteToast = Toast.makeText(this@WebPlayerActivity, (if (paused) "❚❚  " else "▶  ") + PlayerActivity.fmt((sec * 1000).toLong()) +
                 (if (dur > 0 && !dur.isInfinite()) " / " + PlayerActivity.fmt((dur * 1000).toLong()) else ""), Toast.LENGTH_SHORT).also { it.show() }
+        }
+
+        /** Не выше какого качества брать в плеере сайта: выбранное в меню, иначе — под экран. */
+        @JavascriptInterface fun siteMaxH(): Int = siteMax()
+
+        /** Плеер сайта переключён на [now]; [json] — какие качества у него есть. */
+        @JavascriptInterface fun siteQuality(json: String, now: String) {
+            com.kino.app.Trail.add("web", "качество в плеере сайта: $now из $json")
+            android.util.Log.i("KinoWeb", "site quality $now of $json")
+            runOnUiThread {
+                siteQualities = runCatching { JSONArray(json).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
+                siteQualityNow = now; bar?.quality(now)
+            }
         }
 
         /** Видео на странице начало/перестало играть. */
