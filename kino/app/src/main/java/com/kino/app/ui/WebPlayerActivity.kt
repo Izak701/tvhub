@@ -479,7 +479,7 @@ XMLHttpRequest.prototype.open=function(m,u){this.__ku=u;return o.apply(this,argu
 XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener('load',function(){try{if(!x.responseType||x.responseType==='text')rep(x.responseURL||x.__ku,String(x.responseText).slice(0,64))}catch(e){}});return s.apply(this,arguments)};}catch(e){}
 try{var f=window.fetch;if(f)window.fetch=function(){return f.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();
 if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clone().text().then(function(t){rep(r.url,t.slice(0,64))}).catch(function(){})}}catch(e){}return r})}}catch(e){}
-try{if(window!==window.top){var L=function(x){console.log('KQ '+String(x).slice(0,3500))};var N=0;
+try{if(window!==window.top){var L=function(x){KinoApp.kq(String(x).slice(0,3400))};var N=0;
 setTimeout(function(){L('frame '+location.href.split('?')[0]+' scripts '+Array.prototype.map.call(document.scripts,function(x){return x.src?x.src.split('?')[0]:'inline'+x.textContent.length}).join(' '))},9000);
 setInterval(function(){var v=document.querySelector('video');if(!v)return;N++;var b=0;try{b=v.buffered.length?v.buffered.end(v.buffered.length-1)-v.currentTime:0}catch(e){}
 L('v '+v.videoWidth+'x'+v.videoHeight+' t='+v.currentTime.toFixed(1)+' buf='+b.toFixed(1)+' box='+v.offsetWidth+'x'+v.offsetHeight+' dpr='+devicePixelRatio+' src='+(v.currentSrc||'').slice(0,40));
@@ -1255,6 +1255,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
         }
 
         /** Видео на странице начало/перестало играть. */
+        @JavascriptInterface fun kq(x: String) { android.util.Log.i("KQ", x) }
         @JavascriptInterface fun mstate(playing: Boolean) = runOnUiThread { setWebPlaying(playing) }
 
         /** kino.js присылает новые классы/id страницы — отвечаем, какие из них рекламные. */
