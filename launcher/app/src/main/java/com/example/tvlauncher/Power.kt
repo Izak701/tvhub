@@ -4,8 +4,12 @@ import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -24,10 +28,33 @@ object Power {
 
     // ---------- сон: экран выключен, устройство работает ----------
 
+    private var awake: PowerManager.WakeLock? = null
+
+    /**
+     * Экран гаснет, а само устройство не засыпает. Без этого проектор (HA109) через минуту уходит в полный сон:
+     * Wi‑Fi и Bluetooth отключаются, и пульт по Bluetooth его уже не включает. Отпускаем, как только экран включился.
+     * На батарее не держим — телефон или планшет разрядился бы.
+     */
+    fun stayAwake(c: Context) {
+        val app = c.applicationContext
+        val b = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val onBattery = b != null && b.getBooleanExtra(BatteryManager.EXTRA_PRESENT, false) && b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) == 0
+        if (onBattery || awake?.isHeld == true) return
+        val l = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tvlauncher:sleep").apply { setReferenceCounted(false); acquire() }
+        awake = l
+        app.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(x: Context, i: Intent) { app.unregisterReceiver(this); l.release() }
+        }, IntentFilter(Intent.ACTION_SCREEN_ON))
+        // экран так и не погас (нет прав) — ждать его включения незачем
+        h.postDelayed({ if (on(app)) l.release() }, 15_000)
+    }
+
     /**
      * Способы по очереди: сработал ли предыдущий, проверяем по самому экрану. [ask] — нужны права, которых пока нет.
      */
     fun sleep(c: Context, ask: () -> Unit) {
+        stayAwake(c)
         val ways = ArrayList<() -> Boolean>()
         if (Build.VERSION.SDK_INT >= 28) ways += {
             LauncherAccessibilityService.inst?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) == true

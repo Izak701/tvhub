@@ -28,6 +28,7 @@ class SleepReceiver : BroadcastReceiver() {
         try {
             val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
             if (dpm.isAdminActive(ComponentName(context, AdminReceiver::class.java))) {
+                Power.stayAwake(context)
                 dpm.lockNow()
                 return
             }
