@@ -9,7 +9,7 @@ class KinoApp : Application() {
      * Вылеты, которых Java не видит (падение внутри VLC или WebView, нехватка памяти): Android 11+ помнит причину.
      * Записываем её как обычную ошибку — она попадёт в «Сообщить об ошибке».
      */
-    private fun noteLastExit() {
+    private fun noteLastExit(trail: List<String>) {
         if (android.os.Build.VERSION.SDK_INT < 30) return
         Thread {
             runCatching {
@@ -27,8 +27,18 @@ class KinoApp : Application() {
                     else -> return@runCatching
                 }
                 if (!visible && x.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) return@runCatching   // закрыли в фоне — это обычное дело
-                val line = "$why · память Kino ${x.pss / 1024} МБ · ${x.description.orEmpty()}"
-                com.kino.app.Trail.add("вылет", line)
+                val hms = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                // что было перед вылетом: журнал прошлого запуска до этого момента
+                val before = trail.mapNotNull { l -> l.substringBefore('\t').toLongOrNull()?.takeIf { it in (x.timestamp - 15 * 60_000L)..(x.timestamp + 1000) }?.let { hms.format(java.util.Date(it)) + " " + l.substringAfter('\t') } }
+                val screen = before.lastOrNull { " экран: " in it }?.substringAfter(" экран: ")
+                val where = if (x.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && android.os.Build.VERSION.SDK_INT >= 31)
+                    runCatching { x.traceInputStream?.let { NativeCrash.read(it) } }.getOrNull() else null
+                val head = "$why · память Kino ${x.pss / 1024} МБ · ${x.description.orEmpty()}"
+                val line = head + "\nБыло в ${hms.format(java.util.Date(x.timestamp))}" + (screen?.let { ", экран $it" } ?: "") +
+                    (where?.let { "\n\n--- Где упало ---\n$it" } ?: "") +
+                    (if (before.isEmpty()) "" else "\n\n--- Перед вылетом ---\n" + before.takeLast(25).joinToString("\n"))
+                com.kino.app.Trail.add("вылет", head)
+                android.util.Log.w("KinoExit", line)
                 val v = packageManager.getPackageInfo(packageName, 0).versionName
                 val f = java.io.File(filesDir, "crash_last.txt")
                 f.writeText("$packageName $v · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\nПрошлый запуск: $line")
@@ -47,8 +57,10 @@ class KinoApp : Application() {
         // вошли в GitHub — отчёт уходит прямо в свой секретный gist, браузер не нужен (на проекторе его нет)
         com.kino.app.CrashLog.direct = { if (com.kino.app.data.Cloud.signedIn()) ({ t: String -> com.kino.app.data.Cloud.addErrorReport(t) }) else null }
         com.kino.app.DevErrors.init(this)   // режим разработчика: ошибки всплывают на экране
+        // журнал прошлого запуска — до Trail.init: он удаляет старые записи
+        val trail = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { java.io.File(filesDir, "trail.log").readLines() }.getOrDefault(emptyList()) else emptyList()
         com.kino.app.Trail.init(this)       // события за последние 15 минут (старое удаляется само)
-        noteLastExit()
+        noteLastExit(trail)
         com.kino.app.data.Profiles.init(this) // до загрузки истории: у профиля свои файлы
         Repo.init(this)
         runCatching { com.kino.app.data.Sites.ensurePresets(this) }   // плитка HDrezka на главной (один раз, можно удалить)
