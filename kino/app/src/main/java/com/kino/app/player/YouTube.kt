@@ -119,6 +119,7 @@ object YouTube {
         if (!i.hlsUrl.isNullOrBlank()) sorted += PlaybackService.Quality(if (sorted.isEmpty()) "Авто" else "Авто (HLS, запасной)", i.hlsUrl)
         android.util.Log.i("KinoYT", "qualities ${sorted.size}: " + sorted.joinToString { it.label + "/" + clientOf(it.url) } + " hls=" + !i.hlsUrl.isNullOrBlank() +
             " audio=" + i.audioStreams.joinToString { "${runCatching { it.itag }.getOrDefault(0)}:${runCatching { it.codec }.getOrNull()}" })
+        sorted.removeAll { it.height > 0 }
         if (sorted.isEmpty()) throw LinkResolver.NoVideo()
         return sorted
     }
