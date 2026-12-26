@@ -480,6 +480,10 @@ XMLHttpRequest.prototype.open=function(m,u){this.__ku=u;return o.apply(this,argu
 XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener('load',function(){try{if(!x.responseType||x.responseType==='text')rep(x.responseURL||x.__ku,String(x.responseText).slice(0,64))}catch(e){}});return s.apply(this,arguments)};}catch(e){}
 try{var f=window.fetch;if(f)window.fetch=function(){return f.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();
 if(/mpegurl|text|json|octet/.test(ct)&&!/video|audio|image|mp2t/.test(ct)){r.clone().text().then(function(t){rep(r.url,t.slice(0,64))}).catch(function(){})}}catch(e){}return r})}}catch(e){}
+try{if(window!==window.top)setTimeout(function(){var L=function(t,x){x=String(x);for(var i=0;i<x.length&&i<12000;i+=3000)KinoApp.kq(t+i+' '+x.substr(i,3000).replace(/\n/g,'~'))};
+['player','playerInstance','playerjs','playerEvents','HLSFallback','Playerjs','PlayerJS'].forEach(function(n){var o=window[n];try{L('OBJ '+n,typeof o+' '+(o&&o.tagName||'')+' own='+(o?Object.getOwnPropertyNames(o).slice(0,60).join(','):'')+' proto='+(o&&typeof o==='object'?Object.getOwnPropertyNames(Object.getPrototypeOf(o)).slice(0,60).join(','):'')+' apiT='+(o?typeof o.api:''))}catch(e){L('OBJ '+n,e)}});
+Array.prototype.forEach.call(document.scripts,function(x){if(!x.src&&x.textContent.length<9500)L('INL ',x.textContent)});
+fetch('/embed.js').then(function(r){return r.text()}).then(function(t){L('EMB '+t.length+' ',t)});},50000)}catch(e){}
 try{setInterval(function(){var v=document.querySelector('video');if(v&&v.videoWidth&&window.KinoApp){var p=window.player;KinoApp.kq(v.videoWidth+'x'+v.videoHeight+' t='+v.currentTime.toFixed(0)+' api='+(p&&p.api?JSON.stringify(p.api('qualities'))+'/'+p.api('quality'):'none'))}},5000)}catch(e){}
 try{var lt=0;document.addEventListener('timeupdate',function(e){try{var v=e.target,n=Date.now();if(!v||v.tagName!=='VIDEO'||!window.KinoApp||!(v.duration>=180)||n-lt<2000)return;lt=n;
 var j=KinoApp.siteTime(v.currentTime,v.duration);if(j>0)v.currentTime=j}catch(x){}},true)}catch(e){}

@@ -9,15 +9,5 @@ shot() { sleep $2; n=$((n+1)); adb exec-out screencap -p > $OUT/$n-$1.png; echo 
 key() { for k in "$@"; do adb shell input keyevent $k; sleep 0.8; done; }
 echo "T== YUPIX"
 adb shell am start -W -n $PKG/.ui.WebPlayerActivity --es url https://yupikex.com/serial/ledi-bag-i-kot-nuar/7-sezon/5-seriya >/dev/null
-sleep 20; key DPAD_CENTER; shot start 60
-key DPAD_CENTER; sleep 1; key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT; shot menu 1; key DPAD_CENTER; shot dialog 2
-key DPAD_UP DPAD_DOWN DPAD_DOWN DPAD_DOWN; shot dialog2 1; key DPAD_CENTER; sleep 1; key DPAD_LEFT DPAD_LEFT DPAD_LEFT DPAD_CENTER; shot picked 12
-key MEDIA_NEXT; shot next 60
-adb logcat -d | grep -E "site quality|KQV|FATAL" | sed 's/.*: //' | uniq | tail -40
-pip install -q pillow; python3 - <<'P'
-import glob,base64,io
-from PIL import Image
-for f in sorted(glob.glob('e2e-out/*.png')):
-    i=Image.open(f).convert('RGB'); i.thumbnail((960,960)); b=io.BytesIO(); i.save(b,'JPEG',quality=70)
-    print('IMG-BEGIN',f); print(base64.b64encode(b.getvalue()).decode()); print('IMG-END')
-P
+sleep 20; key DPAD_CENTER; sleep 70
+adb logcat -d | grep " KQV " | sed "s/.* KQV *: /KQ /" | grep -E "OBJ|INL|EMB"
