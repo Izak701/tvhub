@@ -51,6 +51,8 @@ class YtEmbed(ctx: Context) : YtPlayer {
     var rate = 1f; private set
     override var videoId: String? = null; private set
     override val playing get() = state == 1
+    /** WebView сам просит звук, когда ролик пошёл, и сам ставит паузу, если звук забрало другое приложение */
+    override val ownFocus get() = true
     /** не на паузе пользователем и не досмотрено: идёт или грузится — заставке нельзя */
     val busy get() = state == 1 || state == 3 || state == -1 || state == 5
 
