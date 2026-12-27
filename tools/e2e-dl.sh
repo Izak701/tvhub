@@ -47,6 +47,16 @@ for p in "Большой первый:big1" "Большой второй:big2"; 
 for i in $(seq 20); do cat /tmp/mockv/seg.ts; done > /tmp/hls.ts; cmp "/tmp/kinodl/Поток HLS.ts" /tmp/hls.ts && r=1 || r=0; ok $r "поток HLS собран целиком"
 ok $(grep -q "CUT /slow/big1" $OUT/mock.log && grep -qE "SLOW /slow/big1.mp4 from=[1-9]" $OUT/mock.log && echo 1 || echo 0) "после обрыва продолжено с места"
 
+# --- три сразу
+adb shell am force-stop $PKG; adb shell "run-as $PKG sed -i 's#</map>#<int name=\"dl_parallel\" value=\"3\" /></map>#' shared_prefs/settings.xml"
+sed 's/"id":"t/"id":"p/g; s/"name":"/"name":"Вместе /g' /tmp/downloads.json > /tmp/downloads3.json
+adb push /tmp/downloads3.json /data/local/tmp/downloads.json >/dev/null; adb shell chmod 644 /data/local/tmp/downloads.json; adb shell "run-as $PKG sh -c 'cp /data/local/tmp/downloads.json files/downloads.json'"
+adb shell am start -W -n $PKG/.ui.MainActivity --es tab downloads >/dev/null; sleep 6; shot 64b_dl_three
+ok $([ "$(js "sum(i['st']=='RUNNING' for i in d.values())")" = 3 ] && echo 1 || echo 0) "три сразу ($(js "[i['st'] for i in d.values()]"))"
+for i in $(seq 1 50); do sleep 3; [ "$(js "all(i['st']=='DONE' for i in d.values())")" = True ] && break; done
+rm -rf /tmp/kinodl; adb pull /sdcard/Download/Kino /tmp/kinodl >/dev/null 2>&1
+cmp "/tmp/kinodl/Вместе Большой первый.mp4" /tmp/mockv/big1.mp4 && cmp "/tmp/kinodl/Вместе Большой второй.mp4" /tmp/mockv/big2.mp4 && cmp "/tmp/kinodl/Вместе Поток HLS.ts" /tmp/hls.ts && r=1 || r=0; ok $r "три сразу: файлы целые"
+
 # --- флешка
 U=$(adb shell sm list-volumes public | tr -d '\r' | awk '/mounted/{print $3; exit}'); echo "том $U"
 if [ -n "$U" ] && [ "$U" != null ]; then
