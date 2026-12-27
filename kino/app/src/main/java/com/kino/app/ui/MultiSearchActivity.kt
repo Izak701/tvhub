@@ -379,7 +379,7 @@ class MultiSearchActivity : AppCompatActivity() {
         // сайт встал выше выбранной карточки — сдвигаем список, чтобы она не уехала из-под пульта
         if (focused != null) androidx.core.view.OneShotPreDrawListener.add(list) { if (focused.isAttachedToWindow) scroll.scrollBy(0, top(focused) - wasY) }
         // первый найденный фильм сразу под пультом — остальные сайты догружаются
-        else if (!editing && items.isNotEmpty()) row.getChildAt(0)?.requestFocus()
+        else if (!editing && items.isNotEmpty()) row.getChildAt(0)?.let { it.requestFocus() || it.requestFocusFromTouch() }
     }
 
     private fun inList(v: View): Boolean { var p = v.parent; while (p is View) { if (p === list) return true; p = p.parent }; return false }
