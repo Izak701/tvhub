@@ -151,6 +151,7 @@ object Updater {
 
     /** Ручная проверка с окнами. */
     fun run(a: Activity, all: Boolean) {
+        if (bg) { busyToast(a); return }
         Toast.makeText(a, L.t("Проверяю обновления…"), Toast.LENGTH_SHORT).show()
         check(a, if (all) null else a.packageName) { list, err ->
             if (a.isFinishing) return@check
@@ -189,7 +190,12 @@ object Updater {
         check(a, if (all) null else a.packageName) { list, _ ->
             silentBusy = false
             if (a.isFinishing || list.isNullOrEmpty()) return@check
-            installAll(a, list)
+            // без окна поверх экрана: качаем в фоне, ставим, когда приложение на виду
+            if (bg || Prog.any()) return@check
+            hook(a); bg = true
+            val app = a.applicationContext
+            UpdateHold.start(app)
+            bgRest(app, emptyList(), list.sortedBy { if (it.pkg == app.packageName) 1 else 0 }, true)
         }
     }
 
@@ -215,6 +221,7 @@ object Updater {
     }
 
     private fun installAll(a: Activity, list: List<Upd>) {
+        if (bg) { busyToast(a); return }
         if (Build.VERSION.SDK_INT >= 26 && !a.packageManager.canRequestPackageInstalls()) {
             Toast.makeText(a, L.t("Разрешите этому приложению устанавливать обновления и вернитесь"), Toast.LENGTH_LONG).show()
             try {
@@ -270,29 +277,116 @@ object Updater {
         }
     }
 
+    private fun sha(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { inp -> val b = ByteArray(65536); while (true) { val n = inp.read(b); if (n < 0) break; md.update(b, 0, n) } }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Проверенный APK: уже скачан раньше — берём его, иначе качаем. */
+    private fun ensure(c: Context, u: Upd, progress: (Long, Long) -> Unit): File {
+        val dir = File(c.cacheDir, "updates").apply { mkdirs() }
+        val f = File(dir, u.pkg + ".apk"); val want = u.sha256.trim()
+        if (want.isNotEmpty() && f.exists() && sha(f).equals(want, true)) return f
+        val part = File(dir, u.pkg + ".part")   // недокачанное не путается с готовым
+        download(c, u.url, part, progress)
+        if (want.isNotEmpty() && !sha(part).equals(want, true)) { part.delete(); throw java.io.IOException(L.t("файл повреждён или подменён (контрольная сумма не совпала) — установка отменена")) }
+        f.delete()
+        if (!part.renameTo(f)) throw java.io.IOException("rename")
+        return f
+    }
+
     private fun step(a: Activity, l: List<Upd>, i: Int) {
         if (i >= l.size) return
-        val u = l[i]
-        val pr = Prog.show(a, if (l.size > 1) "${u.label} ${u.name} · ${i + 1} / ${l.size}" else "${u.label} ${u.name}")
+        val u = l[i]; val app = a.applicationContext
+        hook(a)
+        val pr = Prog.show(a, if (l.size > 1) "${u.label} ${u.name} · ${i + 1} / ${l.size}" else "${u.label} ${u.name}") {
+            bg = true
+            UpdateHold.start(app)
+            Toast.makeText(app, L.t("Обновление скачивается в фоне — предложу установить, когда будет готово"), Toast.LENGTH_LONG).show()
+        }
         Thread {
             try {
-                val dir = File(a.cacheDir, "updates").apply { mkdirs() }
-                val f = File(dir, u.pkg + ".apk")
                 val t0 = System.currentTimeMillis()
-                download(a, u.url, f) { got, total -> ui.post { pr.set(got, total, t0) } }
-                ui.post { pr.text(L.t("Проверяю и устанавливаю…")) }
-                if (u.sha256.isNotBlank()) {
-                    val got = java.security.MessageDigest.getInstance("SHA-256").let { md ->
-                        f.inputStream().use { inp -> val b = ByteArray(65536); while (true) { val n = inp.read(b); if (n < 0) break; md.update(b, 0, n) } }
-                        md.digest().joinToString("") { "%02x".format(it) }
-                    }
-                    if (!got.equals(u.sha256.trim(), true)) { f.delete(); throw java.io.IOException(L.t("файл повреждён или подменён (контрольная сумма не совпала)")) }
+                val f = ensure(app, u) { got, total -> ui.post { if (bg) bgProgress(u, got, total) else pr.set(got, total, t0) } }
+                ui.post {
+                    if (bg) { bgRest(app, listOf(u), l.drop(i + 1), false); return@post }
+                    pr.text(L.t("Проверяю и устанавливаю…"))
+                    install(a, u, f) { pr.close(); f.delete(); step(a, l, i + 1) }
                 }
-                ui.post { install(a, u, f) { pr.close(); f.delete(); step(a, l, i + 1) } }
             } catch (e: Throwable) {
-                ui.post { pr.close(); downloadFailed(a, u, l, i, e) }
+                ui.post { if (bg) bgDone(app, emptyList(), e, false) else { pr.close(); downloadFailed(a, u, l, i, e) } }
             }
         }.start()
+    }
+
+    // ---------- загрузка в фоне: качаем без окна, ставим потом ----------
+
+    @Volatile var bg = false; private set
+    @Volatile var bgText = ""; private set
+    @Volatile var bgPct = -1; private set
+    private var ready: List<Upd>? = null
+    private var readySilent = false
+    private var top: Activity? = null
+    private var hooked = false
+
+    /** Следим, какой экран приложения открыт: «скачано» показываем только на нём, а не поверх чужого видео. */
+    private fun hook(a: Activity) {
+        if (hooked) return
+        hooked = true; top = a
+        a.application.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(x: Activity) { top = x; ui.postDelayed({ if (top === x) prompt() }, 700) }
+            override fun onActivityPaused(x: Activity) { if (top === x) top = null }
+            override fun onActivityCreated(x: Activity, b: android.os.Bundle?) {}
+            override fun onActivityStarted(x: Activity) {}
+            override fun onActivityStopped(x: Activity) {}
+            override fun onActivitySaveInstanceState(x: Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(x: Activity) {}
+        })
+    }
+
+    private fun bgProgress(u: Upd, got: Long, total: Long) {
+        bgPct = if (total > 0) (got * 100 / total).toInt() else -1
+        bgText = "${u.label} ${u.name}" + if (bgPct >= 0) " · $bgPct%" else ""
+        UpdateHold.update()
+    }
+
+    private fun busyToast(c: Context) = Toast.makeText(c, L.f("Обновление уже скачивается в фоне: {}", bgText), Toast.LENGTH_LONG).show()
+
+    /** Докачать остальное; [have] уже скачаны. */
+    private fun bgRest(app: Context, have: List<Upd>, rest: List<Upd>, silent: Boolean) {
+        Thread {
+            val ok = ArrayList(have); var err: Throwable? = null
+            for (u in rest) try {
+                ensure(app, u) { got, total -> ui.post { bgProgress(u, got, total) } }; ok.add(u)
+            } catch (e: Throwable) { err = e; break }
+            ui.post { bgDone(app, ok, err, silent) }
+        }.start()
+    }
+
+    private fun bgDone(app: Context, ok: List<Upd>, err: Throwable?, silent: Boolean) {
+        bg = false; bgText = ""; bgPct = -1
+        UpdateHold.stop()
+        if (err != null && !silent) Toast.makeText(app, L.f("Обновление не скачалось: {}", err.message ?: err.javaClass.simpleName), Toast.LENGTH_LONG).show()
+        if (ok.isEmpty()) return
+        ready = ok; readySilent = silent
+        if (top == null && !silent) UpdateHold.done(app)
+        prompt()
+    }
+
+    private fun prompt() {
+        val l = ready ?: return
+        val a = top ?: return
+        if (a.isFinishing) return
+        ready = null
+        UpdateHold.clear(a)
+        if (readySilent) { installAll(a, l); return }
+        val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(L.t("Обновления скачаны"))
+            .setMessage(l.joinToString("\n") { "${it.label} ${it.name}" })
+            .setPositiveButton(L.t("Установить")) { _, _ -> installAll(a, l) }
+            .setNegativeButton(L.t("Позже"), null).show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
     }
 
     private fun downloadFailed(a: Activity, u: Upd?, l: List<Upd>, i: Int, e: Throwable) {
@@ -368,9 +462,17 @@ object Updater {
 
     /** Убираем скачанные установщики: после установки они не нужны и только занимают память. */
     fun cleanup(c: Context) {
+        if (bg || Prog.any()) return
+        val had = File(c.cacheDir, "updates").listFiles().orEmpty()
+        had.filter { !it.name.endsWith(".apk") }.forEach { it.delete() }
         Thread {
             val old = System.currentTimeMillis() - 30 * 60_000L
-            runCatching { File(c.cacheDir, "updates").listFiles()?.forEach { it.delete() } }  // при запуске ничего не качается
+            // скачанное, но ещё не поставленное («Позже») оставляем
+            had.filter { it.name.endsWith(".apk") }.forEach { f -> runCatching {
+                val i = c.packageManager.getPackageArchiveInfo(f.path, 0)
+                val code = if (i == null) -1L else if (Build.VERSION.SDK_INT >= 28) i.longVersionCode else @Suppress("DEPRECATION") i.versionCode.toLong()
+                if (code <= (i?.let { installed(c, it.packageName) }?.first ?: Long.MAX_VALUE)) f.delete()
+            } }
             runCatching { File(c.getExternalFilesDir(null), "updates").listFiles()?.forEach { if (it.lastModified() < old) it.delete() } }
             if (Build.VERSION.SDK_INT >= 29) runCatching {
                 // свои копии в «Загрузки/TvHub» (чужие файлы система удалить не даст)
@@ -396,13 +498,14 @@ object Updater {
                     (if (left > 0) "  ·  " + L.f("ещё {} с", left) else "")
             } else info.text = "${mb(got)} " + L.t("МБ") + "  ·  ${mb(speed.toLong())} " + L.t("МБ/с")
         }
-        fun text(t: String) { bar.isIndeterminate = true; info.text = t }
+        fun text(t: String) { bar.isIndeterminate = true; info.text = t; d.getButton(AlertDialog.BUTTON_POSITIVE)?.visibility = android.view.View.GONE }
         fun close() { open.remove(this); runCatching { d.dismiss() } }
 
         companion object {
             private val open = ArrayList<Prog>()
             fun closeAll() { open.toList().forEach { it.close() } }
-            fun show(a: Activity, title: String): Prog {
+            fun any() = open.isNotEmpty()
+            fun show(a: Activity, title: String, onBg: (() -> Unit)? = null): Prog {
                 val dn = a.resources.displayMetrics.density
                 val box = android.widget.LinearLayout(a).apply {
                     orientation = android.widget.LinearLayout.VERTICAL
@@ -412,8 +515,9 @@ object Updater {
                 val info = android.widget.TextView(a).apply { text = L.t("Соединяюсь…"); textSize = 14f; setPadding(0, (8 * dn).toInt(), 0, 0) }
                 box.addView(bar); box.addView(info)
                 val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
-                    .setTitle(L.t("Обновление: ") + title).setView(box).setCancelable(false).create()
-                runCatching { if (!a.isFinishing) d.show() }
+                    .setTitle(L.t("Обновление: ") + title).setView(box).setCancelable(false)
+                    .apply { if (onBg != null) setPositiveButton(L.t("В фоне")) { x, _ -> open.removeAll { it.d === x }; onBg() } }.create()
+                runCatching { if (!a.isFinishing) { d.show(); d.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus() } }
                 return Prog(d, bar, info).also { open.add(it) }
             }
         }
@@ -482,6 +586,7 @@ object Updater {
 
     /** Скачать всё без установки и показать, где лежат файлы. */
     fun manual(a: Activity, list: List<Upd>) {
+        if (bg) { busyToast(a); return }
         Toast.makeText(a, L.t("Сохраняю файлы…"), Toast.LENGTH_SHORT).show()
         Thread {
             val out = ArrayList<Saved>()
@@ -565,5 +670,54 @@ object Updater {
                 after()
             }
             .setNegativeButton(L.t("Отмена"), null).show()
+    }
+}
+
+/** Держит приложение живым, пока обновление качается в фоне, и показывает ход в шторке. */
+class UpdateHold : android.app.Service() {
+    override fun onBind(i: Intent?): android.os.IBinder? = null
+
+    override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
+        val n = notif(this, L.t("Обновление скачивается"), Updater.bgText, Updater.bgPct, true)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else startForeground(ID, n)
+        }
+        inst = this
+        if (!Updater.bg) stopSelf()
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() { inst = null; super.onDestroy() }
+
+    companion object {
+        private const val ID = 4740
+        private const val CH = "updates"
+        private var inst: UpdateHold? = null
+        private var last = 0L
+        private fun nm(c: Context) = c.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+        fun start(c: Context) { runCatching { val i = Intent(c, UpdateHold::class.java); if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } }
+        fun stop() { inst?.stopSelf() }
+        fun update() {
+            val c = inst ?: return
+            val now = System.currentTimeMillis(); if (now - last < 1000) return
+            last = now
+            nm(c).notify(ID, notif(c, L.t("Обновление скачивается"), Updater.bgText, Updater.bgPct, true))
+        }
+        /** приложение не на экране: «скачано», по нажатию откроется и предложит установить */
+        fun done(c: Context) { runCatching { nm(c).notify(ID + 1, notif(c, L.t("Обновления скачаны"), L.t("Нажмите, чтобы установить"), -2, false)) } }
+        fun clear(c: Context) { runCatching { nm(c).cancel(ID + 1) } }
+
+        @Suppress("DEPRECATION")
+        private fun notif(c: Context, title: String, text: String, pct: Int, going: Boolean): android.app.Notification {
+            if (Build.VERSION.SDK_INT >= 26) nm(c).createNotificationChannel(android.app.NotificationChannel(CH, L.t("Обновления"), android.app.NotificationManager.IMPORTANCE_LOW))
+            val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(c, CH) else android.app.Notification.Builder(c)
+            val open = c.packageManager.getLaunchIntentForPackage(c.packageName) ?: c.packageManager.getLeanbackLaunchIntentForPackage(c.packageName)
+            if (open != null) b.setContentIntent(PendingIntent.getActivity(c, ID, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            if (going) b.setProgress(100, pct.coerceAtLeast(0), pct < 0)
+            return b.setSmallIcon(if (going) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_download_done)
+                .setContentTitle(title).setContentText(text).setOngoing(going).setAutoCancel(!going).build()
+        }
     }
 }

@@ -58,6 +58,10 @@ class MultiSearchActivity : AppCompatActivity() {
     private var left = 0
     private var found = 0
     private val sections = HashMap<String, LinearLayout>()
+    private lateinit var input: EditText
+    private lateinit var scroll: ScrollView
+    /** запрос правят прямо сейчас — выделение у поля не забираем */
+    private var editing = false
 
     private fun px(v: Float) = (v * resources.displayMetrics.density).toInt()
 
@@ -65,7 +69,9 @@ class MultiSearchActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val root = FrameLayout(this).apply { setBackgroundColor(0xFF0F0F0F.toInt()) }
         // невидимые браузеры для сайтов — под содержимым, полного размера (иначе часть сайтов не строит выдачу)
-        hidden = FrameLayout(this).apply { alpha = 0f; isClickable = false; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+        hidden = FrameLayout(this).apply { alpha = 0f; isClickable = false; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            // иначе невидимый сайт забирает выделение, и пульт «не работает», пока он не закроется
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS }
         root.addView(hidden, FrameLayout.LayoutParams(-1, -1))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF0F0F0F.toInt()) }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
@@ -81,12 +87,21 @@ class MultiSearchActivity : AppCompatActivity() {
             background = GradientDrawable().apply { cornerRadius = px(22f).toFloat(); setColor(0x1FFFFFFF) }
             setOnEditorActionListener { v, _, _ -> text.toString().trim().takeIf { it.isNotBlank() }?.let { hideKb(v); start(it) }; true }
         }
+        input = et
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) { editing = true }
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
+        })
+        et.setOnClickListener { editing = true }
+        if (tv) et.setOnKeyListener { _, k, e -> k == KeyEvent.KEYCODE_DPAD_DOWN && e.action == KeyEvent.ACTION_DOWN && firstCard()?.requestFocus() == true }
         bar.addView(et, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(4f) })
         col.addView(bar)
         status = TextView(this).apply { textSize = 13f; setTextColor(0xFFAAAAAA.toInt()); setPadding(px(20f), px(2f), px(20f), px(6f)) }
         col.addView(status)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, px(24f)) }
-        col.addView(ScrollView(this).apply { addView(list); isFillViewport = true }, LinearLayout.LayoutParams(-1, 0, 1f))
+        scroll = ScrollView(this).apply { addView(list); isFillViewport = true }
+        col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         et.text.toString().trim().takeIf { it.isNotBlank() }?.let { start(it) }
     }
@@ -103,6 +118,7 @@ class MultiSearchActivity : AppCompatActivity() {
     // ---------------- поиск ----------------
 
     private fun start(q: String) {
+        editing = false
         gen++; clearWebs(); queue.clear(); running = 0; found = 0; sections.clear(); list.removeAllViews()
         val sites = SiteSearch.usedSites(this).map { Src(it.name, it.home, it.host) }
         android.util.Log.i("KinoSearch", "sites=${sites.size} ${sites.joinToString { it.host }}")
@@ -351,13 +367,27 @@ class MultiSearchActivity : AppCompatActivity() {
 
     private fun show(s: Src, q: String, items: List<Item>) {
         val box = sections[s.host] ?: return
+        val focused = if (tv) currentFocus?.takeIf { inList(it) } else null
+        val wasY = focused?.let { top(it) } ?: 0
         val row = box.findViewWithTag<LinearLayout>("row") ?: return
         if (items.isEmpty() && !s.yandex) return
         if (items.isEmpty()) row.addView(card(Item("", "Искать «$q» в Яндексе", ""), s, q))   // Яндекс — всегда внизу
         items.forEach { row.addView(card(it, s, q)) }
         found += items.size
         box.visibility = View.VISIBLE
+        if (!tv) return
+        // сайт встал выше выбранной карточки — сдвигаем список, чтобы она не уехала из-под пульта
+        if (focused != null) androidx.core.view.OneShotPreDrawListener.add(list) { if (focused.isAttachedToWindow) scroll.scrollBy(0, top(focused) - wasY) }
+        // первый найденный фильм сразу под пультом — остальные сайты догружаются
+        else if (!editing && items.isNotEmpty()) row.getChildAt(0)?.let { it.requestFocus() || it.requestFocusFromTouch() }
     }
+
+    private fun inList(v: View): Boolean { var p = v.parent; while (p is View) { if (p === list) return true; p = p.parent }; return false }
+    private fun top(v: View) = IntArray(2).also { v.getLocationInWindow(it) }[1]
+
+    /** Верхняя найденная карточка. */
+    private fun firstCard(): View? = (0 until list.childCount).map { list.getChildAt(it) }.filter { it.visibility == View.VISIBLE }
+        .firstNotNullOfOrNull { it.findViewWithTag<LinearLayout>("row")?.getChildAt(0) }
 
     private fun card(it: Item, s: Src, q: String): View {
         val w = px(if (tv) 150f else 116f); val h = (w * 1.45f).toInt()

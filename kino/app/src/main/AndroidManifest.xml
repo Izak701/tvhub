@@ -312,5 +312,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <service android:name=".data.UpdateHold" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

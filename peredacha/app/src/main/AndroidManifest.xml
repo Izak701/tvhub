@@ -86,5 +86,6 @@
         <service
             android:name="com.itsaky.androidide.logsender.LogSenderService"
             tools:node="remove" />
+        <service android:name=".UpdateHold" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

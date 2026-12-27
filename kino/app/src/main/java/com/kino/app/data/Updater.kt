@@ -131,12 +131,15 @@ object Updater {
         // установщик прошлого обновления больше не нужен — не занимаем память
         // автообновление включено — оно само скачает и поставит, без окна «Доступна версия»
         if (AutoUpdate.enabled(act)) { AutoUpdate.Job.runNow(act); return }
-        Thread { runCatching { File(act.cacheDir, "updates").listFiles()?.forEach { it.delete() } } }.start()
+        if (!busy) File(act.cacheDir, "updates").listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }   // недокачанное
+        if (bg || ready != null) return
         if (!auto(act) || System.currentTimeMillis() - lastCheck(act) < 12 * 3600_000L) return
         check(act, manual = false)
     }
 
     fun check(act: Activity, manual: Boolean, onDone: (() -> Unit)? = null) {
+        if (bg) { if (manual) Toast.makeText(act, "Обновление уже скачивается в фоне: $bgText", Toast.LENGTH_LONG).show(); return }
+        if (ready != null) { prompt(act); if (ready == null) return }
         if (manual) Toast.makeText(act, "Проверяю обновления…", Toast.LENGTH_SHORT).show()
         Thread {
             val r = runCatching { fetchLatest(act) }
@@ -182,33 +185,86 @@ object Updater {
             setPadding(p, p / 2, p, 0); addView(bar); addView(txt)
         }
         var cancelled = false
+        val app = act.applicationContext
         val dlg = dialog(act).setTitle("Обновление ${r.name}").setView(box).setCancelable(false)
+            .setPositiveButton("В фоне") { _, _ ->
+                bg = true; bgText = r.name; bgPct = -1
+                UpdateHold.start(app)
+                Toast.makeText(app, "Обновление скачивается в фоне — предложу установить, когда будет готово", Toast.LENGTH_LONG).show()
+            }
             .setNegativeButton("Отмена") { _, _ -> cancelled = true }.show()
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
         Thread {
             val res = runCatching {
-                val dir = File(act.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-                val f = File(dir, "Kino-${r.name}.apk")
-                // несколько соединений сразу — GitHub отдаёт одному соединению медленно
-                FastDownload.run(r.apk, f, "Kino-Updater", { cancelled }) { got, total ->
+                fetchApk(app, r, { cancelled }) { got, total ->
                     val pct = if (total > 0) (got * 100 / total).toInt() else -1
                     main.post {
+                        if (bg) { bgPct = pct; bgText = r.name + if (pct >= 0) " · $pct%" else ""; UpdateHold.update() }
                         bar.isIndeterminate = pct < 0; if (pct >= 0) bar.progress = pct
                         txt.text = "%.1f МБ".format(got / 1048576.0) + if (total > 0) " из %.1f МБ".format(total / 1048576.0) else ""
                     }
-                }
-                if (r.sha256.isNotBlank()) {
-                    val md = java.security.MessageDigest.getInstance("SHA-256")
-                    f.inputStream().use { i -> val b = ByteArray(65536); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
-                    if (!md.digest().joinToString("") { "%02x".format(it) }.equals(r.sha256.trim(), true)) { f.delete(); error("файл повреждён или подменён (контрольная сумма не совпала)") }
-                }
-                f
+                }.also { publish(app, it) }
             }
             main.post {
                 runCatching { dlg.dismiss() }
-                res.onSuccess { publish(act, it); install(act, it) }
-                    .onFailure { if (!cancelled) Toast.makeText(act, "Не удалось скачать: ${it.message}", Toast.LENGTH_LONG).show() }
+                val hidden = bg
+                bg = false; UpdateHold.stop()
+                res.onFailure { if (!cancelled) Toast.makeText(app, "Не удалось скачать: ${it.message}", Toast.LENGTH_LONG).show() }
+                val f = res.getOrNull() ?: return@post
+                if (!hidden) { install(act, f); return@post }
+                ready = r to f
+                val top = AutoUpdate.current
+                if (top != null && home(top)) prompt(top)
+                else { UpdateHold.done(app); if (top != null) Toast.makeText(app, "Kino ${r.name} скачан — предложу установить на главном экране", Toast.LENGTH_LONG).show() }
             }
         }.start()
+    }
+
+    // ---------- загрузка в фоне ----------
+
+    @Volatile var bg = false; private set
+    @Volatile var bgText = ""; private set
+    @Volatile var bgPct = -1; private set
+    @Volatile private var busy = false
+    private var ready: Pair<Release, File>? = null
+
+    /** Проверенный APK: уже скачан раньше — берём его. Качаем в .part, чтобы оборванная загрузка не сошла за готовую. */
+    @Synchronized
+    fun fetchApk(c: Context, r: Release, cancelled: () -> Boolean = { false }, progress: (Long, Long) -> Unit = { _, _ -> }): File {
+        val dir = File(c.cacheDir, "updates").apply { mkdirs() }
+        val f = File(dir, "Kino-${r.name}.apk"); val want = r.sha256.trim()
+        if (want.isNotEmpty() && f.exists() && sha256(f).equals(want, true)) return f
+        if (cancelled()) error("отменено")
+        busy = true
+        try {
+            dir.listFiles()?.forEach { it.delete() }
+            val part = File(dir, "Kino-${r.name}.part")
+            // несколько соединений сразу — GitHub отдаёт одному соединению медленно
+            FastDownload.run(r.apk, part, "Kino-Updater", cancelled, progress)
+            if (want.isNotEmpty() && !sha256(part).equals(want, true)) { part.delete(); error("файл повреждён или подменён (контрольная сумма не совпала)") }
+            if (!part.renameTo(f)) error("не удалось сохранить файл")
+            return f
+        } finally { busy = false }
+    }
+
+    /** Главный экран Kino — только там предлагаем установку, а не поверх видео. */
+    private fun home(a: Activity) = a is com.kino.app.ui.MainActivity || a is com.kino.app.ui.tv.TvMainActivity
+
+    /** Открыли экран: обновление скачано — предложить установить. */
+    fun onScreen(a: Activity) {
+        if (ready != null && home(a)) main.postDelayed({ if (AutoUpdate.current === a) prompt(a) }, 800)
+    }
+
+    private fun prompt(a: Activity) {
+        val (r, f) = ready ?: return
+        if (a.isFinishing) return
+        ready = null
+        UpdateHold.clear(a)
+        if (!f.exists()) return
+        val d = dialog(a).setTitle("Kino ${r.name} скачан").setMessage("Установить сейчас?")
+            .setPositiveButton("Установить") { _, _ -> install(a, f) }
+            .setNegativeButton("Позже", null).show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
     }
 
     private fun connect(url: String): HttpURLConnection {
