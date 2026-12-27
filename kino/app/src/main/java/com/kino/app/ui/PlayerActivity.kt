@@ -97,7 +97,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
             s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this@PlayerActivity))
             if (com.kino.app.player.Ambilight.enabled(this@PlayerActivity)) handler.post(ambiTick)
-            if (s.isParked) info("Пауза — нажмите «Играть»") else s.showPicture()
+            if (s.isParked) { info("Пауза — нажмите «Играть»"); setControls(true) } else s.showPicture()
             s.mp.setVideoScale(scales[scaleIdx].first)
             onStateChanged()
             syncPlayState()
@@ -340,7 +340,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onVlcEvent(ev: MediaPlayer.Event) {
         when (ev.type) {
-            MediaPlayer.Event.Playing -> { stopEmbed(); playBtn.setImageResource(R.drawable.ic_pause); buffering(false); theaterSync() }
+            MediaPlayer.Event.Playing -> { stopEmbed(); playBtn.setImageResource(R.drawable.ic_pause); buffering(false); theaterSync(); if (controlsVisible) scheduleHide() }
             MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> playBtn.setImageResource(R.drawable.ic_play)
             MediaPlayer.Event.Buffering -> buffering(ev.buffering < 100f)
             MediaPlayer.Event.LengthChanged -> {
@@ -1694,6 +1694,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun scheduleHide() {
         handler.removeCallbacks(hideControls)
+        // после заставки картинки нет, пока не нажмут «Играть»: без кнопок был бы просто чёрный экран
+        if (svc?.isParked == true) return
         handler.postDelayed(hideControls, 4000)
     }
 

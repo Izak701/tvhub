@@ -48,6 +48,7 @@ jobs:
           profile: pixel_c
           ram-size: 3072M
           disable-animations: true
+          sdcard-path-or-size: 512M   # внешний накопитель для проверки «Файлов»
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash tools/e2e.sh; bash tools/e2e-apps.sh
       - name: Итоги в журнал

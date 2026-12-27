@@ -48,6 +48,7 @@ jobs:
           ram-size: 1024M
           heap-size: 128M
           disable-animations: true
+          sdcard-path-or-size: 512M   # внешний накопитель для проверки «Файлов»
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash tools/e2e.sh; adb shell dumpsys meminfo com.kino.app > e2e-out/meminfo_kino.txt; adb shell dumpsys meminfo com.example.tvlauncher > e2e-out/meminfo_launcher.txt; adb shell cat /proc/meminfo > e2e-out/meminfo_sys.txt; bash tools/e2e-apps.sh
       - name: Итоги в журнал

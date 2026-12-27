@@ -37,7 +37,7 @@ class DownloadsFragment : Fragment(), Refreshable {
     private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun col(id: Int) = ContextCompat.getColor(requireContext(), id)
 
-    private val tick = object : Runnable { override fun run() { refresh(); ui.postDelayed(this, 1000) } }
+    private val tick = object : Runnable { override fun run() { refresh(); ui.postDelayed(this, 1500) } }
 
     override fun onCreateView(inf: LayoutInflater, parent: ViewGroup?, saved: Bundle?): View {
         val c = requireContext()
@@ -84,7 +84,7 @@ class DownloadsFragment : Fragment(), Refreshable {
         val speed = now.sumOf { it.speed }.toLong()
         sub?.text = listOf(if (run > 0) "качается $run" else "", if (wait > 0) "в очереди $wait" else "", if (halt > 0) "прервано $halt" else "",
             "готово ${now.size - run - wait - halt}", if (run > 0) "${Downloads.mb(speed)}/с" else "").filter { it.isNotEmpty() }.joinToString(" · ")
-        many?.text = "Сразу: ${Downloads.parallel}"
+        many?.text = Downloads.parallel.let { if (it == 1) "По очереди" else "Сразу $it" }
         all?.text = if (run + wait > 0) "Пауза всем" else "Продолжить все"
         all?.visibility = if (run + wait + halt > 0) View.VISIBLE else View.GONE
         empty?.visibility = if (now.isEmpty()) View.VISIBLE else View.GONE
