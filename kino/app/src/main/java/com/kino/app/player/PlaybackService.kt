@@ -66,6 +66,8 @@ class PlaybackService : Service() {
         fun onYtHls(play: (YtHls) -> Unit): Boolean = false
         /** режим «Спрашивать качество»: найдено несколько вариантов */
         fun onAskQuality() {}
+        /** связь с видео пропала и сама не вернулась: зритель решает — повторить с [at], качество ниже или сайт */
+        fun onNetError(msg: String, at: Long) = onError(msg)
         /** короткое сообщение поверх видео */
         fun onInfo(msg: String) {}
         /** ролик YouTube досмотрен до конца */
@@ -313,6 +315,7 @@ class PlaybackService : Service() {
     /** @param startAtMs позиция старта (−1 — сохранённая), keepQuality — не сбрасывать выбор качества */
     fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
         val it = current() ?: return
+        handler.removeCallbacks(reopen)
         ext?.pause()   // следующий ролик пробует наш плеер; плеер YouTube (если был) — на паузу
         val fresh = freshItem; freshItem = false
         var start = if (startAtMs >= 0) startAtMs else resumePos(it)
@@ -406,6 +409,8 @@ class PlaybackService : Service() {
         media.setHWDecoderEnabled(hw && !swDecode, false)
         media.addOption(":http-user-agent=${Play.currentUa}")
         if (ref.isNotBlank() && !viaProxy) media.addOption(":http-referrer=$ref")
+        if (url.startsWith("http") && slowNet()) media.addOption(":network-caching=8000")   // интернет медленный — запас побольше
+        StreamProxy.trouble = 0; bufPct = 0f; lastPos = startMs.coerceAtLeast(0)
         media.addOption(":adaptive-logic=highest")   // держать качество, не снижать при слабой сети
         media.addOption(":adaptive-maxheight=${q?.maxHeight?.takeIf { h -> h > 0 } ?: deviceMaxHeight()}")
         audioNow = q?.audio?.let { a0 ->
@@ -854,8 +859,67 @@ class PlaybackService : Service() {
     /** Ошибка для зрителя — и в журнал как ошибка (в режиме разработчика всплывёт с подробностями). */
     private fun err(m: String) { android.util.Log.e("KinoPlay", m); com.kino.app.Trail.add("плеер", "ОШИБКА: $m"); listener?.onError(m) }
 
+    // ---------------- медленный интернет: ждём и повторяем ту же ссылку, на сайт сами не уходим ----------------
+
+    /** Заполнение буфера VLC, %: меньше 100 — ждёт данные. */
+    @Volatile private var bufPct = 100f
+    /** Последнее показанное место (после обрыва VLC отвечает 0). */
+    @Volatile private var lastPos = 0L
+    private var netTry = 0
+    private var netAt = 0L
+    private var netUri: String? = null
+    private var reopenAt = 0L
+    private var stallTold = false
+    private val reopen = Runnable { playCurrent(reopenAt, keepQuality = true) }
+
+    /** За последние 6 часов видео вставало из-за сети — держим больший запас. */
+    private fun slowNet() = System.currentTimeMillis() - prefs().getLong("net_slow_at", 0L) < 6 * 3600_000L
+    private fun netWaiting() = bufPct < 100f || StreamProxy.waitingNet
+
+    private fun resumeAt(): Long = when {
+        pendingStart > 0 || System.currentTimeMillis() < noSaveUntil -> maxOf(startedAt, lastPos)   // до сохранённого места ещё не дошли
+        else -> lastPos
+    }
+
+    /** Та же ссылка с того же места через 2, 5 и 10 секунд. false — попытки кончились. */
+    private fun retryNet(at: Long): Boolean {
+        val u = current()?.uri ?: return false
+        val now = System.currentTimeMillis()
+        if (u != netUri || now - netAt > 180_000) netTry = 0
+        if (netTry >= 3) return false
+        netUri = u; netAt = now
+        prefs().edit().putLong("net_slow_at", now).apply()
+        val wait = longArrayOf(2000, 5000, 10_000)[netTry++]
+        com.kino.app.Trail.add("плеер", "связь прервалась на ${fmtMs(at)}, попытка $netTry из 3")
+        listener?.onInfo("Связь прервалась — продолжу с ${fmtMs(at)} (попытка $netTry из 3)")
+        reopenAt = at
+        handler.removeCallbacks(reopen); handler.postDelayed(reopen, wait)
+        return true
+    }
+
+    private fun netErr(at: Long) {
+        val m = "Интернет слишком медленный или связь пропала. Место ${fmtMs(at)} сохранено."
+        com.kino.app.Trail.add("плеер", "ОШИБКА СЕТИ на ${fmtMs(at)}")
+        listener?.onNetError(m, at)
+    }
+
+    /** «Повторить» в окне о связи; [q] — номер качества, если зритель выбрал ниже. */
+    fun retry(at: Long, q: Int? = null) {
+        netTry = 0; midEndTries = 0; stallStep = 0; restarts.clear()
+        if (q != null && q in qualities.indices) { qualityIdx = q; pickedH = maxOf(qualities[q].height, qualities[q].maxHeight) }
+        playCurrent(at, keepQuality = true)
+    }
+
+    /** Ближайшее качество ниже нынешнего (для окна о связи) или null. */
+    fun lowerQuality(): Int? {
+        val h = qualities.getOrNull(qualityIdx)?.let { if (it.url == null && it.maxHeight == 0) qualities[bestIndex(qualities)] else it }?.height ?: return null
+        return qualities.withIndex().filter { it.value.height in 1 until h }.maxByOrNull { it.value.height }?.index
+    }
+
     private fun midEnd(at: Long) {
         val it = current() ?: return
+        // ссылка годная, подвёл интернет — новую у сайта не просим
+        if (StreamProxy.trouble == StreamProxy.NET) { if (!retryNet(at)) netErr(at); return }
         if (tooManyRestarts()) { err("Видео постоянно обрывается. Попробуйте другое качество или откройте позже."); return }
         listener?.onInfo("Связь с видео прервалась — продолжаю с ${at / 60000}:${"%02d".format(at / 1000 % 60)}")
         val yt = YouTube.isYoutube(it.uri)
@@ -867,6 +931,7 @@ class PlaybackService : Service() {
 
     private fun earlyFail() {
         val it = current() ?: return
+        if (StreamProxy.trouble == StreamProxy.NET) { val at = resumeAt(); if (!retryNet(at)) netErr(at); return }
         android.util.Log.w("KinoYT", "early end step=$earlyStep q=$qualityIdx/${qualities.size} uri=${it.uri}")
         com.kino.app.Trail.add("плеер", "видео сразу закончилось, попытка $earlyStep")
         val yt = YouTube.isYoutube(it.uri)
@@ -922,10 +987,24 @@ class PlaybackService : Service() {
             handler.postDelayed(this, 2000)
             val t = vlcTime()
             val playing = runCatching { mp.isPlaying }.getOrDefault(false)
-            if (!playing || t != lastTime) { lastTime = t; stallSince = 0L; if (t > 5000) stallStep = 0; return }
+            if (!playing || t != lastTime) { lastTime = t; stallSince = 0L; stallTold = false; if (t > 5000) stallStep = 0; return }
             val now = System.currentTimeMillis()
             if (stallSince == 0L) { stallSince = now; return }
             if (now - stallSince < 15_000) return
+            // данные ещё идут из сети — дело не в декодере: ждём до 45 с, потом открываем ту же ссылку заново
+            if (netWaiting() && current()?.uri?.let { u -> YouTube.isYoutube(u) } != true) {
+                if (!stallTold) {
+                    stallTold = true
+                    prefs().edit().putLong("net_slow_at", now).apply()
+                    com.kino.app.Trail.add("плеер", "жду данные из сети")
+                    listener?.onInfo("Медленный интернет — загружаю…")
+                }
+                if (now - stallSince < 45_000) return
+                stallSince = 0L; stallTold = false
+                val at = resumeAt()
+                if (!retryNet(at)) { vlcDo { mp.pause() }; netErr(at) }
+                return
+            }
             stallSince = 0L
             when {
                 stallStep <= 1 && hw && !swDecode -> {
@@ -935,10 +1014,7 @@ class PlaybackService : Service() {
                 }
                 stallStep <= 2 && referer.startsWith("http") -> {
                     stallStep = 3
-                    if (listener?.onNeedFreshLink() != true) {
-                        listener?.onInfo("Плеер не получает видео — открываю страницу сайта")
-                        listener?.onNeedWeb(referer, stay = true)
-                    }
+                    if (listener?.onNeedFreshLink() != true) netErr(resumeAt())
                 }
                 stallStep <= 2 -> {
                     stallStep = 3
@@ -950,6 +1026,7 @@ class PlaybackService : Service() {
 
     /** Остановить и убрать уведомление. */
     fun close() {
+        handler.removeCallbacks(reopen)
         handler.removeCallbacks(stallCheck); handler.removeCallbacks(loopCheck); handler.removeCallbacks(audioCheck)
         handler.removeCallbacks(sponsorCheck); handler.removeCallbacks(markWatched)
         savePos()
@@ -989,11 +1066,12 @@ class PlaybackService : Service() {
             MediaPlayer.Event.LengthChanged -> { durationMs = ev.lengthChanged; updateSession() }
             MediaPlayer.Event.TimeChanged -> {
                 if (maxTime - startedAt < 3000 && ev.timeChanged - startedAt >= 3000) android.util.Log.i("KinoYT", "playing ok t=${ev.timeChanged} q=$qualityIdx/${qualities.size}")
+                if (ev.timeChanged > 0) lastPos = ev.timeChanged
                 if (ev.timeChanged > maxTime) maxTime = ev.timeChanged; applyPendingStart()
                 // после обрыва снова отыграли 2 минуты — связь наладилась, следующий обрыв считаем заново (длинный фильм может оборваться не раз)
                 if (midEndTries > 0 && ev.timeChanged - midEndAt > 120_000) midEndTries = 0
             }
-            MediaPlayer.Event.Buffering -> Awake.ping(this)   // грузится — лаунчеру: заставку не включать
+            MediaPlayer.Event.Buffering -> { bufPct = ev.buffering; Awake.ping(this) }   // грузится — лаунчеру: заставку не включать
             MediaPlayer.Event.EndReached -> {
                 // «закончилось», так и не начав играть — это сбой загрузки, а не конец ролика
                 if (maxTime - startedAt < 3000 && (durationMs <= 0 || durationMs > 10_000)) {
@@ -1015,7 +1093,8 @@ class PlaybackService : Service() {
                     }
                     // попытки кончились — это ошибка, а не конец ролика: не отмечаем просмотренным и не листаем дальше
                     android.util.Log.w("KinoYT", "mid end: не удалось продолжить at=$at dur=$durationMs")
-                    handler.post { err("Видео обрывается на ${at / 60000}:${"%02d".format(at / 1000 % 60)}. Проверьте интернет и попробуйте ещё раз.") }
+                    if (StreamProxy.trouble == StreamProxy.NET) handler.post { netErr(at) }
+                    else handler.post { err("Видео обрывается на ${at / 60000}:${"%02d".format(at / 1000 % 60)}. Проверьте интернет и попробуйте ещё раз.") }
                     listener?.onVlcEvent(ev); return
                 }
                 markWatched(index)
@@ -1040,6 +1119,11 @@ class PlaybackService : Service() {
             }
             MediaPlayer.Event.EncounteredError -> {
                 com.kino.app.Trail.add("плеер", "VLC: ошибка потока")
+                if (StreamProxy.trouble == StreamProxy.NET) {
+                    val at = resumeAt()
+                    handler.post { if (!retryNet(at)) netErr(at) }
+                    listener?.onVlcEvent(ev); return
+                }
                 val u = qualities.getOrNull(qualityIdx)?.url ?: current()?.uri
                 // видео с сайта: старая ссылка протухла — тихо берём свежую со страницы
                 if (referer.startsWith("http") && !YouTube.isYoutube(current()?.uri.orEmpty()) && listener?.onNeedFreshLink() == true) {
@@ -1076,16 +1160,19 @@ class PlaybackService : Service() {
     private fun resumeSeek(target: Long) {
         val uri = current()?.uri
         noSaveUntil = System.currentTimeMillis() + 60_000
+        val since = System.currentTimeMillis()
         if (kotlin.math.abs(vlcTime() - target) > 3000) { seekTarget = target; seekAt = System.currentTimeMillis(); vlcDo { mp.setTime(target) } }
-        handler.postDelayed({
-            if (current()?.uri != uri || startedAt != target) return@postDelayed   // уже другое видео или «Сначала»
+        handler.postDelayed(object : Runnable { override fun run() {
+            if (current()?.uri != uri || startedAt != target) return   // уже другое видео или «Сначала»
+            // перемотка ещё догружается (медленный интернет): повторная сбросила бы уже загруженное
+            if (netWaiting() && System.currentTimeMillis() - since < 40_000) { handler.postDelayed(this, 1800); return }
             val now = vlcTime()
             // на месте: перемотка встаёт на ближайший ключевой кадр, у YouTube они через 2–5 с — попасть на 4 с раньше нормально
             // (раньше это считалось промахом: лишняя повторная перемотка — рывок и «ошибка» в режиме разработчика)
             if (now >= target - 6000 && now <= target + 20_000) {
                 noSaveUntil = System.currentTimeMillis() + 2500; resumeTries = 0
                 updateSession()
-                return@postDelayed
+                return
             }
             resumeTries++
             android.util.Log.i("KinoYT", "resume seek missed: at=$now want=$target try=$resumeTries")
@@ -1097,7 +1184,7 @@ class PlaybackService : Service() {
                 else -> { noSaveUntil = 0; android.util.Log.w("KinoYT", "resume seek failed: want=$target")
                     listener?.onInfo("Не удалось перейти на ${fmtMs(target)} — перемотайте вручную") }
             }
-        }, 1800)
+        } }, 1800)
     }
 
     /** «Продолжить с …» в вопросе: проверить, что стоим на этом месте (если нет — перемотать и проверить ещё раз). */

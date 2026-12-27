@@ -418,6 +418,24 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onError(msg: String) { hideSplash(); showError(msg) }
 
+    private var netDialog: androidx.appcompat.app.AlertDialog? = null
+
+    /** Связь пропала: остаёмся в плеере. Сайт — только если зритель сам его выберет. */
+    override fun onNetError(msg: String, at: Long) {
+        hideSplash(); buffering(false)
+        val s = svc ?: return
+        if (isFinishing || netDialog?.isShowing == true) return
+        val again = { q: Int? -> freshTried.clear(); freshUrl = null; buffering(true); s.retry(at, q) }
+        val low = s.lowerQuality()
+        val page = s.referer.takeIf { it.startsWith("http") }
+        val b = MaterialAlertDialogBuilder(this).setTitle("Видео не загружается").setMessage(msg)
+            .setPositiveButton("Повторить") { _, _ -> again(null) }
+            .setNegativeButton("Закрыть") { _, _ -> finish() }
+        if (low != null) b.setNeutralButton("Качество ${s.qualities[low].height}p") { _, _ -> again(low) }
+        else if (page != null) b.setNeutralButton("Открыть на сайте") { _, _ -> onNeedWeb(page, true) }
+        netDialog = b.show().also { it.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.requestFocus() }
+    }
+
     override fun onInfo(msg: String) = info(msg)
 
     override fun onTracks() = updateTrackButtons()
@@ -1442,9 +1460,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (isFinishing) return@fetchFresh
             if (svc?.current()?.uri != cur.uri) { buffering(false); return@fetchFresh } // уже включили другую серию
             if (url == null || url == cur.uri) {
-                buffering(false)
-                info("Сайт не отдал видео — открываю страницу")
-                onNeedWeb(page, true)
+                // раньше тут сам открывался сайт — при медленном интернете это выкидывало из фильма
+                com.kino.app.Trail.add("плеер", "сайт не дал свежую ссылку")
+                onNetError("Сайт не ответил: интернет медленный или видео сейчас недоступно. Место просмотра сохранено.", pos)
                 return@fetchFresh
             }
             freshTried.add(url); siteFresh += url

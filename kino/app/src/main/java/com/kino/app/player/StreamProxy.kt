@@ -136,42 +136,19 @@ object StreamProxy {
         if (q.path == "/y") { serveYoutube(url, headers["range"], out); return }
         val ref = q.getQueryParameter("r").orEmpty()
 
-        var u = url
-        var conn: HttpURLConnection? = null
-        for (hop in 0..5) {
-            val cn = URL(u).openConnection() as HttpURLConnection
-            cn.instanceFollowRedirects = false
-            cn.connectTimeout = 15000; cn.readTimeout = 30000
-            cn.setRequestProperty("User-Agent", com.kino.app.ui.Play.currentUa)
-            if (ref.isNotBlank()) {
-                cn.setRequestProperty("Referer", ref)
-                Uri.parse(ref).let { r -> if (r.scheme != null && r.host != null) cn.setRequestProperty("Origin", "${r.scheme}://${r.host}") }
-            }
-            runCatching { CookieManager.getInstance().getCookie(u) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { cn.setRequestProperty("Cookie", it) }
-            headers["range"]?.let { cn.setRequestProperty("Range", it) }
-            val code = cn.responseCode
-            if (code in 300..399) {
-                val loc = cn.getHeaderField("Location"); cn.disconnect()
-                if (loc == null) break
-                u = URL(URL(u), loc).toString(); continue
-            }
-            conn = cn; break
+        // связь моргнула, пока открывали, — ещё две попытки, прежде чем плеер увидит ошибку
+        var opened: Up? = null
+        for (k in 0..2) {
+            try { opened = net { if (k > 0) Thread.sleep(1000L * k); open(url, ref, headers["range"]) }; break }
+            catch (e: java.io.IOException) { trouble = NET }
         }
-        val cn = conn ?: return
-        val code = cn.responseCode
-        val ct = cn.contentType.orEmpty().lowercase()
-        val body: InputStream = (if (code >= 400) cn.errorStream else cn.inputStream) ?: run { status(out, code, "text/plain", null); return }
-        val buf = BufferedInputStream(body, 65536)
-        val head = ByteArray(65536)
-        var n = 0
-        while (n < head.size) { val r = buf.read(head, n, head.size - n); if (r < 0) break; n += r; if (n >= 4096 && !maybePlaylist(head, n, ct, u) && !isImg(head)) break }
-        val text = String(head, 0, minOf(n, 64), Charsets.UTF_8)
+        val up = opened ?: return
+        val cn = up.cn; val code = up.code; val ct = up.ct; val buf = up.buf ?: run { status(out, code, "text/plain", null); return }
+        val head = up.head; val n = up.n; val u = up.u
 
-        if (text.trimStart().startsWith("#EXTM3U")) {
+        if (up.playlist != null) {
             // плейлист: все адреса внутри — тоже через посредника
-            val rest = buf.readBytes()
-            val full = String(head, 0, n, Charsets.UTF_8) + String(rest, Charsets.UTF_8)
-            val rewritten = rewrite(full, u, ref).toByteArray(Charsets.UTF_8)
+            val rewritten = rewrite(up.playlist, u, ref).toByteArray(Charsets.UTF_8)
             status(out, code, "application/vnd.apple.mpegurl", rewritten.size.toLong())
             out.write(rewritten); out.flush(); return
         }
@@ -188,11 +165,92 @@ object StreamProxy {
             cn.getHeaderField("Accept-Ranges")?.let { extra.append("Accept-Ranges: $it\r\n") }
             status(out, code, ct.ifBlank { "application/octet-stream" }, len, extra.toString())
             out.write(head, 0, n)
+            if (len != null && (code == 200 || code == 206)) { pump(up, ref, len, out); return }
         }
         val b = ByteArray(65536)
-        while (true) { val r = buf.read(b); if (r < 0) break; out.write(b, 0, r) }
+        while (true) {
+            val r = try { net { buf.read(b) } } catch (e: java.io.IOException) { trouble = NET; throw e }
+            if (r < 0) break
+            out.write(b, 0, r)
+        }
         out.flush()
         cn.disconnect()
+    }
+
+    // ---------------- медленный и рвущийся интернет ----------------
+
+    const val NET = 1      // связь: обрыв, нет ответа, сервер перегружен — та же ссылка ещё годится
+    const val DENIED = 2   // сервер отказал: ссылка устарела
+    /** Что в последний раз пошло не так с сервером видео (0 — всё в порядке). */
+    @Volatile var trouble = 0
+
+    private val waiting = java.util.concurrent.atomic.AtomicInteger(0)
+    /** Прямо сейчас ждём данные из сети: видео стоит из-за интернета, а не из-за плеера. */
+    val waitingNet: Boolean get() = waiting.get() > 0
+    private inline fun <T> net(block: () -> T): T { waiting.incrementAndGet(); try { return block() } finally { waiting.decrementAndGet() } }
+
+    private class Up(val cn: HttpURLConnection, val u: String, val code: Int, val ct: String, val buf: BufferedInputStream?,
+                     val head: ByteArray, val n: Int, val playlist: String?)
+
+    /** Запрос к серверу видео (с перенаправлениями) и начало ответа; плейлист читается целиком. */
+    private fun open(url: String, ref: String, range: String?): Up {
+        var u = url
+        for (hop in 0..5) {
+            val cn = URL(u).openConnection() as HttpURLConnection
+            cn.instanceFollowRedirects = false
+            cn.connectTimeout = 15000; cn.readTimeout = 30000
+            cn.setRequestProperty("User-Agent", com.kino.app.ui.Play.currentUa)
+            if (ref.isNotBlank()) {
+                cn.setRequestProperty("Referer", ref)
+                Uri.parse(ref).let { r -> if (r.scheme != null && r.host != null) cn.setRequestProperty("Origin", "${r.scheme}://${r.host}") }
+            }
+            runCatching { CookieManager.getInstance().getCookie(u) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { cn.setRequestProperty("Cookie", it) }
+            range?.let { cn.setRequestProperty("Range", it) }
+            val code = cn.responseCode
+            if (code in 300..399) {
+                val loc = cn.getHeaderField("Location"); cn.disconnect()
+                u = URL(URL(u), loc ?: break).toString(); continue
+            }
+            trouble = when { code < 400 || code == 416 -> 0; code == 408 || code == 429 || code >= 500 -> NET; else -> DENIED }
+            val ct = cn.contentType.orEmpty().lowercase()
+            val head = ByteArray(65536)
+            val body: InputStream = (if (code >= 400) cn.errorStream else cn.inputStream) ?: return Up(cn, u, code, ct, null, head, 0, null)
+            val buf = BufferedInputStream(body, 65536)
+            var n = 0
+            while (n < head.size) { val r = buf.read(head, n, head.size - n); if (r < 0) break; n += r; if (n >= 4096 && !maybePlaylist(head, n, ct, u) && !isImg(head)) break }
+            val list = if (String(head, 0, minOf(n, 64), Charsets.UTF_8).trimStart().startsWith("#EXTM3U"))
+                (head.copyOf(n) + buf.readBytes()).toString(Charsets.UTF_8) else null
+            return Up(cn, u, code, ct, buf, head, n, list)
+        }
+        throw java.io.IOException("перенаправления")
+    }
+
+    /**
+     * Остаток файла плееру. Сервер или интернет оборвали передачу — продолжаем с того же байта новым запросом:
+     * плеер видит только паузу, а не «видео закончилось».
+     */
+    private fun pump(first: Up, ref: String, len: Long, out: OutputStream) {
+        var cn = first.cn; var inp: InputStream = first.buf!!
+        val from = cn.getHeaderField("Content-Range")?.let { Regex("""bytes (\d+)-""").find(it)?.groupValues?.get(1)?.toLongOrNull() } ?: 0L
+        val b = ByteArray(65536)
+        var sent = first.n.toLong(); var tries = 0
+        while (sent < len) {
+            val r = try { net { inp.read(b) } } catch (e: java.io.IOException) { -1 }
+            if (r > 0) { out.write(b, 0, r); sent += r; tries = 0; continue }   // плеер закрыл соединение — исключение, и мы выйдем
+            cn.disconnect(); trouble = NET
+            var next: Up? = null
+            while (next == null) {
+                if (++tries > 5) return
+                val pause = 1000L shl (tries - 1).coerceAtMost(3)
+                next = try { net { Thread.sleep(pause); open(first.u, ref, "bytes=${from + sent}-${from + len - 1}") } } catch (e: java.io.IOException) { trouble = NET; null }
+            }
+            // продолжение годится, только если сервер отдал ровно с нужного места
+            if (next.code != 206 || next.buf == null || next.cn.getHeaderField("Content-Range")?.startsWith("bytes ${from + sent}-") != true) { next.cn.disconnect(); return }
+            com.kino.app.Trail.add("сеть", "обрыв — продолжаю с ${(from + sent) / 1048576} МБ")
+            cn = next.cn; inp = next.buf
+            out.write(next.head, 0, next.n); sent += next.n
+        }
+        out.flush(); cn.disconnect()
     }
 
     private fun maybePlaylist(h: ByteArray, n: Int, ct: String, u: String): Boolean =
