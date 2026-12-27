@@ -98,7 +98,7 @@ class DownloadService : Service() {
     }
 
     private fun work(j: Item) {
-        val e = runCatching { download(j) }.exceptionOrNull()
+        val e = runCatching { download(j); publish(j) }.exceptionOrNull()
         j.conn = null; j.speed = 0.0; j.left = -1; j.note = ""; j.pct = -1
         when {
             j.stop == Downloads.REMOVE -> { Downloads.items.remove(j); Downloads.wipe(j) }
@@ -465,6 +465,18 @@ class DownloadService : Service() {
         try { out.use { block(it); it.flush() } } finally { Downloads.save() }
     }
 
+    /**
+     * Готовый файл показать всем. Пока он качался, он был помечен «незаконченным»: в галерее нет обрывков,
+     * а снятие пометки заставляет Android забыть старый размер (иначе после паузы другие плееры видели только начало фильма).
+     */
+    private fun publish(j: Item) {
+        val u = Uri.parse(j.uri)
+        val size = if (u.scheme == "file") File(u.path!!).length() else contentResolver.openFileDescriptor(u, "r")?.use { it.statSize } ?: -1
+        android.util.Log.i("KinoDL", "size=$size of ${j.got}")
+        if (size != j.got) { j.got = 0; j.seg = 0; throw java.io.IOException("файл записался не полностью — скачайте ещё раз") }
+        Downloads.pending(j, false)
+    }
+
     private fun reopen(u: Uri, at: Long): OutputStream? {
         if (u.scheme == "file") {
             val f = File(u.path!!)
@@ -484,6 +496,7 @@ class DownloadService : Service() {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, file)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime(ext))
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Kino")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: error("нет доступа к «Загрузкам»")
             j.uri = uri.toString(); j.file = file

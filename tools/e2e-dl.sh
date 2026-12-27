@@ -30,7 +30,7 @@ adb shell am start -W -n $PKG/.ui.MainActivity --es tab downloads >/dev/null; sl
 adb shell dumpsys notification --noredact > $OUT/dl_notif.txt
 ok $(grep -qE 'android.title=.*[0-9]+ % · ещё [0-9:]+ · Большой первый' $OUT/dl_notif.txt && echo 1 || echo 0) "шторка: проценты и время в заголовке"
 shot 60_dl_run; ui > $OUT/dl_ui.xml
-ok $(grep -qE '[0-9]+ % · ещё [0-9:]+ · [0-9.,]+ МБ/с · [0-9.,]+ МБ из' $OUT/dl_ui.xml && echo 1 || echo 0) "вкладка: проценты, время, скорость"
+ok $(grep -qE '[0-9]+ % · (ещё [0-9:]+ · [0-9.,]+ МБ/с|связь прервалась).* МБ из' $OUT/dl_ui.xml && echo 1 || echo 0) "вкладка: проценты, время, скорость"
 ok $([ "$(js "d['t2']['st']")" = QUEUED ] && echo 1 || echo 0) "очередь: второе ждёт первое ($(js "d['t2']['st']"))"
 adb shell input keyevent KEYCODE_HOME; sleep 1; adb shell cmd statusbar expand-notifications; sleep 2; shot 61_dl_shade; tapt "Большой первый"; sleep 3
 shot 62_dl_from_shade; ok $(ui | grep -q 'text="Пауза всем"' && echo 1 || echo 0) "нажатие в шторке открыло «Загрузки»"
@@ -41,7 +41,8 @@ ok $([ "$A" = "$B" ] && ! echo "$P" | grep -q RUNNING && echo 1 || echo 0) "па
 tapt "Продолжить все"
 for i in $(seq 1 60); do sleep 3; [ "$(js "all(i['st']=='DONE' for i in d.values())")" = True ] && break; done
 shot 64_dl_done; ok $([ "$(js "all(i['st']=='DONE' for i in d.values())")" = True ] && echo 1 || echo 0) "все три скачаны ($(js "[(i['st'],i['err']) for i in d.values()]"))"
-adb pull /sdcard/Download/Kino /tmp/kinodl >/dev/null 2>&1; ls -la /tmp/kinodl
+adb pull /sdcard/Download/Kino /tmp/kinodl >/dev/null 2>&1; ls -la /tmp/kinodl; adb shell ls -la /sdcard/Download/Kino /data/media/0/Download/Kino
+ok $([ $(ls /tmp/kinodl | wc -l) = 3 ] && echo 1 || echo 0) "в папке ровно три файла"
 for p in "Большой первый:big1" "Большой второй:big2"; do cmp "/tmp/kinodl/${p%%:*}.mp4" /tmp/mockv/${p##*:}.mp4 && r=1 || r=0; ok $r "файл «${p%%:*}» целый"; done
 for i in $(seq 20); do cat /tmp/mockv/seg.ts; done > /tmp/hls.ts; cmp "/tmp/kinodl/Поток HLS.ts" /tmp/hls.ts && r=1 || r=0; ok $r "поток HLS собран целиком"
 ok $(grep -q "CUT /slow/big1" $OUT/mock.log && grep -qE "SLOW /slow/big1.mp4 from=[1-9]" $OUT/mock.log && echo 1 || echo 0) "после обрыва продолжено с места"

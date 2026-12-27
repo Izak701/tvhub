@@ -102,6 +102,8 @@ object Downloads {
                 }
             }
         }.onFailure { android.util.Log.e("KinoDL", "список загрузок", it) }
+        // «незаконченные» файлы Android удаляет через неделю — отсчёт начинаем заново, пока загрузка в списке
+        io.execute { items.forEach { if (it.state != St.DONE) pending(it, true) } }
         if (!prefs().getBoolean("dl_imported", false)) io.execute { importOld() }
     }
 
@@ -205,6 +207,12 @@ object Downloads {
     fun wipe(i: Item) {
         tmpDir().listFiles()?.filter { it.name.startsWith(i.id + ".") }?.forEach { it.delete() }
         wipeFile(i)
+    }
+
+    fun pending(i: Item, on: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 29 || !i.uri.startsWith("content:")) return
+        runCatching { app.contentResolver.update(Uri.parse(i.uri), android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, if (on) 1 else 0) }, null, null) }
+            .onFailure { android.util.Log.w("KinoDL", "pending", it) }
     }
 
     fun wipeFile(i: Item) {
