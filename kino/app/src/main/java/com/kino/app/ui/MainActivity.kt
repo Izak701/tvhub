@@ -41,7 +41,7 @@ class MainActivity : AppCompatActivity() {
         val nav: com.google.android.material.navigation.NavigationBarView = bottom
         navView = nav
         // повторное нажатие на вкладку — наверх
-        nav.setOnItemReselectedListener { ScrollTop.toTop(supportFragmentManager.fragments.lastOrNull { it.isVisible }?.view) }
+        nav.setOnItemReselectedListener { if (curTab == "downloads") show("files") else ScrollTop.toTop(supportFragmentManager.fragments.lastOrNull { it.isVisible }?.view) }
         nav.setOnItemSelectedListener { item ->
             if (isTv(this) && UiMode.chosen(this) && item.itemId == R.id.nav_main) { openTvHome(); return@setOnItemSelectedListener false }
             show(when (item.itemId) {
@@ -56,7 +56,8 @@ class MainActivity : AppCompatActivity() {
         }
         if (savedInstanceState == null) {
             val tab = intent.getStringExtra("tab")
-            if (tab == "bookmarks") show("bookmarks") // закладки открываются из «Главной»/ТВ без своей вкладки
+            if (tab == "downloads") openTab(tab)
+            else if (tab == "bookmarks") show("bookmarks") // закладки открываются из «Главной»/ТВ без своей вкладки
             else nav.selectedItemId = when (tab) {
                 "files" -> R.id.nav_files
                 "recent" -> R.id.nav_recent
@@ -82,6 +83,7 @@ class MainActivity : AppCompatActivity() {
     /** 🏠 из браузера: на главную Kino (на ТВ — ТВ-меню). */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getStringExtra("tab") == "downloads") { setIntent(intent); openTab("downloads"); return }   // нажали на загрузку в шторке
         if (!intent.getBooleanExtra("goHome", false)) return
         if (isTv(this)) openTvHome()
         else if (navView?.selectedItemId != R.id.nav_main) navView?.selectedItemId = R.id.nav_main else show("main")
@@ -121,12 +123,12 @@ class MainActivity : AppCompatActivity() {
         root.setBackgroundColor(androidx.core.content.ContextCompat.getColor(this, R.color.bg))
         val container = findViewById<android.view.View>(R.id.container)
         container.layoutParams = android.widget.LinearLayout.LayoutParams(0, -1, 1f)
-        val start = intent.getStringExtra("tab")?.takeIf { it in setOf("files", "recent", "bookmarks", "more", "home") } ?: "files"
+        val start = intent.getStringExtra("tab")?.takeIf { it in setOf("files", "downloads", "recent", "bookmarks", "more", "home") } ?: "files"
         val railId = { t: String -> if (t == "home") "catalog" else t }
         val rail = com.kino.app.ui.tv.TvRail(this, railId(start)) { id ->
             when (id) {
                 "home" -> openTvHome()
-                "files", "recent", "bookmarks", "more" -> { show(id); tvRail?.select(id) }
+                "files", "downloads", "recent", "bookmarks", "more" -> { show(id); tvRail?.select(id) }
                 "catalog" -> com.kino.app.ui.home.HomeActions.action(this, "catalog") {}
                 else -> com.kino.app.ui.home.HomeActions.action(this, id) { refreshVisible() }
             }
@@ -140,6 +142,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var curTab = ""
+
+    /** Раздел без своей кнопки внизу («Загрузки» живут рядом с «Файлами»). */
+    fun openTab(tag: String) {
+        if (tvRail != null) { show(tag); tvRail?.select(tag); return }
+        navView?.menu?.findItem(R.id.nav_files)?.isChecked = true
+        show(tag)
+    }
+
+    /** Сколько сейчас качается — числом на вкладке «Файлы». */
+    private fun badge() {
+        val n = com.kino.app.player.Downloads.active(); val v = navView ?: return
+        if (n == 0) v.removeBadge(R.id.nav_files) else v.getOrCreateBadge(R.id.nav_files).number = n
+    }
 
     private fun show(tag: String) {
         curTab = tag
@@ -155,6 +170,7 @@ class MainActivity : AppCompatActivity() {
     private fun create(tag: String): Fragment = when (tag) {
         "main" -> com.kino.app.ui.home.HomeFragment()
         "files" -> FilesFragment()
+        "downloads" -> DownloadsFragment()
         "recent" -> RecentFragment()
         "bookmarks" -> ListFragment.newInstance(ListFragment.MODE_BOOKMARKS)
         "more" -> MoreFragment()
@@ -164,6 +180,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshVisible()
+        badge(); com.kino.app.player.Downloads.onChange = { if (!isDestroyed) badge() }
         com.kino.app.data.Sync.onChanged = { if (!isFinishing) refreshVisible() }
         com.kino.app.data.Sync.consumePending(this)
         com.kino.app.data.Sync.autoSync()

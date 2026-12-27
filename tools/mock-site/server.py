@@ -30,6 +30,7 @@ for(var i=1;i<=6;i++){(function(n){var b=document.createElement('button');b.clas
  b.onclick=function(){cur=n;document.querySelectorAll('.ep-item').forEach(function(x){x.classList.remove('active')});b.classList.add('active');v.src=src(n);v.play().catch(function(){});};list.appendChild(b);})(i)}
 v.onclick=function(){ if(!v.src) v.src=src(cur); v.play().catch(function(){}); };
 </script></body></html>"""
+CUT = set()
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -51,6 +52,30 @@ class H(http.server.SimpleHTTPRequestHandler):
             def ch(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
             png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", 40, 60, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
             self.send_response(200); self.send_header("Content-Type", "image/png"); self.send_header("Content-Length", str(len(png))); self.end_headers(); self.wfile.write(png); return
+        if p.startswith("/slow/"):   # медленный сервер: продолжение с места, один обрыв на файл
+            f = os.path.join("/tmp/mockv", os.path.basename(p))
+            if not os.path.exists(f): self.send_error(404); return
+            data = open(f, "rb").read(); r = self.headers.get("Range", ""); at = int(r[6:].split("-")[0]) if r.startswith("bytes=") else 0
+            LOG.write("SLOW %s from=%d\n" % (p, at))
+            self.send_response(206 if r else 200); self.send_header("Content-Type", "video/mp4"); self.send_header("Content-Length", str(len(data) - at))
+            if r: self.send_header("Content-Range", "bytes %d-%d/%d" % (at, len(data) - 1, len(data)))
+            self.end_headers()
+            cut = p not in CUT and len(data) > 2000000; sent = 0
+            try:
+                for i in range(at, len(data), 40000):
+                    if cut and sent > 1500000: CUT.add(p); LOG.write("CUT %s\n" % p); self.close_connection = True; return
+                    self.wfile.write(data[i:i + 40000]); sent += 40000; time.sleep(0.1)
+            except Exception: pass
+            return
+        if p.startswith("/hls/"):
+            n = os.path.basename(p)
+            if n == "list.m3u8":
+                b = ("#EXTM3U\n#EXT-X-TARGETDURATION:4\n" + "".join("#EXTINF:4,\nseg%d.ts\n" % i for i in range(20)) + "#EXT-X-ENDLIST\n").encode(); t = "application/vnd.apple.mpegurl"
+            else: time.sleep(0.4); b = open("/tmp/mockv/seg.ts", "rb").read(); t = "video/mp2t"
+            self.send_response(200); self.send_header("Content-Type", t); self.send_header("Content-Length", str(len(b))); self.end_headers()
+            try: self.wfile.write(b)
+            except Exception: pass
+            return
         if p.startswith("/v/"):
             f = os.path.join("/tmp/mockv", os.path.basename(p))
             if not os.path.exists(f): self.send_error(404); return

@@ -97,7 +97,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
             s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this@PlayerActivity))
             if (com.kino.app.player.Ambilight.enabled(this@PlayerActivity)) handler.post(ambiTick)
-            s.showPicture()
+            if (s.isParked) info("Пауза — нажмите «Играть»") else s.showPicture()
             s.mp.setVideoScale(scales[scaleIdx].first)
             onStateChanged()
             syncPlayState()
@@ -308,7 +308,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             when {
                 isFinishing && toMini -> { if (bound) { unbindService(conn); bound = false }; svc = null; return } // мини-плеер уже держит картинку — не трогаем
                 isFinishing -> s.close() // «Назад» — остановить
-                !prefs().getBoolean("bg", true) -> s.pause()
+                !prefs().getBoolean("bg", true) -> { s.pause(); s.park(true) }
+                else -> s.park()   // на паузе: заставка отнимет декодер — потом откроем заново с этого места
             }
             s.dropPicture()   // в фоне — только звук
         }

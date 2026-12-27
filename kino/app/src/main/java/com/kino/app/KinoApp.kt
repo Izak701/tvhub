@@ -99,6 +99,7 @@ class KinoApp : Application() {
         }
         com.kino.app.data.Cloud.init(this)
         com.kino.app.player.Vk.init(this)
+        com.kino.app.player.Downloads.init(this)
         com.kino.app.data.Devices.init(this)
         com.kino.app.ui.DevicesUi.install()
         com.kino.app.data.Sync.init(this)
@@ -106,6 +107,8 @@ class KinoApp : Application() {
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: android.app.Activity) {
                 Trail.add("экран", a.javaClass.simpleName)
+                // прерванная закрытием Kino загрузка продолжается, как только Kino на экране
+                if (!com.kino.app.player.DownloadService.running) com.kino.app.player.Downloads.kick()
                 // причину вылета читает фоновый поток — даём ему полторы секунды
                 if (a is com.kino.app.ui.tv.TvMainActivity || a is com.kino.app.ui.MainActivity)
                     a.window.decorView.postDelayed({ if (a.hasWindowFocus()) offerResume(a) }, 1500)

@@ -108,7 +108,8 @@ object HomeData {
         val quick = mutableListOf<HomeItem>(
             HomeItem.Action("clip", "Открыть скопированное", R.drawable.ic_file_open, if (tv) "Скопируйте на телефоне → Пульт «📋»" else "Ссылка из буфера обмена"),
             HomeItem.Action("url", "Открыть ссылку", R.drawable.ic_link, "http, m3u8, rtsp, smb…"),
-            HomeItem.Action("files", "Файлы", R.drawable.ic_folder, "Видео на устройстве"),
+            HomeItem.Action("files", "Файлы", R.drawable.ic_folder, "Видео на устройстве и флешке"),
+            HomeItem.Action("downloads", "Загрузки", R.drawable.ic_download, "Очередь и скачанное"),
         )
         quick.add(0, HomeItem.Action("search", "Поиск", R.drawable.ic_search, "На ваших сайтах и в Яндексе"))
         quick += HomeItem.Action("add", "Добавить фильм", R.drawable.ic_movie, "В свой каталог")

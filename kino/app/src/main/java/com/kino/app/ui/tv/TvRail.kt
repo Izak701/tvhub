@@ -27,6 +27,7 @@ class TvRail(private val a: Activity, private var current: String, private val o
             Nav("search", "Поиск", R.drawable.ic_search),
             Nav("url", "Открыть ссылку", R.drawable.ic_link),
             Nav("files", "Файлы", R.drawable.ic_folder),
+            Nav("downloads", "Загрузки", R.drawable.ic_download),
             Nav("recent", "История", R.drawable.ic_history),
             Nav("catalog", "Каталог", R.drawable.ic_movie),
             Nav("bookmarks", "Закладки", R.drawable.ic_bookmark),
@@ -53,11 +54,11 @@ class TvRail(private val a: Activity, private var current: String, private val o
             isFocusable = true; isClickable = true
             setOnClickListener { com.kino.app.ui.ProfileUi.switchDialog(a) { text = com.kino.app.data.Profiles.current().emoji; onProfileChanged() } }
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFFFF3D6E.toInt(), 0xFFB721FF.toInt())).apply { cornerRadius = dp(12f).toFloat() }
-        }, LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { bottomMargin = dp(26f); leftMargin = dp(4f) })
+        }, LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { bottomMargin = dp(18f); leftMargin = dp(4f) })
         NAV.forEach { n ->
             val item = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12f), dp(10f), dp(16f), dp(10f))
+                setPadding(dp(12f), dp(8f), dp(16f), dp(8f))
                 isFocusable = true; isClickable = true; isFocusableInTouchMode = true // «Назад» с главной ставит фокус сюда и в режиме касания
             }
             val ic = ImageView(a).apply { setImageResource(n.icon) }
@@ -71,7 +72,7 @@ class TvRail(private val a: Activity, private var current: String, private val o
             item.addView(lb)
             item.setOnFocusChangeListener { _, _ -> paint(); handler.post { setOpen(view.findFocus() != null) } }
             item.setOnClickListener { onPick(n.id) }
-            r.addView(item, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6f) })
+            r.addView(item, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(3f) })
         }
         // зажали «вниз»/«вверх» — фокус останавливается на последнем/первом пункте меню, а не улетает в содержимое
         val all = (0 until r.childCount).map { r.getChildAt(it) }.filter { it.isFocusable }
