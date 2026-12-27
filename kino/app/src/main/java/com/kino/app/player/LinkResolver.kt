@@ -119,8 +119,9 @@ object LinkResolver {
                 .let { f -> cand to f }
         }
         val found = mutableListOf(PlaybackService.Quality("${cur}p", url, cur))
+        val until = System.currentTimeMillis() + 8000   // на все вместе: при медленном интернете ждали по 6 с на каждое
         checks.forEach { (h, pair) ->
-            val ok = runCatching { pair.second.get(6, TimeUnit.SECONDS) }.getOrDefault(false)
+            val ok = runCatching { pair.second.get((until - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS) }.getOrDefault(false)
             if (ok) found += PlaybackService.Quality("${h}p", pair.first, h)
         }
         pool.shutdownNow()

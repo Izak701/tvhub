@@ -32,7 +32,13 @@ class KinoApp : Application() {
                 val before = trail.mapNotNull { l -> l.substringBefore('\t').toLongOrNull()?.takeIf { it in (x.timestamp - 15 * 60_000L)..(x.timestamp + 1000) }?.let { hms.format(java.util.Date(it)) + " " + l.substringAfter('\t') } }
                 val screen = before.lastOrNull { " экран: " in it }?.substringAfter(" экран: ")
                 val where = if (x.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && android.os.Build.VERSION.SDK_INT >= 31)
-                    runCatching { x.traceInputStream?.let { NativeCrash.read(it) } }.getOrNull() else null
+                    runCatching { x.traceInputStream?.let { NativeCrash.read(it) } }.getOrNull()
+                    // Android 11 отчёт приложению не отдаёт — место падения берём из журнала падений
+                    else if (x.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) runCatching {
+                        val pr = Runtime.getRuntime().exec(arrayOf("logcat", "-b", "crash", "-d", "-t", "60", "-v", "time"))
+                        pr.inputStream.bufferedReader().readText().also { pr.destroy() }.takeIf { it.contains("backtrace") }?.take(6000)
+                    }.getOrNull() else null
+                if (screen == "PlayerActivity" && System.currentTimeMillis() - x.timestamp < 10 * 60_000L) resumeAfterCrash = true
                 val head = "$why · память Kino ${x.pss / 1024} МБ · ${x.description.orEmpty()}"
                 val line = head + "\nБыло в ${hms.format(java.util.Date(x.timestamp))}" + (screen?.let { ", экран $it" } ?: "") +
                     (where?.let { "\n\n--- Где упало ---\n$it" } ?: "") +
@@ -45,6 +51,22 @@ class KinoApp : Application() {
                 if (com.kino.app.DevErrors.enabled(this)) com.kino.app.DevErrors.external("Вылет (прошлый запуск)", line)
             }
         }.start()
+    }
+
+    /** Kino упал посреди фильма и только что запустился снова — предложить продолжить (один раз). */
+    @Volatile private var resumeAfterCrash = false
+
+    private fun offerResume(a: android.app.Activity) {
+        if (!resumeAfterCrash || a.isFinishing || a.isDestroyed) return
+        val r = Repo.recent.maxByOrNull { it.time } ?: return
+        val p = Repo.savedPosition(r.uri, r.name, r.page)?.takeIf { !it.watched && it.position > 5000 } ?: return
+        resumeAfterCrash = false
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(a).setTitle("Плеер закрылся из-за ошибки")
+            .setMessage("${r.name}\n\nПродолжить с ${com.kino.app.ui.PlayerActivity.fmt(p.position)}?")
+            .setPositiveButton("Продолжить") { _, _ ->
+                com.kino.app.ui.PlayerActivity.open(a, listOf(r.uri), listOf(r.name), 0, referer = r.page, startAt = p.position) }
+            .setNegativeButton("Не сейчас", null)
+            .show().getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.requestFocus()
     }
 
     override fun onCreate() {
@@ -84,6 +106,9 @@ class KinoApp : Application() {
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: android.app.Activity) {
                 Trail.add("экран", a.javaClass.simpleName)
+                // причину вылета читает фоновый поток — даём ему полторы секунды
+                if (a is com.kino.app.ui.tv.TvMainActivity || a is com.kino.app.ui.MainActivity)
+                    a.window.decorView.postDelayed({ if (a.hasWindowFocus()) offerResume(a) }, 1500)
                 if (a is com.kino.app.ui.WebPlayerActivity) return
                 com.kino.app.ui.WebPlayerActivity.prevScreen = a.javaClass.name
                 com.kino.app.ui.WebPlayerActivity.prevVk = a.intent?.getBooleanExtra("vk", false) == true
