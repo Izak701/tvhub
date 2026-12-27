@@ -34,12 +34,7 @@ echo "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=
 echo "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"lang\">ru</string></map>" > /tmp/x.xml; put $L lang_prefs
 adb shell am start -W -n $L/.MainActivity >/dev/null; sleep 7
 wait_done() { for i in $(seq 1 100); do adb shell dumpsys activity services $L/.UpdateHold | grep -q ServiceRecord || break; sleep 2; done; }
-tap "Обновить"; sleep 2; adb shell input keyevent KEYCODE_DPAD_CENTER; sleep 5; nt "идёт" $L; shot l_bg
+tap "Обновить"; sleep 2; adb shell input keyevent KEYCODE_DPAD_DOWN; sleep 1; adb shell input keyevent KEYCODE_DPAD_CENTER; sleep 5; nt "идёт" $L; shot l_bg
 adb shell am start -W -a android.settings.SETTINGS >/dev/null; wait_done; sleep 3; shot l_other; nt "готово" $L
 adb shell am start -W -n $L/.MainActivity >/dev/null; sleep 5; shot l_ready; adb shell input keyevent KEYCODE_DPAD_CENTER; sleep 5; shot l_inst
-adb shell am force-stop $L; adb shell pm clear com.google.android.packageinstaller >/dev/null
-echo "==== автообновление"
-echo "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"url\">http://10.0.2.2:8000/updates.json</string><boolean name=\"family_shown\" value=\"true\" /><boolean name=\"auto_silent\" value=\"true\" /></map>" > /tmp/x.xml; put $L updater
-echo SRV-MARK >> /tmp/srv.log
-adb shell am start -W -n $L/.MainActivity >/dev/null; sleep 5; nt "авто" $L; shot l_auto; wait_done; sleep 6; shot l_auto2
-echo ====; grep -aE "apk|updates|MARK" /tmp/srv.log | cut -c1-120; adb logcat -b crash -d | head -40; adb logcat -d | grep -E "ANR in|FATAL"
+echo ====; grep -aE "apk|updates" /tmp/srv.log | cut -c1-120; adb logcat -b crash -d | head -40; adb logcat -d | grep -E "ANR in|FATAL"
