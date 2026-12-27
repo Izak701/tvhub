@@ -79,7 +79,7 @@ class DownloadsFragment : Fragment(), Refreshable {
         val l = list ?: return
         // сначала то, что качается, затем очередь по порядку, прерванное и готовое
         val now = Downloads.items.sortedWith(compareBy<Item> { when (it.state) { St.RUNNING -> 0; St.QUEUED -> 1; St.PAUSED, St.ERROR -> 2; St.DONE -> 3 } }
-            .thenBy { if (it.state == St.QUEUED || it.state == St.RUNNING) it.time else -it.time })
+            .thenBy { if (it.state == St.DONE) -it.time else it.time })
         val run = now.count { it.state == St.RUNNING }; val wait = now.count { it.state == St.QUEUED }; val halt = now.count { it.state == St.PAUSED || it.state == St.ERROR }
         val speed = now.sumOf { it.speed }.toLong()
         sub?.text = listOf(if (run > 0) "качается $run" else "", if (wait > 0) "в очереди $wait" else "", if (halt > 0) "прервано $halt" else "",
