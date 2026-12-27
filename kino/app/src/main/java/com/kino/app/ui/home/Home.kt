@@ -717,7 +717,12 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
     }
 
     private var refreshedAt = 0L
-    private val again = Runnable { refreshedAt = android.os.SystemClock.uptimeMillis(); setRows(HomeData.rows(context, tv)) }
+    private val again = Runnable { refreshedAt = android.os.SystemClock.uptimeMillis(); setRows(HomeData.rows(context, tv))
+        // новинки загрузились и встали выше: пока ничего не нажимали — остаёмся наверху, а не там, куда уехал первый ряд
+        if (tv && !touched && hasFocus()) { focusFirst(); post { scrollTo(0, 0) } }
+    }
+    /** зритель уже нажимал кнопки на главной */
+    private var touched = false
 
     /** Первое обновление — сразу, следующие за 400 мс — одним разом: на проекторе каждое стоит сотни миллисекунд. */
     fun refresh() {
@@ -889,6 +894,7 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
     }
 
     override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+        touched = true
         if (moving == null) return super.dispatchKeyEvent(e)
         val down = e.action == android.view.KeyEvent.ACTION_DOWN
         when (e.keyCode) {
@@ -911,7 +917,7 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
 
     /** Отдать фокус первой карточке. */
     fun focusFirst() {
-        val rv = rowViews.values.firstOrNull()?.second ?: return
+        val rv = order().firstOrNull()?.let { rowViews[it] }?.second ?: return
         rv.postDelayed({ rv.getChildAt(0)?.requestFocus() }, 300)
     }
 }
