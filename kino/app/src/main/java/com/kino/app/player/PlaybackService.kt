@@ -582,6 +582,8 @@ class PlaybackService : Service() {
     fun pickAudio(id: Int) { tracks = tracks.copy(audioId = id); vlcDo { mp.setAudioTrack(id) } }
     fun pickSpu(id: Int) { tracks = tracks.copy(spuId = id); vlcDo { mp.setSpuTrack(id) } }
 
+    fun setSubDelay(ms: Long) = vlcDo { mp.setSpuDelay(ms * 1000) }
+
     private fun lenNow(): Long = ext?.lenMs ?: durationMs
 
     fun play() { focusForNow(); ext?.let { it.play(); updateSession(); return }; vlcDo { mp.play() }; updateSession() }

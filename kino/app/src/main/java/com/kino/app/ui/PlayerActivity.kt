@@ -616,13 +616,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun subDelayMenu() {
         val s = svc ?: return
-        var cur = s.mp.spuDelay / 1000 // мс
+        var cur = if (s.vlcIsBusy) 0L else s.mp.spuDelay / 1000 // мс
         val opts = arrayOf("−1 с", "−0,25 с", "+0,25 с", "+1 с", "Сбросить")
         fun show() {
             MaterialAlertDialogBuilder(this).setTitle("Сдвиг субтитров: ${"%+.2f".format(cur / 1000.0)} с")
                 .setItems(opts) { _, w ->
                     cur = when (w) { 0 -> cur - 1000; 1 -> cur - 250; 2 -> cur + 250; 3 -> cur + 1000; else -> 0 }
-                    s.mp.setSpuDelay(cur * 1000)
+                    s.setSubDelay(cur)
                     show()
                 }.setPositiveButton("Готово", null).show()
         }
@@ -1766,7 +1766,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     startVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
                     startBright = window.attributes.screenBrightness.takeIf { it >= 0 }
                         ?: (runCatching { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f))
-                    startTime = mp?.time ?: 0
+                    startTime = embed?.timeMs ?: svc?.vlcTime() ?: 0   // не mp.time: при смене потока он вешал экран
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.x - startX; val dy = startY - e.y

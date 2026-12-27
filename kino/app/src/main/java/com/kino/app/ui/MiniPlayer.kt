@@ -208,6 +208,8 @@ object MiniPlayer {
         if (android.os.Build.VERSION.SDK_INT < 24) { handler.postDelayed({ if (video === v) coverOff() }, 450); return }
         handler.postDelayed({
             if (video !== v || svc !== s) return@postDelayed
+            // VLC меняет поток: вопрос к нему подвесил бы экран — проверим чуть позже
+            if (s.vlcIsBusy) { if (PlaybackService.instance === s) checkPicture(v, s); return@postDelayed }
             val sv = findSurface(v)
             if (sv == null || sv.width == 0 || !sv.holder.surface.isValid || runCatching { s.mp.videoTracksCount }.getOrDefault(0) <= 0) { coverOff(); return@postDelayed }
             val bmp = android.graphics.Bitmap.createBitmap(32, 18, android.graphics.Bitmap.Config.ARGB_8888)
