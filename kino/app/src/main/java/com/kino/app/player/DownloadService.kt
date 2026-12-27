@@ -81,7 +81,8 @@ class DownloadService : Service() {
                         e is LinkResolver.NoVideo -> "у ролика нет ссылки для скачивания"
                         e?.message?.startsWith("HTTP 403") == true -> "сервер запретил скачивание (ссылка устарела — откройте видео заново)"
                         e?.message?.startsWith("HTTP") == true -> "сервер ответил ${e.message}"
-                        e is java.net.UnknownHostException || e is java.net.SocketTimeoutException -> "нет связи"
+                        e is java.net.UnknownHostException -> "нет связи"
+                        e is java.net.SocketTimeoutException -> "сервер перестал отвечать — попробуйте позже или закройте это видео в плеере"
                         else -> e?.message ?: "не удалось скачать"
                     }
                     done(job.name, "Ошибка: $why", null)
@@ -133,7 +134,10 @@ class DownloadService : Service() {
         return if (lower.contains(".m3u8") || isHlsByContent(job)) hls(job) else plain(job)
     }
 
-    private fun isHlsByContent(job: Job): Boolean = runCatching {
+    /** Обычный файл виден по имени — лишний раз сервер не спрашиваем: некоторые держат одно соединение на зрителя. */
+    private val plainFile = Regex("\\.(mp4|m4v|mkv|webm|mov|avi)/?$")
+
+    private fun isHlsByContent(job: Job): Boolean = !plainFile.containsMatchIn(job.url.lowercase().substringBefore('?')) && runCatching {
         val c = open(job.url, job)
         val type = c.contentType.orEmpty().lowercase()
         c.disconnect()
@@ -141,23 +145,62 @@ class DownloadService : Service() {
     }.getOrDefault(false)
 
     private fun plain(job: Job): Pair<Uri, String> {
-        val c = open(job.url, job)
-        val total = if (android.os.Build.VERSION.SDK_INT >= 24) c.contentLengthLong else c.contentLength.toLong()
         val ext = job.url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "mp4").lowercase()
             .takeIf { it.length in 2..4 } ?: "mp4"
         val (uri, out) = createOutput(job.name, ext)
-        var got = 0L
         startSpeed()
-        try {
-            c.inputStream.use { inp -> out.use { o -> copy(inp, o) { n ->
-                got += n
-                tick(job, got, total)
-            } } }
-            lastSize = got
-        } catch (e: Exception) { delete(uri); throw e } finally { c.disconnect() }
+        try { lastSize = out.use { o -> resumable(job, o) } } catch (e: Exception) { delete(uri); throw e }
         if (cancelled) { delete(uri); error("отменено") }
         return uri to "${job.name}.$ext"
     }
+
+    /**
+     * Файл целиком. Сервер замолчал или оборвал связь — открываем снова и продолжаем с того же байта.
+     * Сдаёмся, только если [RETRIES] попыток подряд не дали ничего нового. @return сколько байт
+     */
+    private fun resumable(job: Job, o: OutputStream): Long {
+        val buf = ByteArray(64 * 1024)
+        var got = 0L; var total = -1L; var tries = 0
+        while (true) {
+            val before = got
+            var c: HttpURLConnection? = null
+            try {
+                c = open(job.url, job, got)
+                val len = c.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                // 206 — продолжение с нужного места; 200 — сервер так не умеет и шлёт файл с начала: уже записанное пропускаем
+                val from = if (c.responseCode == 206) c.getHeaderField("Content-Range").orEmpty().substringAfter("bytes ").substringBefore('-').trim().toLongOrNull() ?: got else 0L
+                val size = if (len >= 0) from + len else -1L
+                if (from > got || (got > 0 && total >= 0 && size >= 0 && size != total)) throw Changed()
+                if (total < 0) total = size
+                var skip = got - from
+                c.inputStream.use { inp ->
+                    while (true) {
+                        if (cancelled) error("отменено")
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        val drop = minOf(skip, n.toLong()).toInt(); skip -= drop
+                        if (n > drop) { o.write(buf, drop, n - drop); got += n - drop; tick(job, got, total) }
+                    }
+                }
+                if (skip > 0 || (total >= 0 && got < total)) throw java.io.IOException("связь оборвалась")
+                return got
+            } catch (e: Exception) {
+                val http = e.message?.takeIf { it.startsWith("HTTP ") }?.drop(5)?.toIntOrNull()
+                val again = if (http != null) http >= 500 || http == 429 || http == 408 else e is java.io.IOException && e !is Changed
+                if (cancelled || !again) throw e
+                tries = if (got > before) 1 else tries + 1
+                if (tries > RETRIES) throw e
+                android.util.Log.i("KinoDL", "resume at=$got of $total try=$tries: ${e.javaClass.simpleName} ${e.message}")
+                notify(progressNotif(job.name, if (total > 0) (got * 100 / total).toInt() else -1, "Связь прервалась на ${mb(got)} — продолжаю…"))
+                val until = System.currentTimeMillis() + minOf(2000L shl (tries - 1), 20_000L)
+                while (!cancelled && System.currentTimeMillis() < until) Thread.sleep(200)
+                if (cancelled) error("отменено")
+                spT = System.currentTimeMillis(); spB = got; speed = 0.0
+            } finally { c?.disconnect() }
+        }
+    }
+
+    private class Changed : java.io.IOException("файл на сервере изменился — скачайте заново")
 
     private fun hls(job: Job): Pair<Uri, String> {
         var url = job.url
@@ -354,17 +397,6 @@ class DownloadService : Service() {
         }
     }
 
-    private inline fun copy(inp: InputStream, out: OutputStream, onChunk: (Int) -> Unit) {
-        val buf = ByteArray(64 * 1024)
-        while (true) {
-            if (cancelled) error("отменено")
-            val n = inp.read(buf)
-            if (n < 0) break
-            out.write(buf, 0, n)
-            onChunk(n)
-        }
-    }
-
     private fun hex(s: String): ByteArray {
         val h = s.padStart(32, '0').takeLast(32)
         return ByteArray(16) { i -> h.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
@@ -471,6 +503,7 @@ class DownloadService : Service() {
         @Volatile var running = false; private set
         const val CHANNEL = "downloads"
         const val NOTIF_ID = 4242
+        private const val RETRIES = 6
         const val ACTION_CANCEL = "com.kino.app.download.CANCEL"
 
         /** Поставить в очередь. Если ссылка — страница с несколькими качествами «[1080p]…», берётся первая. */
