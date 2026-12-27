@@ -52,9 +52,10 @@ object AutoUpdate {
 
     // ---- какой экран Kino сейчас на виду (для окна «Установить?») ----
     @Volatile private var top: Activity? = null
+    val current: Activity? get() = top
     fun init(app: Application) {
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(a: Activity) { top = a }
+            override fun onActivityResumed(a: Activity) { top = a; Updater.onScreen(a) }
             override fun onActivityPaused(a: Activity) { if (top === a) top = null }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
             override fun onActivityStarted(a: Activity) {}
@@ -73,13 +74,7 @@ object AutoUpdate {
         val r = Updater.latestOrNull(c) ?: return "нет данных"
         if (!Updater.newer(c, r)) { File(c.cacheDir, "updates").listFiles()?.forEach { it.delete() }; return "последняя версия" }
         if (playing()) return "идёт просмотр — позже"
-        val dir = File(c.cacheDir, "updates").apply { mkdirs() }
-        val f = File(dir, "Kino-${r.name}.apk")
-        if (!f.exists() || f.length() < 1_000_000) {
-            f.delete()
-            FastDownload.run(r.apk, f, "Kino-Updater") { _, _ -> }
-            if (r.sha256.isNotBlank() && !Updater.sha256(f).equals(r.sha256.trim(), true)) { f.delete(); error("контрольная сумма не совпала") }
-        }
+        val f = Updater.fetchApk(c, r)
         if (playing()) return "скачано, ждём конца просмотра"
         install(c, f, r.name)
         return "ставлю ${r.name}"

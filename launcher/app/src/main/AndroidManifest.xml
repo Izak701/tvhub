@@ -32,6 +32,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- «Спектр»: раздача микрофона по Wi‑Fi в фоне -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -221,5 +222,6 @@
         <service
             android:name="com.itsaky.androidide.logsender.LogSenderService"
             tools:node="remove" />
+        <service android:name=".UpdateHold" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>
