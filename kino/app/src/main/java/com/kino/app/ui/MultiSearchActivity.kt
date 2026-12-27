@@ -62,6 +62,7 @@ class MultiSearchActivity : AppCompatActivity() {
     private lateinit var scroll: ScrollView
     /** запрос правят прямо сейчас — выделение у поля не забираем */
     private var editing = false
+    private val old by lazy { java.io.File(filesDir, "old").exists() }
 
     private fun px(v: Float) = (v * resources.displayMetrics.density).toInt()
 
@@ -71,7 +72,7 @@ class MultiSearchActivity : AppCompatActivity() {
         // невидимые браузеры для сайтов — под содержимым, полного размера (иначе часть сайтов не строит выдачу)
         hidden = FrameLayout(this).apply { alpha = 0f; isClickable = false; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             // иначе невидимый сайт забирает выделение, и пульт «не работает», пока он не закроется
-            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS }
+            descendantFocusability = if (old) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS }
         root.addView(hidden, FrameLayout.LayoutParams(-1, -1))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF0F0F0F.toInt()) }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
@@ -94,7 +95,7 @@ class MultiSearchActivity : AppCompatActivity() {
             override fun onTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
         })
         et.setOnClickListener { editing = true }
-        if (tv) et.setOnKeyListener { _, k, e -> k == KeyEvent.KEYCODE_DPAD_DOWN && e.action == KeyEvent.ACTION_DOWN && firstCard()?.requestFocus() == true }
+        if (tv && !old) et.setOnKeyListener { _, k, e -> k == KeyEvent.KEYCODE_DPAD_DOWN && e.action == KeyEvent.ACTION_DOWN && firstCard()?.requestFocus() == true }
         bar.addView(et, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(4f) })
         col.addView(bar)
         status = TextView(this).apply { textSize = 13f; setTextColor(0xFFAAAAAA.toInt()); setPadding(px(20f), px(2f), px(20f), px(6f)) }
@@ -375,7 +376,7 @@ class MultiSearchActivity : AppCompatActivity() {
         items.forEach { row.addView(card(it, s, q)) }
         found += items.size
         box.visibility = View.VISIBLE
-        if (!tv) return
+        if (!tv || old) return
         // сайт встал выше выбранной карточки — сдвигаем список, чтобы она не уехала из-под пульта
         if (focused != null) androidx.core.view.OneShotPreDrawListener.add(list) { if (focused.isAttachedToWindow) scroll.scrollBy(0, top(focused) - wasY) }
         // первый найденный фильм сразу под пультом — остальные сайты догружаются
