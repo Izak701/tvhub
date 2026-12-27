@@ -1363,6 +1363,8 @@ class ControlActivity : Activity(), PadView.PadSink {
     }
 
     override fun onDestroy() {
+        // Android выгрузил Пульт из памяти, а экран открыли из «Недавних»: связи уже нет, закрываться не из чего (раньше тут был вылет)
+        if (!::link.isInitialized) { super.onDestroy(); return }
         running = false
         pushing = false
         Tiles.refresh(this)
