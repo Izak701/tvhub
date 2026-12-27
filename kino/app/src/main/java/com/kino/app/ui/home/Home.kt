@@ -503,7 +503,14 @@ class RowAdapter(
     private val onFocus: (HomeItem) -> Unit
 ) : RecyclerView.Adapter<CardHolder>() {
     var items: List<HomeItem> = emptyList()
-        set(v) { field = v; notifyDataSetChanged() }
+        set(v) {
+            field = v
+            // главную обновляют несколько раз подряд (история, новинки, аккаунты): ряд не изменился — карточки не перерисовываем
+            val s = v.map { listOf(it.javaClass, HomeData.info(it), HomeData.progressOf(it), if (it is HomeItem.News) it.n.poster else null, if (it is HomeItem.Action) it.id else null) }
+            if (s == shown) return
+            shown = s; notifyDataSetChanged()
+        }
+    private var shown: List<Any?> = emptyList()
 
     override fun getItemCount() = items.size
 
@@ -709,7 +716,15 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
         column.setPadding(0, 0, 0, ctx.px(if (tv) 40f else 24f))
     }
 
-    fun refresh() = setRows(HomeData.rows(context, tv))
+    private var refreshedAt = 0L
+    private val again = Runnable { refreshedAt = android.os.SystemClock.uptimeMillis(); setRows(HomeData.rows(context, tv)) }
+
+    /** Первое обновление — сразу, следующие за 400 мс — одним разом: на проекторе каждое стоит сотни миллисекунд. */
+    fun refresh() {
+        removeCallbacks(again)
+        val wait = refreshedAt + 400 - android.os.SystemClock.uptimeMillis()
+        if (wait <= 0 || rowViews.isEmpty()) again.run() else postDelayed(again, wait)
+    }
 
     fun setRows(rows: List<HomeRow>) {
         if (moving != null) return // не мешаем перестановке
@@ -748,6 +763,8 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
             clipToPadding = false; clipChildren = false
             overScrollMode = OVER_SCROLL_NEVER
             itemAnimator = null
+            // карточек в ряду видно больше пяти (сколько хранит список сам) — лишние создавались заново при каждом обновлении
+            recycledViewPool.setMaxRecycledViews(0, 16)
             isFocusable = false
             descendantFocusability = FOCUS_AFTER_DESCENDANTS
             adapter = RowAdapter(row.kind, tv,
