@@ -506,7 +506,7 @@ class RowAdapter(
         set(v) {
             field = v
             // главную обновляют несколько раз подряд (история, новинки, аккаунты): ряд не изменился — карточки не перерисовываем
-            val s = v.map { listOf(it.javaClass, HomeData.info(it), HomeData.progressOf(it), if (it is HomeItem.News) it.n.poster else null, if (it is HomeItem.Action) it.id else null) }
+            val s = v.map { listOf(when (it) { is HomeItem.TitleCard -> System.identityHashCode(it.t); is HomeItem.Video -> it.r.uri; else -> it }, HomeData.info(it), HomeData.progressOf(it)) }
             if (s == shown) return
             shown = s; notifyDataSetChanged()
         }
