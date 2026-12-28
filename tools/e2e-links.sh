@@ -36,8 +36,8 @@ cat > /tmp/launcher.xml <<'X'
 </map>
 X
 adb push /tmp/launcher.xml /data/local/tmp/launcher.xml >/dev/null; adb shell chmod 644 /data/local/tmp/launcher.xml
-adb shell "run-as $L sh -c 'mkdir -p shared_prefs; cp /data/local/tmp/launcher.xml shared_prefs/launcher.xml; echo \"<map><boolean name='family_shown' value='true' /></map>\" > shared_prefs/updater.xml'"
-adb shell am start -W -n $L/.MainActivity >/dev/null; sleep 25; shot 55_epg; ui > $OUT/epg_ui.xml
+adb shell "run-as $L sh -c 'mkdir -p shared_prefs; cp /data/local/tmp/launcher.xml shared_prefs/launcher.xml'"
+adb shell am start -W -n $L/.MainActivity >/dev/null; sleep 15; tapt '(?i)^(не сейчас|not now)$'; sleep 10; shot 55_epg; ui > $OUT/epg_ui.xml
 ok $(grep -q "Проверочные новости" $OUT/epg_ui.xml && echo 1 || echo 0) "в списке каналов видно, что идёт"
 adb shell run-as $L cat files/epg.tsv > $OUT/epg.tsv; ok $([ "$(wc -l < $OUT/epg.tsv)" = 4 ] && echo 1 || echo 0) "сохранены только каналы плейлиста ($(wc -l < $OUT/epg.tsv) строк)"
 adb shell am force-stop $L; adb shell "run-as $L rm -f shared_prefs/launcher.xml"
