@@ -2,6 +2,7 @@
 # Безопасный режим: три падения подряд → окно «Безопасный режим»; «Обычный режим» возвращает всё назад.
 # Запускать последним: падения здесь нарочные, журнал вылетов к этому времени уже собран.
 OUT=e2e-out; R=$OUT/safe.txt; : > $R
+adb shell settings put global hide_error_dialogs 1   # системное окно «приложение остановлено» закрывало бы наше
 ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
 start() { adb shell am start -W -n "$1" >/dev/null 2>&1; sleep "$2"; }
 check() { # имя пакет экран
