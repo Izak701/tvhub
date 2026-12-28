@@ -48,6 +48,7 @@ object RemoteMic {
     const val VOICE_PART = "SPVPRT1"     // телефон → ТВ: SPVPRT1|id|текст по ходу
     const val VOICE_TXT = "SPVTXT1"      // телефон → ТВ: SPVTXT1|id|итоговый текст
     const val VOICE_ERR = "SPVERR1"      // телефон → ТВ: SPVERR1|id|причина
+    const val FIND = "SPFIND1"           // ТВ → телефон: SPFIND1|пакет — «Найти телефон», зазвонить
     const val VOICE_END = "SPVEND1"      // ТВ → телефон: SPVEND1|id (отмена)
 
     /** Широковещательные адреса всех сетей устройства (+ общий 255.255.255.255). */
@@ -83,7 +84,9 @@ class MicSender(
     /** ТВ просит распознать речь (id, пакет, название, откуда); null — голосовой поиск не поддерживается. */
     private val onVoice: ((String, String, String, InetSocketAddress) -> Unit)? = null,
     /** ТВ отменил распознавание (id). */
-    private val onVoiceEnd: ((String) -> Unit)? = null
+    private val onVoiceEnd: ((String) -> Unit)? = null,
+    /** ТВ ищет телефон. */
+    private val onFind: (() -> Unit)? = null
 ) {
     /** Сырые сэмплы микрофона (PCM16, количество, частота) — например, для распознавания речи на этом же телефоне. */
     @Volatile var tap: ((ShortArray, Int, Int) -> Unit)? = null
@@ -172,6 +175,7 @@ class MicSender(
                             else -> cb(id, pkg, label, from)
                         }
                     }
+                    text.startsWith(RemoteMic.FIND) -> if (allow(text.split('|').getOrNull(1).orEmpty())) onFind?.invoke()
                     text.startsWith(RemoteMic.VOICE_END) -> text.split('|').getOrNull(1)?.let { onVoiceEnd?.invoke(it) }
                 }
             } catch (_: SocketTimeoutException) {

@@ -58,6 +58,19 @@ object Health {
         mi.availMem / 1048576
     }.getOrDefault(0L)
 
+    /** Температура процессора, °C: самый горячий датчик. Часть приставок датчики приложениям не показывает — тогда null. */
+    fun cpuTemp(): Int? = runCatching {
+        java.io.File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }.orEmpty().mapNotNull { z ->
+            val type = runCatching { java.io.File(z, "type").readText().trim().lowercase() }.getOrDefault("")
+            if (type.contains("batt") || type.contains("charg")) return@mapNotNull null
+            runCatching { java.io.File(z, "temp").readText().trim().toInt() }.getOrNull()?.let { if (it > 1000) it / 1000 else it }?.takeIf { it in 15..125 }
+        }.maxOrNull()
+    }.getOrNull()
+
+    /** Мнение самого Android о нагреве (10+): 0 — норма, 3 и больше — уже притормаживает. */
+    private fun heat(c: Context): Int = if (android.os.Build.VERSION.SDK_INT >= 29)
+        runCatching { (c.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).currentThermalStatus }.getOrDefault(0) else 0
+
     private fun gb(mb: Long) = if (mb >= 1024) String.format(java.util.Locale.US, "%.1f ГБ", mb / 1024.0).replace('.', ',') else "$mb МБ"
 
     /** Экран. isDefault — лаунчер главный; openA11y — открыть «Спец. возможности». */
@@ -103,6 +116,12 @@ object Health {
 
         add(MenuEntry(L.t("Устройство"), header = true))
         add(MenuEntry(L.t("Память"), L.f("свободно {} из {}", gb(availRamMb(a)), gb(ram))))
+        val t = cpuTemp(); val heat = heat(a); val hot = heat >= 3 || (t ?: 0) >= 85
+        add(MenuEntry(ok(!hot) + L.t("Температура"), when {
+            hot -> (if (t != null) "$t °C · " else "") + L.t("перегрев: дайте остыть и освободите решётки вентиляции")
+            t != null -> "$t °C · " + if (heat > 0 || t >= 70) L.t("тёплый, это нормально под нагрузкой") else L.t("в норме")
+            else -> if (heat == 0) L.t("датчик закрыт, но Android перегрева не видит") else L.t("устройство нагрелось")
+        }, danger = hot))
         add(MenuEntry(ok(free > 500) + L.t("Накопитель"), L.f("свободно {}", gb(free)) + if (free <= 500) L.t(" — мало, обновления могут не скачаться") else "", danger = free <= 500))
         val lite = lite(p, a)
         add(MenuEntry(L.t("Облегчённый режим: ") + if (lite) L.t("включён") else L.t("выключен"),

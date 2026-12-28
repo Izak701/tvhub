@@ -777,6 +777,8 @@ class IptvPanel(
             ui.post {
                 if (token != loadToken) return@post
                 all = list
+                epgUrl = text?.let { Epg.tvgUrl(it) }
+                loadEpg(false)
                 loadMsg = if (text == null) L.f("Не удалось загрузить\n{}\n\nПроверьте интернет и Wi‑Fi,\nпотом: Настройки → Обновить плейлист", err) else L.t("В плейлисте нет каналов")
                 applyFilter()
                 if (list.isNotEmpty() && !favOnly) {
@@ -787,6 +789,46 @@ class IptvPanel(
                 tryResume()
             }
         }.start()
+    }
+
+    // ---------- телепрограмма ----------
+
+    private var epgUrl: String? = null
+    private fun epgOn() = prefs.getBoolean("iptv_epg", true) && !SafeMode.on
+    private fun epgCustom() = prefs.getString("iptv_epg_url", "").orEmpty()
+
+    private fun loadEpg(force: Boolean) {
+        if (!epgOn() || all.isEmpty()) { Epg.clear(); return }
+        Epg.load(act, epgCustom().ifBlank { epgUrl ?: Epg.DEFAULT }, all.map { it.name } + favs().map { it.name }, force) {
+            ui.post {
+                adapter.notifyItemRangeChanged(0, shown.size, "epg")   // с пометкой: фокус пульта остаётся на месте
+                if (info.visibility == View.VISIBLE) updateInfo()
+            }
+        }
+    }
+
+    private fun hm(t: Long) = clockFmt.format(Date(t))
+
+    private fun showEpg(c: IptvChannel) {
+        val l = Epg.shows(c.name)
+        if (l.isEmpty()) {
+            Toast.makeText(act, L.t("Телепрограмма: ") + if (!epgOn()) L.t("выключена") else Epg.status.ifEmpty { L.t("для этого канала её нет") }, Toast.LENGTH_LONG).show()
+            return
+        }
+        val now = System.currentTimeMillis()
+        UiDialogs.pick(act, c.name, l.map { hm(it.start) + "  " + it.title }, if (l[0].start <= now) 0 else -1) { }
+    }
+
+    private fun showEpgSettings() {
+        menu(L.t("Телепрограмма") + if (Epg.status.isEmpty()) "" else " · " + Epg.status, listOf(
+            (if (epgOn()) L.t("Выключить") else L.t("Включить")) to { prefs.edit().putBoolean("iptv_epg", !epgOn()).apply(); loadEpg(false); adapter.notifyItemRangeChanged(0, shown.size, "epg") },
+            L.t("Своя ссылка (XMLTV): ") + epgCustom().ifBlank { L.t("нет") }.take(40) to {
+                UiDialogs.input(act, L.t("Ссылка на программу .xml или .gz (пусто — подобрать самому)"), epgCustom(), allowEmpty = true) { s ->
+                    prefs.edit().putString("iptv_epg_url", s.trim().takeIf { it.startsWith("http") }.orEmpty()).apply(); loadEpg(true)
+                }
+            },
+            L.t("Обновить сейчас") to { loadEpg(true); Toast.makeText(act, L.t("Загружаю телепрограмму в фоне"), Toast.LENGTH_SHORT).show() }
+        ))
     }
 
     /** Тот же канал из других плейлистов (их сохранённых копий, без сети) — запасными источниками. */
@@ -936,10 +978,12 @@ class IptvPanel(
         val fav = isFav(c)
         val items = listOf(
             if (fav) L.t("★  Убрать из избранного") else L.t("★  Сохранить в избранном"),
-            L.t("Скрыть канал")
+            L.t("Скрыть канал"),
+            L.t("Телепрограмма")
         )
         UiDialogs.pick(act, c.name, items, -1) { i ->
-            if (i == 0) {
+            if (i == 2) showEpg(c)
+            else if (i == 0) {
                 UiDialogs.pick(
                     act,
                     if (fav) L.f("Убрать «{}» из избранного?", c.name) else L.f("Сохранить «{}» в избранном?", c.name),
@@ -1105,7 +1149,8 @@ class IptvPanel(
             h.name.text = nm
             h.name.setTextColor(if (playing) Theme.accent else Color.WHITE)
             h.name.setTypeface(null, if (playing) Typeface.BOLD else Typeface.NORMAL)
-            h.sub.text = c.group + (if (c.quality > 0) "  ·  ${c.quality}p" else "") + (if (dead) L.t("  ·  не работает") else "")
+            val onAir = if (epgOn()) Epg.now(c.name) else null
+            h.sub.text = if (onAir != null && !dead) onAir.title else c.group + (if (c.quality > 0) "  ·  ${c.quality}p" else "") + (if (dead) L.t("  ·  не работает") else "")
             val ch = nm.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "•"
             h.badge.text = if (playing) "▶" else ch
             h.badge.background = GradientDrawable().also {
@@ -1684,7 +1729,10 @@ class IptvPanel(
         val c = curCh
         val i = curIndex()
         tvNum.text = if (c == null) "" else (if (i >= 0) "${i + 1}.  " else "") + c.name + (if (isFav(c)) "   ★" else "")
-        tvTitle.text = if (nowTitle.isNotEmpty()) L.f("Сейчас: {}", nowTitle)
+        val air = if (c == null || !epgOn()) emptyList() else Epg.shows(c.name).take(2)
+        val cur = air.firstOrNull()?.takeIf { it.start <= System.currentTimeMillis() }
+        tvTitle.text = if (cur != null) L.f("Сейчас: {} до {}", cur.title, hm(cur.stop)) + (air.getOrNull(1)?.let { "   ·   " + L.f("{} {}", hm(it.start), it.title) } ?: "")
+        else if (nowTitle.isNotEmpty()) L.f("Сейчас: {}", nowTitle)
         else (c?.group ?: "") + (if ((c?.quality ?: 0) > 0) "  ·  ${c?.quality}p" else "")
         tvHint.text = L.t("ОК — пауза     ▲ ▼ — каналы     ▶ — меню     ◀ — список")
     }
@@ -1884,6 +1932,7 @@ class IptvPanel(
                     prefs.edit().putBoolean("iptv_borrow", !borrowAlts()).apply()
                     loadActive(false)
                 },
+                L.t("Телепрограмма: ") + (if (epgOn()) Epg.status.ifEmpty { L.t("включена") } else L.t("выключена")) to { showEpgSettings() },
                 L.t("Обновить плейлист") to { loadActive(true) }
             )
         )
@@ -1958,7 +2007,8 @@ class IptvPanel(
             L.t("Задержка эфира (для перемотки): ") + delayNames[delayIdx()].substringBefore(" ("),
             L.t("Предыдущий канал"),
             L.t("Скрыть этот канал"),
-            L.t("Список каналов")
+            L.t("Список каналов"),
+            L.t("Телепрограмма")
         )
         UiDialogs.pick(act, c?.name ?: "IPTV", items, -1) { i ->
             when (i) {
@@ -1974,6 +2024,7 @@ class IptvPanel(
                 9 -> playPrev()
                 10 -> curCh?.let { hideChannel(it) }
                 11 -> setFullscreen(false)
+                12 -> curCh?.let { showEpg(it) }
             }
         }
     }

@@ -259,6 +259,10 @@ class MainActivity : Activity(), TransferUi {
         val betaText = { L.t("Бета-версии: ") + (if (Updater.beta(this)) L.t("вкл.") else L.t("выкл.")) }
         var betaBtn: TextView? = null
         betaBtn = button(betaText()) { Updater.setBeta(this, !Updater.beta(this)); betaBtn?.text = betaText() }
+        val kinoText = { L.t("Принятое видео: ") + listOf(L.t("спросить"), L.t("сразу включать в Kino"), L.t("только сохранить"))[kinoMode()] }
+        var kinoBtn: TextView? = null
+        kinoBtn = button(kinoText()) { getSharedPreferences("kino_open", MODE_PRIVATE).edit().putInt("mode", (kinoMode() + 1) % 3).apply(); kinoBtn?.text = kinoText() }
+        if (kinoInstalled()) root.addView(kinoBtn, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
         root.addView(betaBtn, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
         root.addView(button(L.t("Сообщить об ошибке")) { CrashLog.report(this) },
             LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
@@ -712,6 +716,7 @@ class MainActivity : Activity(), TransferUi {
             toast(L.f("Получено: {}\nПапка: {}", name, where))
             if (tab == 2) refreshHist()
             offerLauncher(name, uri)
+            videoToKino(name, uri)
         }
     }
 
@@ -1379,6 +1384,10 @@ class MainActivity : Activity(), TransferUi {
             labels.add(if (kind == "m3u") L.t("Добавить плейлист в лаунчер") else L.t("Применить в лаунчере"))
             acts.add { sendToLauncher(it.uri, kind) }
         }
+        if (isVideo(it.name) && kinoInstalled()) {
+            labels.add(L.t("Смотреть в Kino"))
+            acts.add { playInKino(it.name, it.uri) }
+        }
         labels.add(L.t("Открыть в другом приложении"))
         acts.add { openExternal(it) }
         labels.add(L.t("Показать в папке"))
@@ -1477,6 +1486,38 @@ class MainActivity : Activity(), TransferUi {
         if (e == "m3u" || e == "m3u8") return "m3u"
         if (e == "json" && name.lowercase().contains("launcher")) return "backup"
         return null
+    }
+
+    // ---------- принятое видео → Kino ----------
+
+    private fun isVideo(name: String) = extOf(name) in listOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "ts", "3gp", "wmv", "flv", "mpg", "mpeg")
+    private fun kinoInstalled() = runCatching { packageManager.getPackageInfo("com.kino.app", 0) }.isSuccess
+
+    /** 0 — спросить, 1 — сразу включить, 2 — ничего */
+    private fun kinoMode() = getSharedPreferences("kino_open", MODE_PRIVATE).getInt("mode", 0)
+    private var lastVideoAt = 0L
+
+    private fun videoToKino(name: String, uri: String) {
+        if (!isVideo(name) || kinoMode() == 2 || !kinoInstalled()) return
+        // пришло несколько видео подряд (или автоотправка галереи) — не перебиваем то, что уже включили
+        val now = System.currentTimeMillis(); val again = now - lastVideoAt < 30_000; lastVideoAt = now
+        if (again) return
+        if (kinoMode() == 1) { playInKino(name, uri); return }
+        if (isFinishing || !hasWindowFocus()) return
+        val d = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Включить в Kino?")).setMessage(name)
+            .setPositiveButton(L.t("Смотреть")) { _, _ -> playInKino(name, uri) }
+            .setNeutralButton(L.t("Всегда включать сразу")) { _, _ -> getSharedPreferences("kino_open", MODE_PRIVATE).edit().putInt("mode", 1).apply(); playInKino(name, uri) }
+            .setNegativeButton(L.t("Нет"), null).show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+    }
+
+    private fun playInKino(name: String, uri: String) {
+        val i = Intent().setClassName("com.kino.app", "com.kino.app.ui.PlayerActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putStringArrayListExtra("uris", arrayListOf(uri)).putStringArrayListExtra("names", arrayListOf(name)).putExtra("index", 0)
+        if (uri.startsWith("content")) runCatching { grantUriPermission("com.kino.app", Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        if (hasWindowFocus()) { runCatching { startActivity(i) }.onFailure { toast(L.t("Не удалось открыть Kino")) }; return }
+        // Передача свёрнута: Android не даёт фоновому приложению открывать окна — просим лаунчер
+        if (launcherInstalled()) sendBroadcast(Intent("com.example.tvlauncher.START_KINO").setPackage("com.example.tvlauncher").putExtra("play", i))
     }
 
     /** Ссылка с телефона: видео и сайты — в Kino (плеер или встроенный браузер), иначе — в браузер. */

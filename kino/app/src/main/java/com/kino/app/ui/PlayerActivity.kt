@@ -2010,9 +2010,48 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
     }
 
+    /** Субтитры из интернета: фильм → язык и файл. */
+    private fun findSubs(q: com.kino.app.data.SubSearch.Query) {
+        info("Ищу «${q.title}»…")
+        Thread {
+            val r = runCatching { com.kino.app.data.SubSearch.films(q.title, q.episode > 0) }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                val l = r.getOrNull() ?: run { info("Нет связи с базой субтитров"); return@runOnUiThread }
+                if (l.isEmpty()) { askSubTitle(q, "Фильм не нашёлся"); return@runOnUiThread }
+                YtSheet.choice(this, "Какой это фильм?", l.map { f -> (if (f.series) "📺 " else "🎬 ") + f.name + if (f.year.isBlank()) "" else " (${f.year})" }, -1,
+                    YtSheet.Item(R.drawable.ic_globe, "Другое название…") { askSubTitle(q, "Название фильма") }) { w ->
+                    if (l[w].series && q.episode == 0) askSubTitle(q, "Допишите сезон и серию, например: ${q.title} s1e3") else listSubs(l[w], q)
+                }
+            }
+        }.start()
+    }
+
+    private fun askSubTitle(q: com.kino.app.data.SubSearch.Query, title: String) {
+        val e = android.widget.EditText(this).apply { setSingleLine(); setText(q.title + if (q.episode > 0) " s${q.season}e${q.episode}" else ""); setSelection(text.length) }
+        MaterialAlertDialogBuilder(this).setTitle(title).setView(e)
+            .setPositiveButton("Найти") { _, _ -> e.text.toString().trim().takeIf { t -> t.isNotEmpty() }?.let { t -> findSubs(com.kino.app.data.SubSearch.query(t)) } }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun listSubs(f: com.kino.app.data.SubSearch.Film, q: com.kino.app.data.SubSearch.Query) {
+        info("Ищу субтитры…")
+        Thread {
+            val r = runCatching { com.kino.app.data.SubSearch.subs(f, q.season, q.episode) }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                val l = r.getOrNull()?.take(60) ?: run { info("Нет связи с базой субтитров"); return@runOnUiThread }
+                if (l.isEmpty()) { info("Субтитров к «${f.name}» нет"); return@runOnUiThread }
+                YtSheet.choice(this, f.name + if (f.series) " · сезон ${q.season}, серия ${q.episode}" else "", l.map { x -> com.kino.app.data.SubSearch.langName(x.lang) + " · " + x.file.take(70) }, -1) { w ->
+                    loadSiteSub(l[w].url, com.kino.app.data.SubSearch.langName(l[w].lang), web = true)
+                }
+            }
+        }.start()
+    }
+
     /** Скачать субтитры с сайта (с его адресом и браузером, как просит сайт) и подключить к видео. */
-    private fun loadSiteSub(url: String, label: String) {
-        val ref = svc?.referer.orEmpty()
+    private fun loadSiteSub(url: String, label: String, web: Boolean = false) {
+        val ref = if (web) "" else svc?.referer.orEmpty()
         info("Загружаю субтитры…")
         Thread {
             val r = runCatching {
@@ -2026,7 +2065,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 android.webkit.CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
                 val bytes = c.inputStream.use { it.readBytes() }
                 if (bytes.isEmpty()) error("пусто")
-                val ext = com.kino.app.data.Formats.ext(Uri.parse(url).lastPathSegment ?: "").ifBlank { "vtt" }
+                val ext = com.kino.app.data.Formats.ext(Uri.parse(url).lastPathSegment ?: "").ifBlank { if (web) "srt" else "vtt" }
                 File(cacheDir, "subs/site_${url.hashCode().toUInt()}.$ext").apply { parentFile?.mkdirs(); writeBytes(bytes) }
             }
             runOnUiThread {
@@ -2510,6 +2549,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
         }
         sections += "Субтитры" to listOf(
+            MItem(R.drawable.ic_globe, "Найти в интернете") { findSubs(com.kino.app.data.SubSearch.query(it.name)) },
             MItem(R.drawable.ic_subtitles, "Сдвиг по времени") { subDelayMenu() },
             MItem(R.drawable.ic_file_open, "Субтитры из файла…") { runCatching { subPicker.launch(arrayOf("*/*")) }.onFailure { android.widget.Toast.makeText(this, "На этом устройстве нет окна выбора файла", android.widget.Toast.LENGTH_LONG).show() } }
         )
@@ -2555,6 +2595,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Открыть в…"))
                 }
             })
+            if (!isTv()) add(MItem(R.drawable.ic_layers, "Смотреть в VR") {
+                if (VrOpen.open(this@PlayerActivity, if (com.kino.app.player.YouTube.isYoutube(it.uri)) it.uri else s.streamUrl() ?: it.uri, it.name, s.referer)) s.mp.pause() })
             add(MItem(R.drawable.ic_info, "Информация о видео") { showInfo() })
         }
         showSheet(it.name, sections)

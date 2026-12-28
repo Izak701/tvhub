@@ -153,6 +153,7 @@ class VoiceActivity : Activity() {
         when (t) {
             "домой", "главная", "на главную", "главный экран" -> return home()
             "настройки", "открой настройки" -> return run { startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            "найди телефон", "найти телефон", "где телефон", "где мой телефон" -> return sendBroadcast(Intent("com.example.pult.FIND_PHONE").setPackage("com.example.pult").addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES))
             "все приложения", "приложения" -> return home("apps")
             "пауза", "стоп", "продолжи", "играй", "дальше" -> return media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             "громче" -> return am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)

@@ -806,6 +806,7 @@ class ControlActivity : Activity(), PadView.PadSink {
         keysCol.addView(Ui.keys(this, L.t("🎤 Голосом") to { voice(false) }, L.t("🎤 Найти голосом") to { voice(true) }))
         keysCol.addView(Ui.keys(this, L.t("🎙 Команда для ТВ: «открой YouTube», «найди…»") to { voiceCmd = true; voice(false) }))
         keysCol.addView(Ui.keys(this, L.t("📋 Открыть скопированное на устройстве") to { openClip() }))
+        if (!isPc) keysCol.addView(Ui.keys(this, L.t("🎬 Сценарий «Кино»") to { cinema() }, L.t("⚙ Настроить") to { cinemaSetup() }))
         keysCol.addView(kr(L.t("− Тише") to "vol_down", L.t("Без звука") to "mute", L.t("+ Громче") to "vol_up"))
         keysCol.addView(kr("⏮" to "prev", "⏯" to "play_pause", "⏭" to "next"))
         if (isPc) keysCol.addView(kr("Enter" to "enter", "Del" to "delete", "F5" to "f5"))
@@ -1076,6 +1077,26 @@ class ControlActivity : Activity(), PadView.PadSink {
         Ui.toast(this, L.f("Отправлено: {}", t.take(60)))
     }
 
+    /** Одной кнопкой: громкость, подсветка за ТВ и Kino. */
+    private fun cinema() {
+        val p = getSharedPreferences("pult", MODE_PRIVATE)
+        link.send(P.SCENE, JSONObject().put("vol", p.getInt("scene_vol", 40)).put("light", p.getBoolean("scene_light", true)).toString())
+        haptic()
+    }
+
+    private fun cinemaSetup() {
+        val p = getSharedPreferences("pult", MODE_PRIVATE)
+        val vol = p.getInt("scene_vol", 40); val light = p.getBoolean("scene_light", true)
+        Ui.pick(this, L.t("Сценарий «Кино»"), listOf(
+            L.t("Громкость: ") + if (vol < 0) L.t("не менять") else "$vol%",
+            L.t("Подсветка за ТВ: ") + if (light) L.t("включить") else L.t("выключить")
+        )) { w ->
+            if (w == 1) { p.edit().putBoolean("scene_light", !light).apply(); cinemaSetup(); return@pick }
+            val v = listOf(-1, 20, 30, 40, 50, 60, 70, 80, 100)
+            Ui.pick(this, L.t("Громкость"), v.map { if (it < 0) L.t("не менять") else "$it%" }) { k -> p.edit().putInt("scene_vol", v[k]).apply(); cinemaSetup() }
+        }
+    }
+
     private fun voice(enter: Boolean) {
         voiceEnter = enter
         val lang = when {
@@ -1332,6 +1353,7 @@ class ControlActivity : Activity(), PadView.PadSink {
                 }
             } catch (e: Throwable) {
             }
+            P.FIND -> ui.post { FindPhone.ring(this) }
             P.NOTICE -> {
                 val msg = String(p, Charsets.UTF_8)
                 Dbg.log("сообщение от устройства: ${msg}")

@@ -236,6 +236,19 @@ class ServerService : Service() {
         GameAudio.stopPlay()
     }
 
+    /** Сценарий «Кино»: громкость, подсветка за ТВ и сам Kino — одной кнопкой с телефона. */
+    private fun scene(link: Link, o: JSONObject) {
+        val vol = o.optInt("vol", -1)
+        if (vol in 0..100) runCatching {
+            val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) * vol / 100, android.media.AudioManager.FLAG_SHOW_UI)
+        }
+        val i = Intent(Intent.ACTION_MAIN).setClassName("com.kino.app", "com.kino.app.ui.tv.TvMainActivity")
+            .putExtra("ambi", o.optBoolean("light")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val ok = runCatching { ((PultAccessibility.inst as? Context) ?: this).startActivity(i) }.isSuccess
+        link.send(P.NOTICE, if (ok) L.t("Сценарий «Кино» включён") else L.t("На устройстве нет Kino"))
+    }
+
     private fun onMsg(link: Link, type: Int, p: ByteArray) {
         when (type) {
             P.OPEN -> {
@@ -255,6 +268,7 @@ class ServerService : Service() {
                 if (!opened) PultAccessibility.inst?.input(P.TEXT, p)
                 link.send(P.NOTICE, if (opened) L.t("Открываю на устройстве") else L.t("Текст вставлен и лежит в буфере обмена устройства"))
             }
+            P.SCENE -> scene(link, JSONObject(String(p, Charsets.UTF_8)))
             P.VOICE -> {
                 // команду выполняет лаунчер (открыть приложение, поиск в Kino); нет лаунчера — просто печатаем
                 val text = String(p, Charsets.UTF_8)
