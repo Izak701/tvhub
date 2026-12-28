@@ -81,6 +81,14 @@ adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard;
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 9; read s1 p1 <<< "$(pos)"; shot 68_play1; sleep 5; read s2 p2 <<< "$(pos)"; shot 69_play2
 cmp -s $OUT/68_play1.png $OUT/69_play2.png && same=1 || same=0
 ok $([ "$s2" = 3 ] && [ "${p1:-0}" -ge "$((${p0:-0}-7000))" ] && [ $same = 0 ] && echo 1 || echo 0) "после сна играет дальше ($s0 $p0 → $s1 $p1 → $s2 $p2, картинка стоит: $same)"
+# --- пауза → другой экран поверх (заставка лаунчера) → «играть»
+read s0 p0 <<< "$(pos)"; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 3
+adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 12; adb shell input keyevent KEYCODE_BACK; sleep 1
+adb shell am start -W -n $PKG/.ui.PlayerActivity --ez fromService true >/dev/null; sleep 4; shot 67b_after_saver
+adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 9; read s1 p1 <<< "$(pos)"; shot 68b_play1; sleep 5; read s2 p2 <<< "$(pos)"; shot 69b_play2
+cmp -s $OUT/68b_play1.png $OUT/69b_play2.png && same=1 || same=0
+ok $([ "$s2" = 3 ] && [ "${p1:-0}" -ge "$((${p0:-0}-7000))" ] && [ $same = 0 ] && echo 1 || echo 0) "после заставки играет дальше ($s0 $p0 → $s1 $p1 → $s2 $p2, картинка стоит: $same)"
+ok $(adb logcat -d | grep -q "frozen picture" && echo 0 || echo 1) "сторож застывшей картинки зря не срабатывал"
 adb logcat -d | grep -E "KinoDL|экран ушёл|AndroidRuntime" | tail -60 > $OUT/dl_log.txt
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh -c 'rm -f files/downloads.json'"; adb shell rm -rf /sdcard/Download/Kino
 adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; adb shell wm size reset; adb shell wm density reset

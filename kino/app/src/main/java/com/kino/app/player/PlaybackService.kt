@@ -447,6 +447,8 @@ class PlaybackService : Service() {
         handler.removeCallbacks(stallCheck); handler.postDelayed(stallCheck, 3000)
         loopFar = startMs.coerceAtLeast(0); loopBacks = 0; loopLast = -1L; loopFirstAt = 0L
         handler.removeCallbacks(loopCheck); handler.postDelayed(loopCheck, 4000)
+        frozenAt = 0L; frozenShown = -1
+        handler.removeCallbacks(frozenCheck); handler.postDelayed(frozenCheck, 5000)
         if (YouTube.isYoutube(it.uri)) youtubeExtras(it)
         updateSession()
         listener?.onStateChanged()
@@ -455,7 +457,7 @@ class PlaybackService : Service() {
     /** Поток HLS готового ролика YouTube: VLC на нём падает вместе с Kino — играет ExoPlayer ([YtHls]). */
     private fun startHls(it: Item, hls: String, startMs: Long) {
         com.kino.app.Trail.add("плеер", "у ролика только HLS — играет ExoPlayer")
-        listOf(stallCheck, loopCheck, audioCheck).forEach { r -> handler.removeCallbacks(r) }
+        listOf(stallCheck, loopCheck, audioCheck, frozenCheck).forEach { r -> handler.removeCallbacks(r) }
         audioNow = null; pendingStart = 0L; noSaveUntil = 0L; startedAt = startMs
         tracksGen++; tracks = Tracks(); tracksAsked.set(false)
         val m = mp; vlcBg { runCatching { m.stop() } }   // прежний ролик VLC отпускает декодер
@@ -533,7 +535,7 @@ class PlaybackService : Service() {
     private val vlcBusy = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var lastVlcTime = 0L
     @Volatile private var lastVlcLen = 0L
-    fun vlcTime(): Long = if (vlcBusy.get() > 0) lastVlcTime else runCatching { mp.time }.getOrDefault(lastVlcTime).also { lastVlcTime = it }
+    fun vlcTime(): Long = if (parked >= 0) parked else if (vlcBusy.get() > 0) lastVlcTime else runCatching { mp.time }.getOrDefault(lastVlcTime).also { lastVlcTime = it }
     fun vlcLen(): Long = if (vlcBusy.get() > 0) lastVlcLen else runCatching { mp.length }.getOrDefault(lastVlcLen).also { lastVlcLen = it }
 
     /** Тяжёлое для VLC (смена потока, остановка) — в фоновой очереди; экран тем временем его не ждёт. */
@@ -601,7 +603,13 @@ class PlaybackService : Service() {
     private var parked = -1L
     fun park(paused: Boolean = !isPlayingNow()) {   // сразу после pause() VLC ещё говорит «играет» — тогда paused = true
         if (ext != null || current() == null || !paused) return
-        val at = posNow(); if (at > 0 && durationMs > 0) { parked = at; com.kino.app.Trail.add("плеер", "экран ушёл на паузе, место ${fmtMs(at)}") }
+        val at = posNow(); if (at > 0 && durationMs > 0) {
+            parked = at; com.kino.app.Trail.add("плеер", "экран ушёл на паузе, место ${fmtMs(at)}")
+            // старый поток закрываем совсем: иначе после заставки VLC оживлял его декодер на том же экране рядом с новым —
+            // на слабой приставке звук шёл, а картинка стояла
+            val gen = tracksGen; val m = mp
+            vlcBg { if (parked >= 0 && gen == tracksGen) m.stop() }
+        }
     }
     val isParked: Boolean get() = parked >= 0
     private fun unpark(): Boolean {
@@ -672,6 +680,38 @@ class PlaybackService : Service() {
             }
             loopLast = t
             if (t > loopFar) loopFar = t
+        }
+    }
+
+    // ---------------- картинка застыла, а звук идёт ----------------
+
+    private var frozenShown = -1
+    private var frozenAt = 0L
+    private var frozenFrom = 0L
+    private var frozenUri: String? = null
+    private var frozenMoved = false   // в этом видео кадры точно менялись (а не обложка у музыки)
+    private var frozenFixes = 0
+
+    /** Время идёт, а новых кадров на экране нет 6 с: открываем заново с этого места, во второй раз — программным декодером. */
+    private val frozenCheck = object : Runnable {
+        override fun run() {
+            handler.postDelayed(this, 2000)
+            if (ext != null || parked >= 0 || vlcIsBusy) return
+            val uri = current()?.uri ?: return
+            if (uri != frozenUri) { frozenUri = uri; frozenMoved = false; frozenFixes = 0; frozenShown = -1 }
+            val now = System.currentTimeMillis()
+            if (!isPlayingNow() || !mp.vlcVout.areViewsAttached() || bufPct < 100f || now - seekAt < 8000) { frozenShown = -1; return }
+            val shown = runCatching { mp.media?.let { m -> try { m.stats?.displayedPictures } finally { m.release() } } }.getOrNull() ?: return
+            val t = vlcTime()
+            if (shown > 50) frozenMoved = true
+            if (shown != frozenShown) { frozenShown = shown; frozenAt = now; frozenFrom = t; return }
+            if (!frozenMoved || frozenFixes >= 2 || now - frozenAt < 6000 || t - frozenFrom < 4000) return
+            if (runCatching { mp.videoTrack }.getOrDefault(-1) == -1) return   // видео выключено
+            frozenFixes++; frozenShown = -1
+            if (frozenFixes == 2) swDecode = true
+            com.kino.app.Trail.add("плеер", "картинка застыла на ${fmtMs(frozenFrom)}, звук идёт — открываю заново ($frozenFixes)")
+            android.util.Log.i("KinoPlay", "frozen picture at=$frozenFrom shown=$shown fix=$frozenFixes")
+            playCurrent(frozenFrom, keepQuality = true)
         }
     }
 
@@ -1063,7 +1103,7 @@ class PlaybackService : Service() {
     /** Остановить и убрать уведомление. */
     fun close() {
         handler.removeCallbacks(reopen)
-        handler.removeCallbacks(stallCheck); handler.removeCallbacks(loopCheck); handler.removeCallbacks(audioCheck)
+        handler.removeCallbacks(stallCheck); handler.removeCallbacks(loopCheck); handler.removeCallbacks(audioCheck); handler.removeCallbacks(frozenCheck)
         handler.removeCallbacks(sponsorCheck); handler.removeCallbacks(markWatched)
         savePos()
         handler.removeCallbacks(saver)
@@ -1099,7 +1139,7 @@ class PlaybackService : Service() {
         when (ev.type) {
             MediaPlayer.Event.Playing -> { com.kino.app.Trail.add("плеер", "играет"); ext = null; updateSession() }   // снова играет наш плеер — плеер YouTube отцепляем
             MediaPlayer.Event.Paused -> updateSession()
-            MediaPlayer.Event.LengthChanged -> { durationMs = ev.lengthChanged; updateSession() }
+            MediaPlayer.Event.LengthChanged -> { if (parked < 0 || ev.lengthChanged > 0) durationMs = ev.lengthChanged; updateSession() }
             MediaPlayer.Event.TimeChanged -> {
                 if (maxTime - startedAt < 3000 && ev.timeChanged - startedAt >= 3000) android.util.Log.i("KinoYT", "playing ok t=${ev.timeChanged} q=$qualityIdx/${qualities.size}")
                 if (ev.timeChanged > 0) lastPos = ev.timeChanged
