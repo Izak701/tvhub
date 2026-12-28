@@ -67,6 +67,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                     self.wfile.write(data[i:i + 40000]); sent += 40000; time.sleep(0.1)
             except Exception: pass
             return
+        if p.startswith("/hlsc/"):   # непрерывный поток (время не сбрасывается), как у настоящих сайтов
+            f = os.path.join("/tmp/mockv/hlsc", os.path.basename(p))
+            if not os.path.exists(f): self.send_error(404); return
+            b = open(f, "rb").read()
+            self.send_response(200); self.send_header("Content-Type", "application/vnd.apple.mpegurl" if f.endswith("m3u8") else "video/mp2t"); self.send_header("Content-Length", str(len(b))); self.end_headers()
+            try: self.wfile.write(b)
+            except Exception: pass
+            return
         if p.startswith("/hls/"):
             n = os.path.basename(p)
             if n == "list.m3u8":
