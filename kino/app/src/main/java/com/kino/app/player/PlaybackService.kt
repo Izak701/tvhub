@@ -410,7 +410,10 @@ class PlaybackService : Service() {
         media.addOption(":http-user-agent=${Play.currentUa}")
         if (ref.isNotBlank() && !viaProxy) media.addOption(":http-referrer=$ref")
         if (url.startsWith("http") && slowNet()) media.addOption(":network-caching=8000")   // интернет медленный — запас побольше
-        StreamProxy.trouble = 0; bufPct = 0f; lastPos = startMs.coerceAtLeast(0)
+        // данные опоздали больше предела (у VLC 5 с) — он сбрасывает часы, и видео прыгает назад. С пределом больше — просто догружает.
+        // network-caching на HLS не действует: запас там у VLC всегда 1 с
+        if (url.startsWith("http")) media.addOption(":clock-jitter=20000")
+        StreamProxy.trouble = 0; bufPct = 0f; rebufAt = 0L; lastPos = startMs.coerceAtLeast(0)
         media.addOption(":adaptive-logic=highest")   // держать качество, не снижать при слабой сети
         media.addOption(":adaptive-maxheight=${q?.maxHeight?.takeIf { h -> h > 0 } ?: deviceMaxHeight()}")
         audioNow = q?.audio?.let { a0 ->
@@ -627,6 +630,10 @@ class PlaybackService : Service() {
     private var loopBacks = 0
     private var loopFirstAt = 0L
     private var loopReopenAt = 0L
+    /** Когда поток последний раз догружался посреди просмотра (не при старте и не после перемотки). */
+    private var rebufAt = 0L
+    private var netLoops = 0
+    private var netLoopAt = 0L
     private val loopCheck = object : Runnable {
         override fun run() {
             handler.postDelayed(this, 1000)
@@ -643,6 +650,17 @@ class PlaybackService : Service() {
                 android.util.Log.i("KinoYT", "loop: back to $t (far $loopFar), #$loopBacks")
                 if (loopBacks >= 2) {
                     loopBacks = 0
+                    // недавно не хватало данных — это медленный интернет, а не цикл: переоткрытие выбросило бы уже загруженное.
+                    // Больше двух раз за 3 минуты — всё же открываем заново
+                    if (now - netLoopAt > 180_000) netLoops = 0
+                    if (now - rebufAt < 60_000 && netLoops < 2) {
+                        netLoops++; netLoopAt = now
+                        prefs().edit().putLong("net_slow_at", now).apply()
+                        com.kino.app.Trail.add("плеер", "откат из-за медленной сети — не переоткрываю")
+                        listener?.onInfo("Медленный интернет — загружаю…")
+                        loopFar = t; loopLast = t
+                        return
+                    }
                     // переоткрытие не помогло (снова цикл за 2 мин) — это уже ошибка, видна в режиме разработчика
                     if (now - loopReopenAt < 120_000) android.util.Log.w("KinoYT", "loop persists after reopen at $t (far $loopFar)")
                     loopReopenAt = now
@@ -1089,7 +1107,10 @@ class PlaybackService : Service() {
                 // после обрыва снова отыграли 2 минуты — связь наладилась, следующий обрыв считаем заново (длинный фильм может оборваться не раз)
                 if (midEndTries > 0 && ev.timeChanged - midEndAt > 120_000) midEndTries = 0
             }
-            MediaPlayer.Event.Buffering -> { bufPct = ev.buffering; Awake.ping(this) }   // грузится — лаунчеру: заставку не включать
+            MediaPlayer.Event.Buffering -> {
+                bufPct = ev.buffering
+                if (bufPct < 100f && maxTime - startedAt > 3000 && System.currentTimeMillis() - seekAt > 10_000) rebufAt = System.currentTimeMillis()
+                Awake.ping(this) }   // грузится — лаунчеру: заставку не включать
             MediaPlayer.Event.EndReached -> {
                 // «закончилось», так и не начав играть — это сбой загрузки, а не конец ролика
                 if (maxTime - startedAt < 3000 && (durationMs <= 0 || durationMs > 10_000)) {
