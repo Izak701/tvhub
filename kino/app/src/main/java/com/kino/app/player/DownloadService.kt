@@ -34,7 +34,7 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Скачивание видео в «Загрузки/Kino».
  *  - обычные файлы (mp4, mkv, webm…) — потоком;
- *  - HLS (.m3u8) — сегменты подряд в один файл (.ts, или .mp4 для fMP4), AES-128 расшифровывается;
+ *  - HLS (.m3u8) — сегменты подряд в один файл (.ts, или .mp4 для fMP4), AES-128 расшифровывается; готовый .ts → .mp4 ([TsToMp4]);
  *  - DASH и защищённые DRM-потоки не поддерживаются.
  * Работает в фоне по списку [Downloads]: по одному или несколько сразу. Обрыв, пауза, закрытие Kino — продолжается с того же места.
  */
@@ -98,7 +98,7 @@ class DownloadService : Service() {
     }
 
     private fun work(j: Item) {
-        val e = runCatching { download(j); publish(j) }.exceptionOrNull()
+        val e = runCatching { if (!whole(j)) download(j); toMp4(j); publish(j) }.exceptionOrNull()
         j.conn = null; j.speed = 0.0; j.left = -1; j.note = ""; j.pct = -1
         when {
             j.stop == Downloads.REMOVE -> { Downloads.items.remove(j); Downloads.wipe(j) }
@@ -291,6 +291,7 @@ class DownloadService : Service() {
             }
         }
         require(segs.isNotEmpty()) { "в плейлисте нет сегментов" }
+        j.durMs = Regex("#EXTINF:([0-9.]+)").findAll(pl).sumOf { ((it.groupValues[1].toDoubleOrNull() ?: 0.0) * 1000).toLong() }
         if (j.segs != segs.size) { j.segs = segs.size; j.seg = 0; j.got = 0 }   // другой плейлист — начинаем заново
         val ext = if (init != null) "mp4" else "ts"
         val keys = HashMap<String, ByteArray>()
@@ -471,10 +472,54 @@ class DownloadService : Service() {
      */
     private fun publish(j: Item) {
         val u = Uri.parse(j.uri)
-        val size = if (u.scheme == "file") File(u.path!!).length() else contentResolver.openFileDescriptor(u, "r")?.use { it.statSize } ?: -1
+        val size = sizeOf(u)
         android.util.Log.i("KinoDL", "size=$size of ${j.got}")
         if (size != j.got) { j.got = 0; j.seg = 0; throw java.io.IOException("файл записался не полностью — скачайте ещё раз") }
         Downloads.pending(j, false)
+    }
+
+    private fun sizeOf(u: Uri) = if (u.scheme == "file") File(u.path!!).length() else contentResolver.openFileDescriptor(u, "r")?.use { it.statSize } ?: -1L
+
+    /** Все части HLS уже на диске (прервали на перепаковке) — в сеть не ходим: ссылка могла устареть. */
+    private fun whole(j: Item) = j.segs > 0 && j.seg >= j.segs && j.got > 0 && j.uri.isNotEmpty() && runCatching { sizeOf(Uri.parse(j.uri)) == j.got }.getOrDefault(false)
+
+    /** Скачанный .ts → .mp4 без потери качества. Не вышло — остаётся .ts, загрузка всё равно удалась. */
+    private fun toMp4(j: Item) {
+        if (!j.file.endsWith(".ts") || j.segs == 0 || j.durMs <= 0) return
+        // Kino закрыли посреди прошлой перепаковки — убираем недописанный файл
+        val mark = File(Downloads.tmpDir(), "${j.id}.mp4")
+        if (mark.exists()) { Downloads.wipeUri(mark.readText()); mark.delete() }
+        @Suppress("DEPRECATION")
+        val free = runCatching { android.os.StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrDefault(0L)
+        if (!TsToMp4.fits(j.got) || free < j.got + 50L * 1024 * 1024) { android.util.Log.i("KinoDL", "остаётся .ts: ${j.got} байт, свободно $free"); return }
+        var made = ""
+        try {
+            j.speed = 0.0; j.left = -1; j.note = "собираю MP4…"
+            val (u, name) = place(j.name, "mp4"); made = u.toString(); mark.writeText(made)
+            val head = openFd(j.uri, "r").use { TsToMp4.head(it.fileDescriptor) }
+            openFd(j.uri, "r").use { src -> openFd(made, "rw").use { dst ->
+                val fmt = android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+                val mx = if (Build.VERSION.SDK_INT >= 26) android.media.MediaMuxer(dst.fileDescriptor, fmt) else android.media.MediaMuxer(u.path!!, fmt)
+                try { TsToMp4.convert(src.fileDescriptor, head, mx, j.durMs) { p -> check(j); j.note = "собираю MP4… $p %" } } finally { runCatching { mx.release() } }
+            } }
+            val size = sizeOf(u)
+            require(size > j.got / 2) { "MP4 подозрительно мал: $size из ${j.got}" }
+            android.util.Log.i("KinoDL", "mp4 $name $size из .ts ${j.got}")
+            Downloads.swap(j, made, name, size)
+            made = ""
+        } catch (e: Exception) {
+            check(j)   // пауза или удаление — не сбой: после «Продолжить» соберём заново
+            android.util.Log.i("KinoDL", "остаётся .ts: ${e.javaClass.simpleName} ${e.message}")
+        } finally {
+            if (made.isNotEmpty()) Downloads.wipeUri(made)
+            mark.delete(); j.note = ""
+        }
+    }
+
+    private fun openFd(uri: String, mode: String): android.os.ParcelFileDescriptor {
+        val u = Uri.parse(uri)
+        return if (u.scheme == "file") android.os.ParcelFileDescriptor.open(File(u.path!!), android.os.ParcelFileDescriptor.parseMode(mode))
+        else contentResolver.openFileDescriptor(u, mode) ?: error("нет доступа к файлу")
     }
 
     private fun reopen(u: Uri, at: Long): OutputStream? {
@@ -490,6 +535,13 @@ class DownloadService : Service() {
 
     /** Файл в «Загрузки/Kino». Android 10+ — через MediaStore (без разрешений). */
     private fun create(j: Item, name: String, ext: String): OutputStream {
+        val (u, file) = place(name, ext)
+        j.uri = u.toString(); j.file = file
+        return if (u.scheme == "file") FileOutputStream(File(u.path!!)) else contentResolver.openOutputStream(u) ?: error("нет доступа к файлу")
+    }
+
+    /** Новый пустой файл: адрес и имя. */
+    private fun place(name: String, ext: String): Pair<Uri, String> {
         val file = "${safeName(name)}.$ext"
         if (Build.VERSION.SDK_INT >= 29) {
             val v = ContentValues().apply {
@@ -499,15 +551,14 @@ class DownloadService : Service() {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: error("нет доступа к «Загрузкам»")
-            j.uri = uri.toString(); j.file = file
-            return contentResolver.openOutputStream(uri) ?: error("нет доступа к файлу")
+            return uri to file
         }
         @Suppress("DEPRECATION")
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Kino").apply { mkdirs() }
         var f = File(dir, file); var i = 2
         while (f.exists()) f = File(dir, "${safeName(name)} ($i).$ext").also { i++ }
-        j.uri = Uri.fromFile(f).toString(); j.file = f.name
-        return FileOutputStream(f)
+        f.createNewFile()
+        return Uri.fromFile(f) to f.name
     }
 
     // ---------------- уведомления ----------------

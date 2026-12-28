@@ -512,7 +512,7 @@ else if(d.__kino==='seekto'&&v.duration)v.currentTime=Math.max(0,Math.min(v.dura
 else if(d.__kino==='seek'&&v.duration)v.currentTime=Math.max(0,Math.min(v.duration-1,v.currentTime+d.v));
 if(window.KinoApp&&d.__kino!=='bare'&&d.__kino!=='rate')KinoApp.siteInfo(v.currentTime,v.duration||0,v.paused)}}catch(x){}
 Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try{f.contentWindow.postMessage(d,'*')}catch(x){}})})}catch(e){}
-})();""" + EpisodeDriver.FRAME_EP_LAZY_JS
+})();""" + EpisodeDriver.FRAME_EP_LAZY_JS + FROZEN_JS
         runCatching {
             if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
                 androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, hookJs, setOf("*")).also { docStart = true }
@@ -1540,6 +1540,22 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     }
 
     companion object {
+        /** Картинка на сайте застыла, а звук идёт (после заставки декодер не вернулся): 4 с без новых кадров — встаём на то же место заново. */
+        private const val FROZEN_JS = """
+(function(){if(window.__kinoFrz)return;window.__kinoFrz=1;
+function n(v){try{return v.getVideoPlaybackQuality?v.getVideoPlaybackQuality().totalVideoFrames:v.webkitDecodedFrameCount}catch(e){return -1}}
+setInterval(function(){if(document.visibilityState!=='visible')return;
+Array.prototype.forEach.call(document.querySelectorAll('video'),function(v){
+var c=n(v),t=v.currentTime,o=v.__kf;
+if(v.paused||v.ended||v.seeking||v.readyState<3||!v.videoWidth||!(c>0)||!v.offsetWidth){v.__kf=null;return}
+if(!o||o.c!==c||t<o.t){v.__kf={c:c,t:t,m:(v.__kfm=(v.__kfm||0)+(o&&o.c!==c?1:0))};return}
+if(t-o.t<4||v.__kfm<2||(v.__kfx||0)>=4)return;
+v.__kfx=(v.__kfx||0)+1;v.__kf=null;
+if(v.__kfx%2===0){var d=v.style.display;v.style.display='none';void v.offsetHeight;v.style.display=d}
+try{v.currentTime=Math.max(0,o.t)}catch(e){}
+})},1000)})();
+"""
+
         /** когда процесс страницы закрылся в прошлый раз */
         private var goneAt = -60_000L
 

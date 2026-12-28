@@ -31,6 +31,8 @@ object Downloads {
         @Volatile var total = -1L
         @Volatile var seg = 0
         @Volatile var segs = 0
+        /** длительность по плейлисту HLS, мс */
+        @Volatile var durMs = 0L
         @Volatile var uri = ""
         @Volatile var file = ""
         @Volatile var error = ""
@@ -97,7 +99,7 @@ object Downloads {
                 items += Item(o.getString("id"), o.getString("url"), o.getString("name"), o.optString("ref"), o.optString("ua"), o.optInt("yt")).apply {
                     // Kino закрылся посреди загрузки — она снова в очереди и продолжится, когда Kino откроют
                     state = runCatching { St.valueOf(o.getString("st")) }.getOrDefault(St.PAUSED).let { if (it == St.RUNNING) St.QUEUED else it }
-                    got = o.optLong("got"); total = o.optLong("total", -1); seg = o.optInt("seg"); segs = o.optInt("segs")
+                    got = o.optLong("got"); total = o.optLong("total", -1); seg = o.optInt("seg"); segs = o.optInt("segs"); durMs = o.optLong("dur")
                     uri = o.optString("uri"); file = o.optString("file"); error = o.optString("err"); time = o.optLong("t")
                 }
             }
@@ -141,7 +143,7 @@ object Downloads {
             items.forEach { i ->
                 synchronized(i) {
                     a.put(JSONObject().put("id", i.id).put("url", i.url).put("name", i.name).put("ref", i.referer).put("ua", i.ua).put("yt", i.ytHeight)
-                        .put("st", i.state.name).put("got", i.got).put("total", i.total).put("seg", i.seg).put("segs", i.segs)
+                        .put("st", i.state.name).put("got", i.got).put("total", i.total).put("seg", i.seg).put("segs", i.segs).put("dur", i.durMs)
                         .put("uri", i.uri).put("file", i.file).put("err", i.error).put("t", i.time))
                 }
             }
@@ -216,8 +218,19 @@ object Downloads {
     }
 
     fun wipeFile(i: Item) {
-        if (i.uri.isEmpty()) return
-        val u = Uri.parse(i.uri)
+        wipeUri(i.uri)
+    }
+
+    /** Загрузка теперь — другой файл (.ts → .mp4); прежний удаляем, когда список уже записан на диск. */
+    fun swap(i: Item, uri: String, file: String, size: Long) {
+        val old = i.uri
+        synchronized(i) { i.uri = uri; i.file = file; i.got = size }
+        save(); io.execute { wipeUri(old) }
+    }
+
+    fun wipeUri(uri: String) {
+        if (uri.isEmpty()) return
+        val u = Uri.parse(uri)
         runCatching { if (u.scheme == "file") File(u.path!!).delete() else app.contentResolver.delete(u, null, null) }
     }
 }
