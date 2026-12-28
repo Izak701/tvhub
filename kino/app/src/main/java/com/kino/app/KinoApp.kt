@@ -57,7 +57,7 @@ class KinoApp : Application() {
     @Volatile private var resumeAfterCrash = false
 
     private fun offerResume(a: android.app.Activity) {
-        if (!resumeAfterCrash || a.isFinishing || a.isDestroyed) return
+        if (!resumeAfterCrash || SafeMode.on || a.isFinishing || a.isDestroyed) return
         val r = Repo.recent.maxByOrNull { it.time } ?: return
         val p = Repo.savedPosition(r.uri, r.name, r.page)?.takeIf { !it.watched && it.position > 5000 } ?: return
         resumeAfterCrash = false
@@ -71,6 +71,7 @@ class KinoApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        SafeMode.init(this)
         com.kino.app.CrashLog.install(this)
         com.kino.app.CrashLog.onFreeze = { com.kino.app.DevErrors.external("Зависание", it) }
         // режим разработчика: вылет прошлого запуска — во всплывашку и в список (там же «В gist»)
@@ -91,7 +92,7 @@ class KinoApp : Application() {
         com.kino.app.data.AdBlock.init(this)
         // первый браузер в Kino открывался на полсекунды дольше: движок WebView подгружаем заранее, когда приложение простаивает
         // слабое устройство (проектор, 1 ГБ): движок WebView заранее не грузим — это 60–100 МБ, их отняли бы у плеера
-        if (com.kino.app.data.DeviceTier.strong(this)) android.os.Looper.myQueue().addIdleHandler {
+        if (!SafeMode.on && com.kino.app.data.DeviceTier.strong(this)) android.os.Looper.myQueue().addIdleHandler {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 runCatching { android.webkit.WebView(this).destroy() }
             }, 3000)
@@ -129,7 +130,7 @@ class KinoApp : Application() {
         }, 15_000)
         // авто-копия в «Загрузки/Kino» раз в сутки (после загрузки данных, не мешая запуску)
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            Thread { runCatching { com.kino.app.data.Backup.autoIfDue(this) } }.apply { priority = Thread.MIN_PRIORITY }.start()
+            if (!SafeMode.on) Thread { runCatching { com.kino.app.data.Backup.autoIfDue(this) } }.apply { priority = Thread.MIN_PRIORITY }.start()
         }, 20_000)
         com.kino.app.ui.MiniPlayer.init(this)
         com.kino.app.data.AutoUpdate.init(this)   // автообновление по расписанию (если включено)
@@ -140,7 +141,7 @@ class KinoApp : Application() {
         com.kino.app.player.YtAccount.init(this)
         com.kino.app.data.NewEpisodes.schedule(this)
         com.kino.app.data.Background.listenClose(this)
-        com.kino.app.data.Background.start(this) // на ТВ — ждать видео с телефона
+        if (!SafeMode.on) com.kino.app.data.Background.start(this) // на ТВ — ждать видео с телефона
     }
 
     /**

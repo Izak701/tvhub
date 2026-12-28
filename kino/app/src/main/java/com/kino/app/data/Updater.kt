@@ -33,12 +33,18 @@ object Updater {
     const val DEFAULT_REPO = "Izak701/tvhub"
     val DEFAULT_MANIFEST = "https://raw.githubusercontent.com/$DEFAULT_REPO/main/updates.json"
 
+    val BETA_MANIFEST = "https://raw.githubusercontent.com/$DEFAULT_REPO/main/updates-beta.json"
+
+    /** Канал этого устройства (не переносится синхронизацией): бета получает сборку сразу, остальные — после «Выпустить для всех». */
+    fun beta(ctx: Context) = ctx.getSharedPreferences("channel", Context.MODE_PRIVATE).getBoolean("beta", false)
+    fun setBeta(ctx: Context, on: Boolean) = ctx.getSharedPreferences("channel", Context.MODE_PRIVATE).edit().putBoolean("beta", on).apply()
+
     data class Release(val code: Long, val name: String, val apk: String, val changes: String, val sha256: String = "")
 
     private val main = Handler(Looper.getMainLooper())
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    fun manifestUrl(ctx: Context) = prefs(ctx).getString("upd_url", "")!!.trim().ifEmpty { DEFAULT_MANIFEST }
+    fun manifestUrl(ctx: Context) = prefs(ctx).getString("upd_url", "")!!.trim().ifEmpty { if (beta(ctx)) BETA_MANIFEST else DEFAULT_MANIFEST }
     fun repo(ctx: Context) = prefs(ctx).getString("upd_repo", "")!!.trim().ifEmpty { DEFAULT_REPO }
     fun auto(ctx: Context) = prefs(ctx).getBoolean("upd_auto", true)
     fun lastCheck(ctx: Context) = prefs(ctx).getLong("upd_at", 0)
@@ -95,7 +101,7 @@ object Updater {
         val arr = JSONArray(get("https://api.github.com/repos/${repo(ctx)}/releases?per_page=20"))
         for (i in 0 until arr.length()) {
             val r = arr.getJSONObject(i)
-            if (r.optBoolean("draft")) continue
+            if (r.optBoolean("draft") || r.optBoolean("prerelease") && !beta(ctx)) continue
             val assets = r.optJSONArray("assets") ?: continue
             for (j in 0 until assets.length()) {
                 val a = assets.getJSONObject(j)

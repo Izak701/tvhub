@@ -256,6 +256,10 @@ class MainActivity : Activity(), TransferUi {
             LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
         root.addView(button(L.f("Проверить обновления (версия {})", ver)) { Updater.run(this, false) },
             LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
+        val betaText = { L.t("Бета-версии: ") + (if (Updater.beta(this)) L.t("вкл.") else L.t("выкл.")) }
+        var betaBtn: TextView? = null
+        betaBtn = button(betaText()) { Updater.setBeta(this, !Updater.beta(this)); betaBtn?.text = betaText() }
+        root.addView(betaBtn, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
         root.addView(button(L.t("Сообщить об ошибке")) { CrashLog.report(this) },
             LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10f) })
         root.addView(label(L.t("Автор и другие приложения: github.com/Izak701/tvhub"), 14f, Color.parseColor("#99FFFFFF"), false).also { v ->

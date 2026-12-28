@@ -112,7 +112,7 @@ object CloudLite {
     // ---------- данные ----------
 
     /** Временное и привязанное к устройству — не переносим. */
-    private val skip = setOf("partials", "transfers", "autosync")
+    private val skip = setOf("partials", "transfers", "autosync", "channel", "safe_mode")
 
     private fun prefsDir(ctx: Context) = File(ctx.applicationInfo.dataDir, "shared_prefs")
     private fun prefFiles(ctx: Context) = prefsDir(ctx).listFiles { f -> f.name.endsWith(".xml") && !f.name.startsWith("cloudlite") && !f.name.contains("WebView") && f.name.removeSuffix(".xml") !in skip }?.toList().orEmpty()

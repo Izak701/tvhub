@@ -28,7 +28,7 @@ object Health {
     fun weak(c: Context) = totalRamMb(c) in 1..1600
 
     /** По умолчанию включён на приставках, где памяти до ~1,5 ГБ. */
-    fun lite(p: SharedPreferences, c: Context) = p.getBoolean("lite", weak(c))
+    fun lite(p: SharedPreferences, c: Context) = SafeMode.on || p.getBoolean("lite", weak(c))
 
     fun apply(p: SharedPreferences, c: Context) {
         val on = lite(p, c)
@@ -79,6 +79,8 @@ object Health {
             if (svc) L.t("включена: «Домой», кнопки пульта, заставка, видео с телефона") else L.t("ВЫКЛЮЧЕНА — не работают «Домой», кнопки пульта, заставка и видео с телефона. Нажмите, чтобы включить"),
             danger = !svc)) { openA11y() }
         add(MenuEntry(ok(isDefault) + L.t("Главный экран"), if (isDefault) L.t("этот лаунчер") else L.t("другой — нажмите, чтобы сделать главным"), danger = !isDefault)) { makeDefault() }
+
+        if (SafeMode.on) add(MenuEntry("⚠ " + L.t("Безопасный режим"), L.t("после ошибок выключены видеофон, спектрометр и автозапуск. Нажмите, чтобы вернуть обычный"), danger = true)) { SafeMode.leave(a) }
 
         add(MenuEntry(L.t("Приложения"), header = true))
         add(MenuEntry(ok(kino != null) + "Kino", kino?.let { L.f("версия {} · «Работать в фоне» — в Kino: Ещё → Обмен", it) } ?: L.t("не установлено — нажмите, чтобы установить"))) {

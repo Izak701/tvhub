@@ -33,7 +33,7 @@ object YtContinue {
 
     /** Обновить в фоне (не чаще раза в минуту, если не force); onDone — на главном потоке, если что-то изменилось. */
     fun load(ctx: Context, force: Boolean = false, onDone: () -> Unit) {
-        if (loading || (!force && System.currentTimeMillis() - loadedAt < 60_000)) return
+        if (com.kino.app.SafeMode.on || loading || (!force && System.currentTimeMillis() - loadedAt < 60_000)) return
         loading = true
         val app = ctx.applicationContext
         Thread {

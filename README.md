@@ -21,10 +21,10 @@
 
 | | Приложение | Версия | Для чего | Скачать |
 |:-:|---|:-:|---|:-:|
-| <img src="docs/img/launcher.png" width="56"> | **Лаунчер**<br><sub>`com.example.tvlauncher`</sub> | 14.44 | Главный экран в стиле Android TV: строки приложений, обои, IPTV, заставки, кнопки пульта под себя, голосовой поиск, детский замок | [Launcher.apk](https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk) |
-| <img src="docs/img/kino.png" width="56"> | **Kino**<br><sub>`com.kino.app`</sub> | 4.88 | Плеер почти любых форматов и каталог фильмов для телефона и ТВ: свой YouTube без рекламы, браузер без рекламы, серии, субтитры, озвучка, загрузки, синхронизация | [Kino.apk](https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk)<br><sub>[телефон](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm64.apk) · [ТВ‑приставка](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm32.apk)</sub> |
-| <img src="docs/img/pult.png" width="56"> | **Пульт**<br><sub>`com.example.pult`</sub> | 3.32 | Телефон как пульт: трекпад, клавиатура, голосовые команды, «открыть скопированное» на ТВ, показ экрана в обе стороны, управление компьютером | [Pult.apk](https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk) |
-| <img src="docs/img/peredacha.png" width="56"> | **Передача**<br><sub>`com.example.peredacha`</sub> | 3.13 | Файлы, текст и ссылки между устройствами по Wi‑Fi и Bluetooth, даже без роутера; докачка после обрыва | [Peredacha.apk](https://github.com/Izak701/tvhub/releases/latest/download/Peredacha.apk) |
+| <img src="docs/img/launcher.png" width="56"> | **Лаунчер**<br><sub>`com.example.tvlauncher`</sub> | 14.45 | Главный экран в стиле Android TV: строки приложений, обои, IPTV, заставки, кнопки пульта под себя, голосовой поиск, детский замок | [Launcher.apk](https://github.com/Izak701/tvhub/releases/latest/download/Launcher.apk) |
+| <img src="docs/img/kino.png" width="56"> | **Kino**<br><sub>`com.kino.app`</sub> | 4.89 | Плеер почти любых форматов и каталог фильмов для телефона и ТВ: свой YouTube без рекламы, браузер без рекламы, серии, субтитры, озвучка, загрузки, синхронизация | [Kino.apk](https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk)<br><sub>[телефон](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm64.apk) · [ТВ‑приставка](https://github.com/Izak701/tvhub/releases/latest/download/Kino-arm32.apk)</sub> |
+| <img src="docs/img/pult.png" width="56"> | **Пульт**<br><sub>`com.example.pult`</sub> | 3.33 | Телефон как пульт: трекпад, клавиатура, голосовые команды, «открыть скопированное» на ТВ, показ экрана в обе стороны, управление компьютером | [Pult.apk](https://github.com/Izak701/tvhub/releases/latest/download/Pult.apk) |
+| <img src="docs/img/peredacha.png" width="56"> | **Передача**<br><sub>`com.example.peredacha`</sub> | 3.14 | Файлы, текст и ссылки между устройствами по Wi‑Fi и Bluetooth, даже без роутера; докачка после обрыва | [Peredacha.apk](https://github.com/Izak701/tvhub/releases/latest/download/Peredacha.apk) |
 
 ## Скриншоты
 
@@ -219,11 +219,21 @@ python3 pult_pc.py
 
 ```json
 {"apps":[
- {"pkg":"com.kino.app","code":191,"name":"4.88","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","sha256":"…","notes":"Что нового"}
+ {"pkg":"com.kino.app","code":192,"name":"4.89","url":"https://github.com/Izak701/tvhub/releases/latest/download/Kino.apk","sha256":"…","notes":"Что нового"}
 ]}
 ```
 
 Выпуск делает GitHub Actions (см. «Сборка»): он сам пишет `updates.json` с контрольными суммами. Тексты «Что нового» — в `release-notes.json`. У Kino в релизе три файла: `Kino-arm64.apk` (телефоны), `Kino-arm32.apk` (большинство ТВ-приставок) и общий `Kino.apk`; приложения сами берут нужный.
+
+### Бета, выпуск для всех и откат
+
+| Что | Как |
+|---|---|
+| Получать новое первым | Настройки приложения → «Бета-версии». Включается на каждом устройстве отдельно |
+| Отдать бету всем | [«Выпустить для всех»](https://github.com/Izak701/tvhub/actions/workflows/promote.yml) → Run workflow. Уходит тот же APK, что был в бете |
+| Вернуть прошлую версию | [«Откат»](https://github.com/Izak701/tvhub/actions/workflows/rollback.yml) → приложение и тег хорошего релиза → Run workflow |
+
+Слияние в `main` выпускает только бету (`updates-beta.json`), обычные устройства читают `updates.json`. **Безопасный режим:** если Kino или Лаунчер закрылись с ошибкой 3 раза за 10 минут, они запускаются без тяжёлых функций.
 
 ## Сборка
 

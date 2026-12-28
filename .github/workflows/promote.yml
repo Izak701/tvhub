@@ -1,0 +1,37 @@
+# «Выпустить для всех»: последняя бета становится обычной версией — её увидят все устройства.
+# Actions → «Выпустить для всех» → Run workflow. Ничего не пересобирается: уходит тот же файл, который проверили в бете.
+name: Выпустить для всех
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build-refs/heads/main
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: main }
+      - name: Бета → всем
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          [ -f updates-beta.json ] || { echo "::error::Беты ещё не было"; exit 1; }
+          if cmp -s updates-beta.json updates.json; then echo "::notice::Эта версия уже у всех"; exit 0; fi
+          # последняя бета; если какое-то приложение в ней откатывали, его правильный APK лежит в другом релизе — кладём сюда же
+          python3 - > /tmp/plan <<'PY'
+          import json, re
+          files = [(u.split("/")[-2], u) for a in json.load(open("updates-beta.json"))["apps"] for u in [a["url"], *(v["url"] for v in a.get("abi", {}).values())]]
+          tags = [t for t, _ in files]
+          tag = max(set(tags), key=lambda t: (not re.search(r"-r\d+$", t), tags.count(t)))
+          print(tag); [print(u) for t, u in files if t != tag]
+          PY
+          tag=$(head -1 /tmp/plan)
+          tail -n +2 /tmp/plan | while read -r u; do f="/tmp/$(basename "$u")"; curl -fsSL -o "$f" "$u"; gh release upload "$tag" "$f" --clobber; done
+          gh release edit "$tag" --prerelease=false --latest --title "$tag"
+          cp updates-beta.json updates.json
+          bash tools/push-updates.sh "$tag — для всех"
+          python3 -c "
+          import json
+          for a in json.load(open('updates.json'))['apps']: print('-', a['pkg'], a['name'])" >> $GITHUB_STEP_SUMMARY

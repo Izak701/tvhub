@@ -169,6 +169,10 @@ class SettingsActivity : Activity() {
         }, 8f)
         Ui.section(r, L.t("ОБНОВЛЕНИЯ"))
         Ui.add(r, Ui.row(this, L.t("Обновить приложения"), L.t("проверить"), L.t("Лаунчер, Пульт и Передача обновляются по интернету из файла обновлений.")) { Updater.run(this, true) }, 8f)
+        Ui.add(r, Ui.row(this, L.t("Бета-версии"), if (Updater.beta(this)) L.t("вкл.") else L.t("выкл."), L.t("Новое раньше всех, но возможны ошибки. Только на этом устройстве.")) {
+            Updater.setBeta(this, !Updater.beta(this))
+            recreate()
+        }, 8f)
         Ui.add(r, Ui.row(this, L.t("Адрес файла обновлений"), L.t("изменить"), Updater.url(this)) { Updater.setUrl(this) }, 8f)
         Ui.section(r, L.t("ОШИБКИ"))
         Ui.add(r, Ui.row(this, L.t("Ошибки и журнал"), L.t("открыть"), L.t("Здесь собрано всё, почему что-то не работает: состояние служб, сообщения и аварии. Можно скопировать и отправить разработчику или проверить нейросетью.")) {

@@ -304,10 +304,12 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SafeMode.init(this)
         KinoRelay.wakeKino(this) // Kino в фоне ждёт видео с телефона
         CrashLog.install(this)
         setContentView(R.layout.activity_main)
         CrashLog.offer(this)
+        SafeMode.offer(this) { Updater.run(this, false) }
         WhatsNew.check(this)
         window.decorView.postDelayed({ if (!isFinishing) Updater.familyOnce(this) }, 4000)
 
@@ -1257,6 +1259,13 @@ class MainActivity : Activity() {
             } else Toast.makeText(this, if (on) L.t("Автообновление включено") else L.t("Автообновление выключено"), Toast.LENGTH_SHORT).show()
             if (on) Updater.silent(this, true)
         }
+        add(L.t("Бета-версии") + ": " + (if (Updater.beta(this)) L.t("вкл.") else L.t("выкл.")),
+            L.t("новое раньше всех, но возможны ошибки. Только на этом устройстве")) {
+            val on = !Updater.beta(this)
+            Updater.setBeta(this, on)
+            Toast.makeText(this, if (on) L.t("Бета-версии включены") else L.t("Бета-версии выключены: следующая версия придёт вместе со всеми"), Toast.LENGTH_LONG).show()
+            if (on) Updater.run(this, true)
+        }
         add(L.t("Адрес файла обновлений"), Updater.url(this)) { Updater.setUrl(this) }
         add(L.t("Приложения автора"), L.t("установить Kino, Пульт, Передачу")) { Updater.family(this) }
         add(L.t("Облачная синхронизация"), if (CloudLite.connected(this)) L.t("подключена · общий аккаунт") else L.t("перенос настроек через общий аккаунт Kino")) { CloudLite.menu(this) }
@@ -1417,7 +1426,7 @@ class MainActivity : Activity() {
         try {
             val layers = ArrayList<Drawable>()
             val bg = prefs.getString("bg", "preset:0") ?: "preset:0"
-            if (bg == "video" && VideoBg.file(this).exists()) {
+            if (bg == "video" && !SafeMode.on && VideoBg.file(this).exists()) {
                 videoBg?.attach(prefs.getInt("bright", 100).coerceIn(10, 100))
                 return
             }
@@ -1851,7 +1860,7 @@ class MainActivity : Activity() {
         if (!resumed || saverShown) return
         UiDialogs.dismissCurrent()
         // «Спектр» поверх экрана (кроме таймера сна — там гасим экран)
-        if (!sleep && SpectrumSaver.active(this) && SpectrumSaver.launch(this)) return
+        if (!sleep && !SafeMode.on && SpectrumSaver.active(this) && SpectrumSaver.launch(this)) return
         if (!sleep && ClockSaver.active(this) && ClockSaver.launch(this)) return
         if (prefs.getInt("saver_mode", 0) == 1 && isAdminActive()) {
             try {
@@ -1903,7 +1912,7 @@ class MainActivity : Activity() {
 
     // ---------- Спектрометр ----------
 
-    private fun eqEnabled() = prefs.getBoolean("eq_on", false)
+    private fun eqEnabled() = !SafeMode.on && prefs.getBoolean("eq_on", false)
 
     private fun eqEffect() = prefs.getInt("eq_effect", 0).coerceIn(0, effectNames.size - 1)
 
@@ -2387,7 +2396,7 @@ class MainActivity : Activity() {
     /** Лаунчер сам стартует при включении устройства, поэтому открываем выбранное приложение из него. */
     /** Режим телевизора: при каждом новом запуске лаунчера сразу открываем IPTV. */
     private fun checkIptvAutostart() {
-        if (!prefs.getBoolean("iptv_autostart", false)) return
+        if (SafeMode.on || !prefs.getBoolean("iptv_autostart", false)) return
         if (!(prefs.getString("auto_pkg", "") ?: "").isEmpty()) return
         if (iptvOpen) return
         openIptv()
@@ -2395,7 +2404,7 @@ class MainActivity : Activity() {
 
     private fun checkAutostart() {
         val pkg = prefs.getString("auto_pkg", "") ?: ""
-        if (pkg.isEmpty()) return
+        if (pkg.isEmpty() || SafeMode.on) return
         if (fullApps.isEmpty()) {
             if (autoTries++ < 5) handler.postDelayed({ checkAutostart() }, 2000)
             return

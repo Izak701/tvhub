@@ -54,6 +54,7 @@ class TvMainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.kino.app.CrashLog.offer(this)
+        com.kino.app.SafeMode.offer(this) { com.kino.app.data.Updater.check(this, manual = true) }
         if (savedInstanceState == null && com.kino.app.ui.UiMode.get(this) != "phone") com.kino.app.WhatsNew.check(this)
         if (com.kino.app.ui.UiMode.get(this) != "phone") com.kino.app.ui.Splash.maybeShow(this, savedInstanceState)
         // выбран режим телефона — открываем телефонный интерфейс

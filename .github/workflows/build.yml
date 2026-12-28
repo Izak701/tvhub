@@ -2,7 +2,8 @@
 #
 # При каждой загрузке кода в main — проверочная сборка всех 4 приложений (ошибки видны во вкладке Actions).
 # Выпуск: сам после каждого слияния в main; вручную — Actions → «Build & release» → Run workflow → галочка «release».
-#   Собирает APK, подписывает ключом из Secrets, создаёт релиз (Launcher.apk, Kino.apk, Pult.apk, Peredacha.apk) и обновляет updates.json: версии и контрольные суммы sha256 — приложения увидят обновление сами.
+#   Собирает APK, подписывает ключом из Secrets, создаёт релиз (Launcher.apk, Kino.apk, Pult.apk, Peredacha.apk) и обновляет updates-beta.json: версии и контрольные суммы sha256.
+#   Бета приходит только на устройства с включёнными «Бета-версиями». Всем её отдаёт promote.yml, вернуть старую — rollback.yml.
 #
 # Секреты (Settings → Secrets and variables → Actions → New repository secret):
 #   KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD — ключ, которым подписаны установленные приложения.
@@ -13,11 +14,15 @@ name: Build & release
 on:
   push:
     branches: [main]
-    paths-ignore: ["README.md", "updates.json", "docs/**"]
+    paths-ignore: ["README.md", "updates.json", "updates-beta.json", "docs/**"]
   workflow_dispatch:
     inputs:
       release:
         description: "Выпустить (релиз + updates.json)"
+        type: boolean
+        default: false
+      stable:
+        description: "Сразу всем, минуя бету"
         type: boolean
         default: false
       notes:
@@ -29,7 +34,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}   # promote.yml и rollback.yml — в той же очереди: все пишут updates.json
   cancel-in-progress: false
 
 jobs:
@@ -134,56 +139,35 @@ jobs:
       - uses: actions/download-artifact@v5
         with: { path: art, merge-multiple: true }
 
+      # Обычный выпуск идёт в бета-канал (updates-beta.json). Всем (updates.json) — кнопкой «Выпустить для всех».
+      # Сразу всем: галочка «stable» или самый первый выпуск, пока бета-канала ещё нет.
       - name: updates.json
         id: u
-        env: { NOTES: "${{ inputs.notes }}" }
+        env: { NOTES: "${{ inputs.notes }}", STABLE: "${{ inputs.stable }}" }
         run: |
-          TAG="v$(date +%Y.%m.%d)-${{ github.run_number }}"; export TAG
-          python3 - <<'PY'
-          import json, hashlib, os, glob, sys
-          pkgs = {"Launcher.apk": "com.example.tvlauncher", "Kino.apk": "com.kino.app", "Pult.apk": "com.example.pult",
-                  "Peredacha.apk": "com.example.peredacha"}
-          old = {a["pkg"]: a for a in json.load(open("updates.json"))["apps"]} if os.path.exists("updates.json") else {}
-          apps, bad = [], []
-          for meta in sorted(glob.glob("art/*.apk.json")):
-              m = json.load(open(meta)); apk = m["apk"]
-              if not m.get("signed"): bad.append(apk); continue
-              sha = lambda f: hashlib.sha256(open("art/" + f, "rb").read()).hexdigest()
-              # ссылка на ЭТОТ релиз, а не «latest»: если два выпуска идут подряд, «latest» мог указывать на файл
-              # другой сборки, контрольная сумма не совпадала — и приложение писало «файл битый»
-              dl = "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/download/" + os.environ["TAG"] + "/"
-              p = pkgs[apk]; prev = old.get(p, {})
-              # что нового: release-notes.json (по приложениям) → поле «Что нового» при запуске → прежний текст
-              rn = json.load(open("release-notes.json", encoding="utf-8")) if os.path.exists("release-notes.json") else {}
-              fresh = m["code"] > prev.get("code", 0)
-              notes = (rn.get(p) or os.environ["NOTES"]) if fresh and (rn.get(p) or os.environ["NOTES"]) else prev.get("notes", "")
-              e = {"pkg": p, "code": m["code"], "name": m["name"], "url": dl + apk, "sha256": sha(apk), "notes": notes}
-              if m.get("abi"):
-                  e["abi"] = {a: {"url": dl + f, "sha256": sha(f)} for a, f in m["abi"].items()}
-              apps.append(e)
-          missing = [k for k in pkgs if not os.path.exists("art/" + k)]
-          if missing:
-              print("::error::Не собраны: " + ", ".join(missing) + " — в новом релизе должны быть все 4 APK (ссылки latest/download)"); sys.exit(1)
-          if bad:
-              print("::error::Нет ключа подписи для: " + ", ".join(bad) + " — выпуск отменён (иначе обновление не встанет поверх)"); sys.exit(1)
-          open("updates.json", "w", encoding="utf-8").write('{"apps":[\n' + ",\n".join(" " + json.dumps(a, ensure_ascii=False, separators=(",", ":")) for a in apps) + "\n]}\n")
-          print("\n".join(f'{a["pkg"]} {a["name"]} ({a["code"]})' for a in apps))
-          PY
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          tag="v$(date +%Y.%m.%d)-${{ github.run_number }}"
+          if [ "$STABLE" = true ] || [ ! -f updates-beta.json ]; then stable=1; out="--out updates-beta.json --out updates.json"; else stable=0; out="--out updates-beta.json"; fi
+          base=updates-beta.json; [ -f "$base" ] || base=updates.json
+          python3 tools/publish.py --art art --tag "$tag" --base "$base" $out
+          echo "tag=$tag" >> $GITHUB_OUTPUT
+          [ $stable = 1 ] && echo "pre=false" >> $GITHUB_OUTPUT || echo "pre=true" >> $GITHUB_OUTPUT
 
       - name: Релиз
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.u.outputs.tag }}
-          name: ${{ steps.u.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.u.outputs.tag }}${{ steps.u.outputs.pre == 'true' && ' (бета)' || '' }}
           body: ${{ inputs.notes }}
-          make_latest: true
+          prerelease: ${{ steps.u.outputs.pre }}
+          make_latest: ${{ steps.u.outputs.pre == 'false' }}
           files: art/*.apk
 
       - name: Записать updates.json
+        run: bash tools/push-updates.sh "${{ steps.u.outputs.tag }}"
+
+      - name: Что дальше
+        if: steps.u.outputs.pre == 'true'
         run: |
-          git config user.name "tvhub-bot"; git config user.email "tvhub-bot@users.noreply.github.com"
-          git add updates.json
-          git commit -m "updates.json: ${{ steps.u.outputs.tag }}" || echo "без изменений"
-          # два выпуска подряд: подтянуть чужой коммит и положить свой поверх (наш updates.json — от этого релиза)
-          git push || { git pull --rebase -X theirs origin main && git push; }
+          echo "### Выпущено в бета-канал: ${{ steps.u.outputs.tag }}" >> $GITHUB_STEP_SUMMARY
+          echo "Проверьте на своём телефоне, потом [«Выпустить для всех»](https://github.com/$GITHUB_REPOSITORY/actions/workflows/promote.yml)." >> $GITHUB_STEP_SUMMARY
