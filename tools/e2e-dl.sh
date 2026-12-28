@@ -48,10 +48,12 @@ ok $([ $(ls /tmp/kinodl | grep -vc json.gz) = 4 ] && echo 1 || echo 0) "в па�
 for p in "Большой первый:big1" "Большой второй:big2"; do cmp "/tmp/kinodl/${p%%:*}.mp4" /tmp/mockv/${p##*:}.mp4 && r=1 || r=0; ok $r "файл «${p%%:*}» целый"; done
 for i in $(seq 20); do cat /tmp/mockv/seg.ts; done > /tmp/hls.ts; cmp "/tmp/kinodl/Поток HLS.ts" /tmp/hls.ts && r=1 || r=0; ok $r "поток HLS со сбросом времени остался целым .ts"
 M="/tmp/kinodl/Поток в MP4.mp4"; cat $(ls -v /tmp/mockv/hlsc/*.ts) > /tmp/hlsc.ts
-vmd() { ffmpeg -v error -i "$1" -map 0:v -fps_mode passthrough -f md5 - 2>&1; };
+# каждый кадр: картинка (md5) и время от начала; Android не отдаёт самый последний кадр .ts — допускаем пропажу одного
+vf() { paste -d' ' <(ffmpeg -v error -i "$1" -map 0:v -fps_mode passthrough -f framemd5 - | grep -v '^#' | awk '{print $NF}') <(ffprobe -v error -select_streams v -show_entries frame=pts_time -of csv=p=0 "$1" | tr -d ',' | awk 'NF{if(!n++)s=$1; printf "%.2f\n",$1-s}'); }
+vf "$M" > /tmp/vm.txt; vf /tmp/hlsc.ts > /tmp/vt.txt; VD=$(diff /tmp/vt.txt /tmp/vm.txt | grep -c '^<'); VA=$(diff /tmp/vt.txt /tmp/vm.txt | grep -c '^>')
 ffprobe -v error -show_entries format=format_name,duration:stream=codec_name,nb_frames,start_time "$M"
 ok $(ffprobe -v error -show_entries format=format_name -of csv=p=0 "$M" | grep -q mp4 && echo 1 || echo 0) "поток HLS стал настоящим MP4"
-ok $([ -s "$M" ] && [ "$(vmd "$M")" = "$(vmd /tmp/hlsc.ts)" ] && echo 1 || echo 0) "MP4: кадры те же до последнего"
+ok $([ "$(wc -l < /tmp/vm.txt)" -gt 900 ] && [ "$VD" -le 1 ] && [ "$VA" = 0 ] && echo 1 || echo 0) "MP4: кадры и их время те же ($(wc -l < /tmp/vm.txt) из $(wc -l < /tmp/vt.txt), нет $VD, чужих $VA)"
 E1=$(ffmpeg -v error -i "$M" -f null - 2>&1 | head -5); ok $([ -s "$M" ] && [ -z "$E1" ] && echo 1 || echo 0) "MP4: читается без ошибок ($E1)"
 AD=$(ffprobe -v error -select_streams a -show_entries stream=duration,start_time -of csv=p=0 "$M"); ok $(echo "$AD" | awk -F, '{print ($2>39 && $2<41 && $1<0.2)?1:0}') "MP4: звук целиком и вовремя ($AD)"
 ok $(grep -q "CUT /slow/big1" $OUT/mock.log && grep -qE "SLOW /slow/big1.mp4 from=[1-9]" $OUT/mock.log && echo 1 || echo 0) "после обрыва продолжено с места"
