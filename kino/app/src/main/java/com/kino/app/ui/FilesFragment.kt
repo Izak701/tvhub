@@ -30,6 +30,7 @@ import java.io.File
 
 private const val SITE = "site:"
 private const val ADD_SITE = "add-site"
+private const val NO_DRIVE = "no-drive"
 
 class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
     private var dir: File? = null // null — список хранилищ
@@ -58,18 +59,38 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
         view.findViewById<ImageButton>(R.id.openUrlBtn).setOnClickListener { openUrlDialog(requireContext()) }
         view.findViewById<MaterialButton>(R.id.permBtn).setOnClickListener { requestAccess() }
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
+        if (!isTv(requireContext())) (view as LinearLayout).addView(filesTabs(requireContext(), "files"), 1)
 
         val last = prefs().getString("lastDir", null)?.let { File(it) }
-        if (last != null && last.isDirectory) dir = last
+        // подключена флешка — сначала список хранилищ, чтобы её было видно
+        if (last != null && last.isDirectory && (drives().isEmpty() || drives().any { last.path.startsWith(it.first.path) })) dir = last
         refresh()
     }
+
+    /** Флешку вставили или вынули — список обновляется сам. */
+    private val mounts = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val d = dir
+            if (d != null && !d.isDirectory) go(null) else refresh()
+            if (i.action == Intent.ACTION_MEDIA_MOUNTED) { go(null); Toast.makeText(c, "Накопитель подключён", Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(requireContext(), mounts, android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_MOUNTED); addAction(Intent.ACTION_MEDIA_UNMOUNTED); addAction(Intent.ACTION_MEDIA_EJECT); addAction(Intent.ACTION_MEDIA_REMOVED); addDataScheme("file")
+        }, ContextCompat.RECEIVER_EXPORTED)
+    }
+
+    override fun onStop() { runCatching { requireContext().unregisterReceiver(mounts) }; super.onStop() }
 
     override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); updateBack() }
 
     private fun prefs() = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     private fun hasAccess(): Boolean =
-        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) true
         else ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     private fun requestAccess() {
@@ -77,15 +98,36 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
             val pkg = Uri.parse("package:" + requireContext().packageName)
             val ok = runCatching { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)) }.isSuccess ||
                 runCatching { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }.isSuccess
-            if (!ok) Toast.makeText(requireContext(), "Настройка недоступна — выбирайте файлы кнопкой 📄", Toast.LENGTH_LONG).show()
+            // на части ТВ и проекторов такого экрана нет — обычного разрешения хватает, чтобы видеть видео
+            if (!ok) if (Build.VERSION.SDK_INT <= 32) permLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                else Toast.makeText(requireContext(), "Настройка недоступна — выбирайте файлы кнопкой 📄", Toast.LENGTH_LONG).show()
         } else permLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
-    private fun roots(): List<File> {
-        val list = mutableListOf(Environment.getExternalStorageDirectory())
-        File("/storage").listFiles()?.filter { it.isDirectory && it.name != "emulated" && it.name != "self" && it.canRead() }?.let { list += it }
-        return list.distinctBy { it.absolutePath }
+    /**
+     * Флешки, USB-диски и карты памяти: папка и название. Список спрашиваем у системы:
+     * саму папку /storage Android 11+ приложениям не показывает, и накопители раньше не находились.
+     */
+    private fun drives(): List<Pair<File, String>> {
+        val c = context ?: return emptyList()
+        val out = LinkedHashMap<String, String>()
+        if (Build.VERSION.SDK_INT >= 24) runCatching {
+            (c.getSystemService(Context.STORAGE_SERVICE) as android.os.storage.StorageManager).storageVolumes.forEach { v ->
+                if (v.isPrimary || (v.state != Environment.MEDIA_MOUNTED && v.state != Environment.MEDIA_MOUNTED_READ_ONLY)) return@forEach
+                val p = (if (Build.VERSION.SDK_INT >= 30) v.directory?.path else null)
+                    ?: runCatching { v.javaClass.getMethod("getPath").invoke(v) as? String }.getOrNull() ?: v.uuid?.let { "/storage/$it" }
+                if (p != null) out[p] = v.getDescription(c) ?: "Накопитель"
+            }
+        }
+        // запасные пути: папки приложения на всех накопителях и прямой список (старые Android, приставки)
+        runCatching { c.getExternalFilesDirs(null).filterNotNull().map { it.path.substringBefore("/Android/data") }.forEach { p -> out.getOrPut(p) { "Накопитель " + File(p).name } } }
+        listOf("/storage", "/mnt/media_rw", "/mnt/usb").forEach { r -> File(r).listFiles()?.filter { it.isDirectory && it.canRead() }?.forEach { f -> out.getOrPut(f.path) { "Накопитель " + f.name } } }
+        val main = Environment.getExternalStorageDirectory().path
+        return out.filterKeys { it != main && !it.startsWith("/storage/emulated") && it != "/storage/self" }
+            .map { File(it.key) to it.value }.distinctBy { it.first.name }
     }
+
+    private fun roots(): List<File> = listOf(Environment.getExternalStorageDirectory()) + drives().map { it.first }
 
     private fun isRoot(f: File) = roots().any { it.absolutePath == f.absolutePath }
 
@@ -99,8 +141,11 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
         val rows: List<FileAdapter.Row>
         if (d == null) {
             header?.text = "Файлы"; path?.text = "Хранилища и сайты"
-            val storages = if (!access) emptyList() else roots().mapIndexed { i, f ->
-                FileAdapter.Row(f.absolutePath, if (i == 0) "Внутренняя память" else "Накопитель ${f.name}", f.absolutePath, true)
+            val storages = if (!access) emptyList() else {
+                val main = Environment.getExternalStorageDirectory()
+                val ext = drives().map { (f, n) -> FileAdapter.Row(f.absolutePath, n, "Флешка, USB-диск или карта памяти", true) }
+                listOf(FileAdapter.Row(main.absolutePath, "Внутренняя память", main.absolutePath, true)) +
+                    ext.ifEmpty { listOf(FileAdapter.Row(NO_DRIVE, "Внешний накопитель", "Подключите флешку или диск — появится здесь", true, icon = R.drawable.ic_layers)) }
             }
             val sites = Sites.all(requireContext()).map {
                 FileAdapter.Row(SITE + it.url, it.name, (if (it.web) "Сайт · " else "Папки · ") + it.url, true,
@@ -127,6 +172,13 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
 
     private fun open(r: FileAdapter.Row) {
         if (r.key == ADD_SITE) { siteDialog(null); return }
+        if (r.key == NO_DRIVE) {
+            refresh()
+            if (drives().isEmpty()) MaterialAlertDialogBuilder(requireContext()).setTitle("Накопитель не найден")
+                .setMessage("Вставьте флешку или USB-диск и подождите несколько секунд. Если не появился, проверьте формат: многие проекторы читают FAT32 и exFAT, но не NTFS.")
+                .setPositiveButton("Понятно", null).show()
+            return
+        }
         if (r.key.startsWith(SITE)) {
             val site = Sites.all(requireContext()).firstOrNull { it.url == r.key.removePrefix(SITE) } ?: return
             openSite(site, site.web)

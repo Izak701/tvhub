@@ -315,7 +315,7 @@ class PlaybackService : Service() {
     /** @param startAtMs позиция старта (−1 — сохранённая), keepQuality — не сбрасывать выбор качества */
     fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
         val it = current() ?: return
-        handler.removeCallbacks(reopen)
+        handler.removeCallbacks(reopen); parked = -1L
         ext?.pause()   // следующий ролик пробует наш плеер; плеер YouTube (если был) — на паузу
         val fresh = freshItem; freshItem = false
         var start = if (startAtMs >= 0) startAtMs else resumePos(it)
@@ -591,7 +591,24 @@ class PlaybackService : Service() {
 
     private fun lenNow(): Long = ext?.lenMs ?: durationMs
 
-    fun play() { focusForNow(); ext?.let { it.play(); updateSession(); return }; vlcDo { mp.play() }; updateSession() }
+    /**
+     * Место, где видео стояло на паузе, когда экран ушёл (заставка, сон, «Домой»). Декодер картинки и звук система к этому времени забрала,
+     * и обычное «играть» давало застывший кадр без звука — поэтому поток открываем заново с этого места. −1 — не нужно.
+     */
+    private var parked = -1L
+    fun park(paused: Boolean = !isPlayingNow()) {   // сразу после pause() VLC ещё говорит «играет» — тогда paused = true
+        if (ext != null || current() == null || !paused) return
+        val at = posNow(); if (at > 0 && durationMs > 0) { parked = at; com.kino.app.Trail.add("плеер", "экран ушёл на паузе, место ${fmtMs(at)}") }
+    }
+    val isParked: Boolean get() = parked >= 0
+    private fun unpark(): Boolean {
+        val at = parked; if (at < 0 || ext != null) return false
+        com.kino.app.Trail.add("плеер", "после заставки — открываю заново с ${fmtMs(at)}")
+        playCurrent(at, keepQuality = true)
+        return true
+    }
+
+    fun play() { if (unpark()) return; focusForNow(); ext?.let { it.play(); updateSession(); return }; vlcDo { mp.play() }; updateSession() }
     fun pause() { ext?.let { it.pause(); updateSession(); return }; vlcDo { mp.pause() }; savePos(); updateSession() }
 
     /** Сразу, а если VLC сейчас занят сменой потока — следом за ней в фоне (иначе экран ждал бы). */
@@ -643,6 +660,7 @@ class PlaybackService : Service() {
     fun seekTo(ms: Long) {
         ext?.let { e -> e.seekTo(ms.coerceIn(0, if (e.lenMs > 0) e.lenMs - 500 else Long.MAX_VALUE)); updateSession(); return }
         if (durationMs <= 0) return
+        if (parked >= 0) parked = ms.coerceIn(0, durationMs - 500)
         seekTarget = ms.coerceIn(0, durationMs - 500); seekAt = System.currentTimeMillis()
         loopFar = seekTarget; loopBacks = 0; loopLast = -1L   // перемотали сами — это не цикл
         val to = seekTarget; vlcDo { mp.setTime(to) }

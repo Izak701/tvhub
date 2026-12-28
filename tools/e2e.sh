@@ -134,6 +134,9 @@ adb shell input swipe 500 1400 500 300 150; shot 39d_shorts_next 8
 adb shell am force-stop $PKG
 adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; scr reset
 
+echo "== 5g. Загрузки, флешка, пауза и сон"
+bash tools/e2e-dl.sh
+
 echo "== 6. Обезьянка (случайные нажатия)"
 adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 200 -s 42 -v 1500 > $OUT/monkey.txt 2>&1
 shot 40_after_monkey 2

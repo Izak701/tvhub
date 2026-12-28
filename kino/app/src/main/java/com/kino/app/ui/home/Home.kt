@@ -108,7 +108,8 @@ object HomeData {
         val quick = mutableListOf<HomeItem>(
             HomeItem.Action("clip", "Открыть скопированное", R.drawable.ic_file_open, if (tv) "Скопируйте на телефоне → Пульт «📋»" else "Ссылка из буфера обмена"),
             HomeItem.Action("url", "Открыть ссылку", R.drawable.ic_link, "http, m3u8, rtsp, smb…"),
-            HomeItem.Action("files", "Файлы", R.drawable.ic_folder, "Видео на устройстве"),
+            HomeItem.Action("files", "Файлы", R.drawable.ic_folder, "Видео на устройстве и флешке"),
+            HomeItem.Action("downloads", "Загрузки", R.drawable.ic_download, "Очередь и скачанное"),
         )
         quick.add(0, HomeItem.Action("search", "Поиск", R.drawable.ic_search, "На ваших сайтах и в Яндексе"))
         quick += HomeItem.Action("add", "Добавить фильм", R.drawable.ic_movie, "В свой каталог")
@@ -502,7 +503,14 @@ class RowAdapter(
     private val onFocus: (HomeItem) -> Unit
 ) : RecyclerView.Adapter<CardHolder>() {
     var items: List<HomeItem> = emptyList()
-        set(v) { field = v; notifyDataSetChanged() }
+        set(v) {
+            field = v
+            // главную обновляют несколько раз подряд (история, новинки, аккаунты): ряд не изменился — карточки не перерисовываем
+            val s = v.map { listOf(when (it) { is HomeItem.TitleCard -> System.identityHashCode(it.t); is HomeItem.Video -> it.r.uri; else -> it }, HomeData.info(it), HomeData.progressOf(it)) }
+            if (s == shown) return
+            shown = s; notifyDataSetChanged()
+        }
+    private var shown: List<Any?> = emptyList()
 
     override fun getItemCount() = items.size
 
@@ -708,7 +716,20 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
         column.setPadding(0, 0, 0, ctx.px(if (tv) 40f else 24f))
     }
 
-    fun refresh() = setRows(HomeData.rows(context, tv))
+    private var refreshedAt = 0L
+    private val again = Runnable { refreshedAt = android.os.SystemClock.uptimeMillis(); setRows(HomeData.rows(context, tv))
+        // новинки загрузились и встали выше: пока ничего не нажимали — остаёмся наверху, а не там, куда уехал первый ряд
+        if (tv && !touched && hasFocus()) { focusFirst(); post { scrollTo(0, 0) } }
+    }
+    /** зритель уже нажимал кнопки на главной */
+    private var touched = false
+
+    /** Первое обновление — сразу, следующие за 400 мс — одним разом: на проекторе каждое стоит сотни миллисекунд. */
+    fun refresh() {
+        removeCallbacks(again)
+        val wait = refreshedAt + 400 - android.os.SystemClock.uptimeMillis()
+        if (wait <= 0 || rowViews.isEmpty()) again.run() else postDelayed(again, wait)
+    }
 
     fun setRows(rows: List<HomeRow>) {
         if (moving != null) return // не мешаем перестановке
@@ -747,6 +768,8 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
             clipToPadding = false; clipChildren = false
             overScrollMode = OVER_SCROLL_NEVER
             itemAnimator = null
+            // карточек в ряду видно больше пяти (сколько хранит список сам) — лишние создавались заново при каждом обновлении
+            recycledViewPool.setMaxRecycledViews(0, 16)
             isFocusable = false
             descendantFocusability = FOCUS_AFTER_DESCENDANTS
             adapter = RowAdapter(row.kind, tv,
@@ -871,6 +894,7 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
     }
 
     override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+        touched = true
         if (moving == null) return super.dispatchKeyEvent(e)
         val down = e.action == android.view.KeyEvent.ACTION_DOWN
         when (e.keyCode) {
@@ -893,7 +917,7 @@ class HomeView(ctx: Context, private val tv: Boolean, private val act: Activity)
 
     /** Отдать фокус первой карточке. */
     fun focusFirst() {
-        val rv = rowViews.values.firstOrNull()?.second ?: return
+        val rv = order().firstOrNull()?.let { rowViews[it] }?.second ?: return
         rv.postDelayed({ rv.getChildAt(0)?.requestFocus() }, 300)
     }
 }

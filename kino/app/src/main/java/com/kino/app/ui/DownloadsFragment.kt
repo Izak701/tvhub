@@ -1,0 +1,201 @@
+package com.kino.app.ui
+
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.kino.app.R
+import com.kino.app.player.Downloads
+import com.kino.app.player.Downloads.Item
+import com.kino.app.player.Downloads.St
+
+/** Вкладка «Загрузки»: что качается (проценты, время, скорость), очередь, прерванное и готовое. */
+class DownloadsFragment : Fragment(), Refreshable {
+    private val ui = Handler(Looper.getMainLooper())
+    private val rows = ArrayList<Item>()
+    private var list: RecyclerView? = null
+    private var sub: TextView? = null
+    private var empty: TextView? = null
+    private var many: TextView? = null
+    private var all: TextView? = null
+    private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun col(id: Int) = ContextCompat.getColor(requireContext(), id)
+
+    private val tick = object : Runnable { override fun run() { refresh(); ui.postDelayed(this, 1500) } }
+
+    override fun onCreateView(inf: LayoutInflater, parent: ViewGroup?, saved: Bundle?): View {
+        val c = requireContext()
+        val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16), px(10), px(12), px(4)) }
+        head.addView(TextView(c).apply { text = "Загрузки"; textSize = 24f; setTextColor(col(R.color.text)); typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.NORMAL) })
+        sub = TextView(c).apply { textSize = 12f; setTextColor(col(R.color.text2)) }.also { head.addView(it) }
+        root.addView(head)
+        if (!isTv(c)) root.addView(filesTabs(c, "downloads"))
+        val bar = LinearLayout(c).apply { setPadding(px(16), px(4), px(12), px(8)) }
+        all = chip(c, "") { if (Downloads.active() > 0) Downloads.pauseAll() else Downloads.resumeAll(); refresh() }.also { bar.addView(it) }
+        many = chip(c, "") {
+            MaterialAlertDialogBuilder(c).setTitle("Сколько видео качать сразу")
+                .setSingleChoiceItems(arrayOf("По одному, друг за другом", "Два сразу", "Три сразу"), Downloads.parallel - 1) { d, w -> Downloads.parallel = w + 1; d.dismiss(); refresh() }.show()
+        }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
+        root.addView(bar)
+        val box = android.widget.FrameLayout(c)
+        list = RecyclerView(c).apply { layoutManager = LinearLayoutManager(c); adapter = ad; itemAnimator = null; clipToPadding = false; setPadding(px(8), 0, px(8), px(16)) }
+            .also { box.addView(it, -1, -1) }
+        empty = TextView(c).apply { text = "Здесь появятся скачанные видео.\nЧтобы скачать: меню плеера ⋮ → «Скачать»."; gravity = Gravity.CENTER; setTextColor(col(R.color.text2)); setPadding(px(32), px(32), px(32), px(32)) }
+            .also { box.addView(it, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) }
+        root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+        refresh()
+        return root
+    }
+
+    override fun onDestroyView() { list = null; sub = null; empty = null; many = null; all = null; super.onDestroyView() }
+    override fun onResume() { super.onResume(); if (!isHidden) start() }
+    override fun onPause() { ui.removeCallbacks(tick); super.onPause() }
+    override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); if (hidden) ui.removeCallbacks(tick) else if (isResumed) start() }
+    private fun start() { ui.removeCallbacks(tick); ui.post(tick) }
+
+    private fun chip(c: Context, t: String, click: () -> Unit) = TextView(c).apply {
+        text = t; textSize = 14f; setTextColor(android.graphics.Color.WHITE); setPadding(px(14), px(8), px(14), px(8))
+        setBackgroundResource(R.drawable.bg_chip_btn); isFocusable = true; isClickable = true; setOnClickListener { click() }
+    }
+
+    override fun refresh() {
+        val l = list ?: return
+        // сначала то, что качается, затем очередь по порядку, прерванное и готовое
+        val now = Downloads.items.sortedWith(compareBy<Item> { when (it.state) { St.RUNNING -> 0; St.QUEUED -> 1; St.PAUSED, St.ERROR -> 2; St.DONE -> 3 } }
+            .thenBy { if (it.state == St.DONE) -it.time else it.time })
+        val run = now.count { it.state == St.RUNNING }; val wait = now.count { it.state == St.QUEUED }; val halt = now.count { it.state == St.PAUSED || it.state == St.ERROR }
+        val speed = now.sumOf { it.speed }.toLong()
+        sub?.text = listOf(if (run > 0) "качается $run" else "", if (wait > 0) "в очереди $wait" else "", if (halt > 0) "прервано $halt" else "",
+            "готово ${now.size - run - wait - halt}", if (run > 0) "${Downloads.mb(speed)}/с" else "").filter { it.isNotEmpty() }.joinToString(" · ")
+        many?.text = Downloads.parallel.let { if (it == 1) "По очереди" else "Сразу $it" }
+        all?.text = if (run + wait > 0) "Пауза всем" else "Продолжить все"
+        all?.visibility = if (run + wait + halt > 0) View.VISIBLE else View.GONE
+        empty?.visibility = if (now.isEmpty()) View.VISIBLE else View.GONE
+        if (now == rows) {
+            // те же строки: обновляем цифры на месте, чтобы фокус пульта не прыгал
+            for (i in 0 until l.childCount) (l.getChildViewHolder(l.getChildAt(i)) as? VH)?.let { h -> h.item?.let { h.bind(it) } }
+        } else {
+            val focus = l.findFocus()?.let { f -> (l.findContainingViewHolder(f) as? VH)?.item }
+            rows.clear(); rows += now; ad.notifyDataSetChanged()
+            if (focus != null) l.post { rows.indexOf(focus).takeIf { it >= 0 }?.let { i -> l.findViewHolderForAdapterPosition(i)?.itemView?.requestFocus() } }
+        }
+    }
+
+    private val ad = object : RecyclerView.Adapter<VH>() {
+        override fun getItemCount() = rows.size
+        override fun onCreateViewHolder(p: ViewGroup, t: Int) = VH(p.context)
+        override fun onBindViewHolder(h: VH, i: Int) = h.bind(rows[i])
+    }
+
+    private inner class VH(c: Context, val box: LinearLayout = LinearLayout(c)) : RecyclerView.ViewHolder(box) {
+        var item: Item? = null
+        private val name = TextView(c).apply { textSize = 15f; setTextColor(col(R.color.text)); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        private val info = TextView(c).apply { textSize = 13f; maxLines = 3; setPadding(0, px(3), 0, 0) }
+        private val bar = ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progressTintList = android.content.res.ColorStateList.valueOf(col(R.color.accent)) }
+        private val main = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; setPadding(px(14), px(12), px(14), px(12)); setBackgroundResource(R.drawable.bg_card)
+            addView(name); addView(info); addView(bar, LinearLayout.LayoutParams(-1, px(6)).apply { topMargin = px(6) })
+            setOnClickListener { item?.let { act(it) } }
+            setOnLongClickListener { item?.let { menu(it) }; true }
+        }
+        private fun btn(c: Context, click: (Item) -> Unit) = ImageButton(c).apply {
+            setBackgroundResource(R.drawable.bg_chip_btn); setColorFilter(android.graphics.Color.WHITE); isFocusable = true
+            setOnClickListener { item?.let(click) }
+        }
+        private val go = btn(c) { act(it) }
+        private val more = btn(c) { menu(it) }.apply { setImageResource(R.drawable.ic_more_vert); contentDescription = "Действия" }
+
+        init {
+            box.gravity = Gravity.CENTER_VERTICAL; box.layoutParams = RecyclerView.LayoutParams(-1, -2).apply { setMargins(px(4), px(4), px(4), px(4)) }
+            box.addView(main, LinearLayout.LayoutParams(0, -2, 1f))
+            box.addView(go, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(8) })
+            box.addView(more, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(6) })
+        }
+
+        fun bind(i: Item) {
+            item = i
+            if (name.text.toString() != i.name) name.text = i.name
+            val t = i.line(); if (info.text.toString() != t) info.text = t
+            info.setTextColor(if (i.state == St.ERROR) 0xFFFF8A80.toInt() else col(R.color.text2))
+            val p = i.percent()
+            bar.visibility = if (i.state == St.DONE) View.GONE else View.VISIBLE
+            bar.isIndeterminate = i.state == St.RUNNING && p < 0
+            bar.progress = p.coerceAtLeast(0)
+            val busy = i.state == St.RUNNING || i.state == St.QUEUED
+            go.setImageResource(if (busy) R.drawable.ic_pause else if (i.state == St.DONE) R.drawable.ic_play else R.drawable.ic_download)
+            go.contentDescription = if (busy) "Пауза" else if (i.state == St.DONE) "Смотреть" else "Продолжить"
+        }
+    }
+
+    private fun act(i: Item) {
+        when (i.state) {
+            St.RUNNING, St.QUEUED -> Downloads.pause(i)
+            St.PAUSED, St.ERROR -> Downloads.resume(i)
+            St.DONE -> play(i)
+        }
+        refresh()
+    }
+
+    private fun play(i: Item) {
+        val c = requireContext()
+        val there = runCatching { c.contentResolver.openFileDescriptor(Uri.parse(i.uri), "r")?.use { true } }.getOrNull() == true
+        if (!there) { Toast.makeText(c, "Файла больше нет на устройстве", Toast.LENGTH_LONG).show(); menu(i); return }
+        // готовые видео — плейлистом: «Дальше» включит следующее
+        val ready = rows.filter { it.state == St.DONE }
+        PlayerActivity.open(c, ready.map { it.uri }, ready.map { it.name }, ready.indexOf(i).coerceAtLeast(0))
+    }
+
+    private fun menu(i: Item) {
+        val c = requireContext()
+        val o = ArrayList<Pair<String, () -> Unit>>()
+        when (i.state) {
+            St.DONE -> o += "Смотреть" to { play(i) }
+            St.RUNNING -> o += "Пауза" to { Downloads.pause(i) }
+            St.QUEUED -> { o += "Качать следующим" to { Downloads.first(i) }; o += "Пауза" to { Downloads.pause(i) } }
+            else -> { o += "Продолжить" to { Downloads.resume(i) }; o += "Качать следующим" to { Downloads.first(i) } }
+        }
+        if (i.referer.startsWith("http")) o += "Открыть страницу сайта" to { startActivity(android.content.Intent(c, WebPlayerActivity::class.java).putExtra("url", i.referer)) }
+        if (i.state == St.DONE) o += "Убрать из списка (файл останется)" to { Downloads.remove(i, false) }
+        o += (if (i.state == St.DONE) "Удалить файл" else "Отменить и удалить") to {
+            MaterialAlertDialogBuilder(c).setTitle("Удалить «${i.name}»?").setMessage(if (i.state == St.DONE) "Файл будет удалён с устройства." else "Скачанная часть будет удалена.")
+                .setNegativeButton("Нет", null).setPositiveButton("Удалить") { _, _ -> Downloads.remove(i, true); refresh() }.show()
+            Unit
+        }
+        MaterialAlertDialogBuilder(c).setTitle(i.name).setItems(o.map { it.first }.toTypedArray()) { _, w -> o[w].second(); refresh() }.show()
+    }
+}
+
+/** Телефон: переключатель «Файлы | Загрузки» (в нижнем меню больше пяти вкладок не помещается). */
+fun Fragment.filesTabs(c: Context, now: String): View {
+    val d = c.resources.displayMetrics.density
+    fun px(v: Int) = (v * d).toInt()
+    return LinearLayout(c).apply {
+        setPadding(px(16), px(6), px(16), px(6))
+        listOf("files" to "Файлы", "downloads" to "Загрузки").forEach { (id, t) ->
+            addView(TextView(c).apply {
+                text = t; textSize = 15f; gravity = Gravity.CENTER; setPadding(px(8), px(9), px(8), px(9)); isFocusable = true; isClickable = true
+                setTextColor(android.graphics.Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 20 * d; setColor(if (id == now) ContextCompat.getColor(c, R.color.accent) else 0x22FFFFFF) }
+                setOnClickListener { if (id != now) (activity as? MainActivity)?.openTab(id) }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (id == "downloads") marginStart = px(8) })
+        }
+    }
+}

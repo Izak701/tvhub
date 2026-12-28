@@ -397,8 +397,8 @@ class YtWatchActivity : AppCompatActivity() {
             when {
                 leaving != null -> {}   // картинку уже забрал полный экран / мини-плеер
                 isFinishing -> s.close()
-                !prefs().getBoolean("bg", true) -> { s.pause(); s.dropPicture() }
-                else -> s.dropPicture()   // в фоне — звук
+                !prefs().getBoolean("bg", true) -> { s.pause(); s.park(true); s.dropPicture() }
+                else -> { s.park(); s.dropPicture() }   // в фоне — звук
             }
         }
         if (bound) { runCatching { unbindService(conn) }; bound = false }
