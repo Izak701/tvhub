@@ -24,7 +24,7 @@ for k,t in enumerate(["Проверочные новости","Следующа�
 x.append('</tv>'); gzip.open('/tmp/iptv/epg.xml.gz','wb').write("\n".join(x).encode())
 open('/tmp/iptv/list.m3u','w').write('#EXTM3U x-tvg-url="http://10.0.2.2:8124/epg.xml.gz"\n#EXTINF:-1 group-title="Тест",ПЕРВЫЙ КАНАЛ (1080p)\nhttp://10.0.2.2:8001/v/ep1.mp4\n#EXTINF:-1 group-title="Тест",Без программы\nhttp://10.0.2.2:8001/v/ep2.mp4\n')
 P
-(cd /tmp/iptv && nohup python3 -m http.server 8124 >/dev/null 2>&1 &); sleep 1
+nohup python3 -m http.server 8124 -d /tmp/iptv >/dev/null 2>&1 & sleep 1
 L=com.example.tvlauncher; adb shell am force-stop $L
 cat > /tmp/launcher.xml <<'X'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
@@ -36,7 +36,7 @@ cat > /tmp/launcher.xml <<'X'
 </map>
 X
 adb push /tmp/launcher.xml /data/local/tmp/launcher.xml >/dev/null; adb shell chmod 644 /data/local/tmp/launcher.xml
-adb shell "run-as $L sh -c 'mkdir -p shared_prefs; cp /data/local/tmp/launcher.xml shared_prefs/launcher.xml'"
+adb shell "run-as $L sh -c 'mkdir -p shared_prefs; cp /data/local/tmp/launcher.xml shared_prefs/launcher.xml; echo \"<map><boolean name='family_shown' value='true' /></map>\" > shared_prefs/updater.xml'"
 adb shell am start -W -n $L/.MainActivity >/dev/null; sleep 25; shot 55_epg; ui > $OUT/epg_ui.xml
 ok $(grep -q "Проверочные новости" $OUT/epg_ui.xml && echo 1 || echo 0) "в списке каналов видно, что идёт"
 adb shell run-as $L cat files/epg.tsv > $OUT/epg.tsv; ok $([ "$(wc -l < $OUT/epg.tsv)" = 4 ] && echo 1 || echo 0) "сохранены только каналы плейлиста ($(wc -l < $OUT/epg.tsv) строк)"
