@@ -66,7 +66,7 @@ object News {
 
     /** Обновить, если кеш устарел. onDone — в главном потоке, если что-то загрузилось. */
     fun load(ctx: Context, force: Boolean = false, onDone: () -> Unit) {
-        if (!enabled(ctx) || loading) return
+        if (!enabled(ctx) || loading || com.kino.app.SafeMode.on) return
         val (t, cached) = readCache(ctx)
         if (shelves.isEmpty()) shelves = cached
         if (!force && System.currentTimeMillis() - t < TTL && cached.isNotEmpty()) return

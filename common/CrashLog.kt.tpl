@@ -27,6 +27,9 @@ object CrashLog {
     /** отправка прямо из приложения, без браузера (фоновый поток, ошибка — исключением); null — сейчас нельзя */
     @Volatile var direct: (() -> ((String) -> Unit)?)? = null
 
+    /** приложение падает прямо сейчас (для безопасного режима) */
+    @Volatile var onCrash: (() -> Unit)? = null
+
     private fun file(c: Context) = File(c.filesDir, "crash.txt")
     /** последняя ошибка остаётся и после показа — для ручного отчёта */
     private fun last(c: Context) = File(c.filesDir, "crash_last.txt")
@@ -83,6 +86,7 @@ object CrashLog {
                 val sw = java.io.StringWriter(); e.printStackTrace(java.io.PrintWriter(sw))
                 file(c).writeText(header(c) + "\n" + "Поток: ${t.name}\n\n" + sw.toString().take(20000))
             }
+            runCatching { onCrash?.invoke() }
             prev?.uncaughtException(t, e)
         }
     }

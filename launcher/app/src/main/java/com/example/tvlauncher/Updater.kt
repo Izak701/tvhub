@@ -29,12 +29,17 @@ import java.net.URL
  */
 object Updater {
     const val DEFAULT_URL = "https://raw.githubusercontent.com/Izak701/tvhub/main/updates.json"
+    const val BETA_URL = "https://raw.githubusercontent.com/Izak701/tvhub/main/updates-beta.json"
     private val ui = Handler(Looper.getMainLooper())
 
     class Upd(val pkg: String, val code: Long, val name: String, val url: String, val notes: String, val label: String, val have: String, val sha256: String = "")
 
     private fun prefs(c: Context) = c.getSharedPreferences("updater", Context.MODE_PRIVATE)
-    fun url(c: Context): String = prefs(c).getString("url", "")!!.ifBlank { DEFAULT_URL }
+    fun url(c: Context): String = prefs(c).getString("url", "")!!.ifBlank { if (beta(c)) BETA_URL else DEFAULT_URL }
+
+    /** Канал этого устройства: бета получает сборку сразу после слияния, остальные — после «Выпустить для всех». */
+    fun beta(c: Context) = c.getSharedPreferences("channel", Context.MODE_PRIVATE).getBoolean("beta", false)
+    fun setBeta(c: Context, on: Boolean) = c.getSharedPreferences("channel", Context.MODE_PRIVATE).edit().putBoolean("beta", on).apply()
 
     private val names = mapOf(
         "com.example.tvlauncher" to L.t("Лаунчер"),

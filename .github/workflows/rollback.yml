@@ -1,0 +1,102 @@
+# «Откат»: вернуть всем прошлую версию одного приложения.
+# Android не ставит старую версию поверх новой, поэтому прошлый код собирается заново с номером больше нынешнего.
+# Actions → «Откат» → приложение и тег релиза, в котором оно работало → Run workflow.
+name: Откат
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "Приложение"
+        type: choice
+        options: [kino, launcher, pult, peredacha]
+      tag:
+        description: "Тег хорошего релиза, например v2026.12.28-481 (список — на странице Releases)"
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: build-refs/heads/main
+  cancel-in-progress: false
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    env:
+      APP: ${{ inputs.app }}
+      FROM: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: main, fetch-depth: 0 }
+
+      - name: Код того релиза с новым номером
+        id: v
+        run: |
+          git rev-parse -q --verify "refs/tags/$FROM^{commit}" >/dev/null || { echo "::error::Нет релиза $FROM"; exit 1; }
+          git worktree add old "refs/tags/$FROM"
+          python3 - <<'PY'
+          import json, os, re
+          app, apk, pkg = {"kino": ("kino", "Kino", "com.kino.app"), "launcher": ("launcher", "Launcher", "com.example.tvlauncher"),
+                      "pult": ("pult", "Pult", "com.example.pult"), "peredacha": ("peredacha", "Peredacha", "com.example.peredacha")}[os.environ["APP"]]
+          num = r'(versionCode\s*=\s*)(\d+)'; nam = r'(versionName\s*=\s*")([^"]+)'
+          cur, old = f"{app}/app/build.gradle.kts", f"old/{app}/app/build.gradle.kts"
+          s, o = open(cur).read(), open(old).read()
+          known = [a["code"] for f in ("updates.json", "updates-beta.json") if os.path.exists(f) for a in json.load(open(f))["apps"] if a["pkg"] == pkg]
+          code = max(known + [int(re.search(num, s)[2])]) + 1
+          was = re.search(nam, o)[2]; name = f"{was}-r{code}"
+          open(old, "w").write(re.sub(nam, rf'\g<1>{name}', re.sub(num, rf'\g<1>{code}', o, count=1), count=1))
+          # и в main: следующая обычная версия должна быть новее отката
+          open(cur, "w").write(re.sub(num, rf'\g<1>{code}', s, count=1))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f: f.write(f"code={code}\nname={name}\nwas={was}\napk={apk}\n")
+          PY
+          echo "gradle=$(grep -oP 'gradle-\K[0-9.]+(?=-(bin|all)\.zip)' old/$APP/gradle/wrapper/gradle-wrapper.properties)" >> $GITHUB_OUTPUT
+          echo "key=${APP^^}" >> $GITHUB_OUTPUT
+          bash old/tools/sync-common.sh
+
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: "${{ steps.v.outputs.gradle }}" }
+
+      - name: Сборка с ключом
+        env:
+          KS:  ${{ secrets[format('KEYSTORE_{0}_BASE64', steps.v.outputs.key)] || secrets.KEYSTORE_BASE64 }}
+          KSP: ${{ secrets[format('KEYSTORE_{0}_PASSWORD', steps.v.outputs.key)] || secrets.KEYSTORE_PASSWORD }}
+          KA:  ${{ secrets[format('KEY_{0}_ALIAS', steps.v.outputs.key)] || secrets.KEY_ALIAS }}
+          KP:  ${{ secrets[format('KEY_{0}_PASSWORD', steps.v.outputs.key)] || secrets.KEY_PASSWORD }}
+          KINO_BUG_EMAIL: ${{ secrets.KINO_BUG_EMAIL || vars.KINO_BUG_EMAIL }}
+          BASE: ${{ steps.v.outputs.apk }}
+        run: |
+          [ -n "$KS" ] || { echo "::error::Нет ключа подписи"; exit 1; }
+          cd "old/$APP"
+          echo "$KS" | base64 -d > release.keystore
+          printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KSP" "$KA" "$KP" > keystore.properties
+          gradle :app:assembleRelease --stacktrace
+          rm -f release.keystore keystore.properties
+          cd ../..; mkdir -p art; abi=""
+          for f in old/$APP/app/build/outputs/apk/release/*.apk; do
+            case "$f" in
+              *arm64-v8a*)   cp "$f" "art/$BASE-arm64.apk"; abi="$abi\"arm64-v8a\":\"$BASE-arm64.apk\"," ;;
+              *armeabi-v7a*) cp "$f" "art/$BASE-arm32.apk"; abi="$abi\"armeabi-v7a\":\"$BASE-arm32.apk\"," ;;
+              *)             cp "$f" "art/$BASE.apk" ;;
+            esac
+          done
+          echo "{\"apk\":\"$BASE.apk\",\"code\":${{ steps.v.outputs.code }},\"name\":\"${{ steps.v.outputs.name }}\",\"signed\":1,\"abi\":{${abi%,}}}" > "art/$BASE.apk.json"
+
+      - name: Список версий
+        id: u
+        run: |
+          tag="v$(date +%Y.%m.%d)-r${{ github.run_number }}"
+          python3 tools/publish.py --art art --tag "$tag" --base updates.json --out updates.json --patch updates-beta.json \
+            --notes "Вернули версию ${{ steps.v.outputs.was }}: в новой нашлась ошибка."
+          echo "tag=$tag" >> $GITHUB_OUTPUT
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.u.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "${{ steps.u.outputs.tag }} (откат)"
+          body: "Откат ${{ inputs.app }} к ${{ steps.v.outputs.was }}"
+          make_latest: true
+          files: art/*.apk
+
+      - name: Записать
+        run: bash tools/push-updates.sh "откат $APP" "$APP/app/build.gradle.kts"

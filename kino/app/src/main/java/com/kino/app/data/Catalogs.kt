@@ -40,6 +40,6 @@ object Catalogs {
 
     /** Автообновление не чаще раза в 6 часов. */
     fun autoUpdate(ctx: Context, onDone: (String) -> Unit) {
-        if (urls(ctx).isNotEmpty() && System.currentTimeMillis() - lastUpdate(ctx) > 6 * 3600_000L) update(ctx, onDone)
+        if (!com.kino.app.SafeMode.on && urls(ctx).isNotEmpty() && System.currentTimeMillis() - lastUpdate(ctx) > 6 * 3600_000L) update(ctx, onDone)
     }
 }

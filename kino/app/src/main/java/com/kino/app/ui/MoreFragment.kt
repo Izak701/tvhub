@@ -520,6 +520,13 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                 }
                 com.kino.app.data.AutoUpdate.setEnabled(ctx, on)
             }
+            switchRow(this, R.drawable.ic_download, cGreen, "Бета-версии", "Новое раньше всех, но возможны ошибки. Только на этом устройстве",
+                com.kino.app.data.Updater.beta(ctx)) { on ->
+                com.kino.app.data.Updater.setBeta(ctx, on)
+                if (on) com.kino.app.data.Updater.check(requireActivity(), manual = true)
+            }
+            if (com.kino.app.SafeMode.on) row(this, R.drawable.ic_info, cGreen, "Выйти из безопасного режима", "После ошибок тяжёлые функции выключены")
+                .view.setOnClickListener { com.kino.app.SafeMode.leave(requireActivity()) }
             row(this, R.drawable.ic_info, cGreen, "Сообщить об ошибке", "Описание + журнал приложения → GitHub, Telegram или скопировать")
                 .view.setOnClickListener { com.kino.app.CrashLog.report(requireActivity()) }
         }

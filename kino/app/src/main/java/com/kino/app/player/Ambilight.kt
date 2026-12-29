@@ -24,7 +24,7 @@ object Ambilight {
     private var addr: InetAddress? = null
     private var host = "\u0000"
 
-    fun enabled(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("ambi_on", false)
+    fun enabled(ctx: Context) = !com.kino.app.SafeMode.on && ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("ambi_on", false)
     private fun hostPref(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("ambi_host", "") ?: ""
 
     fun findTexture(v: View): TextureView? {

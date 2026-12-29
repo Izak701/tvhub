@@ -41,7 +41,7 @@ object Splash {
         val launch = i?.action == Intent.ACTION_MAIN || i?.getBooleanExtra("splash", false) == true
         if (shown || savedInstanceState != null || !launch) return
         shown = true
-        if (!exists(a) || !enabled(a)) return
+        if (com.kino.app.SafeMode.on || !exists(a) || !enabled(a)) return
         runCatching {
             a.startActivity(Intent(a, SplashActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
             a.overridePendingTransition(0, 0)
