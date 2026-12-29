@@ -70,3 +70,6 @@ jobs:
           fail=0
           cat e2e-out/pip.txt; if grep -q "^FAIL" e2e-out/pip.txt 2>/dev/null || ! grep -q "^OK" e2e-out/pip.txt 2>/dev/null; then echo "::error::Маленькое окно — см. выше"; fail=1; fi
           exit $fail
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: e2e-out, path: e2e-out }
