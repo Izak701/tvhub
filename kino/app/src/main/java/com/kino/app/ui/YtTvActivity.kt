@@ -1141,6 +1141,7 @@ class YtTvActivity : AppCompatActivity() {
         items += listOf(
             YtSheet.Item(R.drawable.ic_yt_save, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Смотреть позже") {
                 Toast.makeText(this, if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show() },
+            Favs.ytItem(this, v),
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) })
         if (v.channelUrl.isNotBlank()) items += YtSheet.Item(R.drawable.ic_people, "Перейти на канал") { go(Page.Channel(v.channelUrl)) }
         YtSheet.menu(this, items)

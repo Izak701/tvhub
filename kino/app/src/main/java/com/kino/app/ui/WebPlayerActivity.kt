@@ -308,6 +308,9 @@ class WebPlayerActivity : AppCompatActivity() {
         updateDeskIcon()
         if (prefs().getBoolean("webFull", false)) web.post { setFull(true) }
         findViewById<ImageButton>(R.id.wMore).setOnClickListener { moreMenu(it) }
+        findViewById<ImageButton>(R.id.wStar).setOnClickListener { starPage() }
+        // на узком экране место звезде уступает «Версия для компьютера»: она есть и в меню ⋮ («Вид страницы»)
+        if (resources.configuration.screenWidthDp < 480) findViewById<View>(R.id.wDesk).visibility = View.GONE
         findViewById<TextView>(R.id.wPlay).setOnClickListener { playFound() }
         findViewById<TextView>(R.id.pickBar).setOnClickListener { setPicking(false) }
 
@@ -1402,6 +1405,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     private fun moreMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
             val pinned = com.kino.app.data.Sites.all(this@WebPlayerActivity).any { s -> s.url == web.url }
+            menu.add(0, 17, 0, if (web.url?.let { Favs.hasPage(it) } == true) "★ Убрать из избранного" else "☆ В избранное")
             menu.add(0, 14, 0, if (pinned) "📌 Изменить плитку на главной" else "📌 Закрепить на главной Kino")
             if (pinned) menu.add(0, 15, 0, "🗑 Убрать с главной Kino")
             menu.add(0, 10, 0, "Вид страницы: ${modes.firstOrNull { it.first == mode }?.second ?: ""}")
@@ -1419,6 +1423,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
             menu.add(0, 7, 6, "Заблокировано запросов: $blockedCount").setEnabled(false)
             setOnMenuItemClickListener {
                 when (it.itemId) {
+                    17 -> starPage()
                     14 -> pinPage()
                     15 -> { web.url?.let { u -> com.kino.app.data.Sites.remove(this@WebPlayerActivity, u) }; Toast.makeText(this@WebPlayerActivity, "Убрано с главной", Toast.LENGTH_SHORT).show() }
                     16 -> com.kino.app.Trail.open(this@WebPlayerActivity)
@@ -1456,6 +1461,23 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
     private fun updateHeader() {
         findViewById<TextView>(R.id.wTitle).text = web.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: host()
         findViewById<TextView>(R.id.wHost).text = Uri.decode(web.url ?: "")
+        paintStar()
+    }
+
+    private fun paintStar() {
+        val on = web.url?.let { Favs.hasPage(it) } == true
+        findViewById<ImageButton>(R.id.wStar).apply {
+            setColorFilter(androidx.core.content.ContextCompat.getColor(context, if (on) R.color.gold else R.color.text2))
+            contentDescription = if (on) "Убрать из избранного" else "В избранное"
+        }
+    }
+
+    /** ☆ в панели: открытая страница — в избранное Kino (или обратно). */
+    private fun starPage() {
+        val url = web.url?.takeIf { it.startsWith("http") } ?: return
+        capturePageImage(url)
+        Favs.say(this, Favs.togglePage(url, siteName()))
+        paintStar()
     }
 
     private fun goBack() {

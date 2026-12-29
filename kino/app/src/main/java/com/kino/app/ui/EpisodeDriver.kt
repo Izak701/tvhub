@@ -75,6 +75,8 @@ class EpisodeDriver(private val a: android.content.Context, startPage: String, p
         return listOfNotNull(s, e).joinToString(" · ") to voices.firstOrNull { it.active }?.label.orEmpty()
     }
     private var nextHref = ""         // отдельная кнопка «Следующая серия», если списка нет
+    /** Ссылка следующей серии получена заранее. */
+    var onPrefetched: ((Ep, String) -> Unit)? = null
     private var prefetched: Pair<String, String>? = null // серия → ссылка на поток
     @Volatile var busy = false; private set
 
@@ -403,7 +405,7 @@ class EpisodeDriver(private val a: android.content.Context, startPage: String, p
         val nx = next() ?: return
         val key = nx.label + "|" + nx.href
         if (busy || prefetched?.first == key) return
-        start(nx, user = false) { url -> if (url != null) prefetched = key to url }
+        start(nx, user = false) { url -> if (url != null) { prefetched = key to url; onPrefetched?.invoke(nx, url) } }
     }
 
     private fun mark(ep: Ep) {

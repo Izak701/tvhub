@@ -733,6 +733,7 @@ class YtChannelActivity : AppCompatActivity() {
             YtSheet.Item(R.drawable.ic_yt_save, if (later) "Убрать из «Смотреть позже»" else "Сохранить в «Смотреть позже»") {
                 val on = YtStore.toggleLater(this, v)
                 Toast.makeText(this, if (on) "Добавлено в «Смотреть позже»" else "Убрано из «Смотреть позже»", Toast.LENGTH_SHORT).show() },
+            Favs.ytItem(this, v),
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },
             YtSheet.Item(R.drawable.ic_share, "Поделиться") { shareText(v.url) }))
     }

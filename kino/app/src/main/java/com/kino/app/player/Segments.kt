@@ -7,7 +7,8 @@ import android.content.Context
  * как в SmartTube: пропускать сразу, спрашивать (кнопка «Пропустить»), только отметить на шкале, не показывать.
  */
 object Segments {
-    data class Seg(val start: Long, val end: Long, val cat: String)
+    /** [sure] = false — догадка по одной серии: только предлагаем, сами не перематываем. */
+    data class Seg(val start: Long, val end: Long, val cat: String, val sure: Boolean = true)
 
     const val AUTO = "auto"; const val ASK = "ask"; const val MARK = "mark"; const val OFF = "off"
     val MODES = listOf(AUTO to "Пропускать сразу", ASK to "Спрашивать (кнопка «Пропустить»)", MARK to "Только отметка на шкале", OFF to "Не показывать")

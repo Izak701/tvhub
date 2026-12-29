@@ -1,0 +1,54 @@
+#!/bin/bash
+# Поиск заставок и титров по звуку (IntroFinder) и форма маленького окна. Сайт-заглушка уже запущен.
+PKG=com.kino.app; OUT=e2e-out; R=$OUT/sound.txt; : > $R
+ok() { if [ "$1" = 1 ]; then echo "OK $2"; else echo "FAIL $2"; fi | tee -a $R; }
+shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
+ui() { adb shell rm -f /sdcard/ui.xml; for k in 1 2 3; do adb shell uiautomator dump /sdcard/ui.xml 2>/dev/null | grep -q dumped && break; done; adb shell cat /sdcard/ui.xml 2>/dev/null; }
+play() { adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/$2' --esal names 'Звуковой сериал · 1 сезон Серия $1' --ei index 0 --es referer '$3' --el startAt ${4:-0}" >/dev/null; }
+found() { adb logcat -d -s KinoSound:V | grep "s1e$1:" | tail -1 | sed 's/.*KinoSound: //'; }
+wait4() { for i in $(seq 1 60); do sleep 3; adb logcat -d -s KinoSound:V | grep -qE "s1e$1:|не вышло" && break; done; }
+# в строке «intro 61–101» начало и конец не дальше 2 с от нужных
+near() { python3 -c "
+import re,sys
+m=re.findall(sys.argv[2]+r' (\d+)–(\d+)(\??)',sys.argv[1]); a,b=int(sys.argv[3]),int(sys.argv[4])
+print(1 if len(m)==1 and abs(int(m[0][0])-a)<3 and abs(int(m[0][1])-b)<3 and not m[0][2] else 0)" "$1" "$2" "$3" "$4"; }
+pos() { adb shell dumpsys media_session | grep -A25 "$PKG" | grep -oE "position=[0-9]+" | head -1 | cut -d= -f2; }
+
+python3 -c "import numpy" 2>/dev/null || pip install -q numpy
+[ -f /tmp/mockv/snd3.m3u8 ] || python3 tools/mock-site/sound.py
+adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; adb shell wm size 1080x2400; adb shell wm density 420; sleep 2
+echo "настройка заставок до теста: $(adb shell run-as $PKG grep -o 'intro_mode\">[a-z]*' shared_prefs/settings.xml)" | tee -a $R
+mode() { adb shell am force-stop $PKG; printf 'f=shared_prefs/settings.xml\nrm -f $f.bak\nsed -i "s#<string name=\\"intro_mode\\">[a-z]*</string>##" $f\nsed -i "s#</map>#<string name=\\"intro_mode\\">%s</string></map>#" $f\n' "$1" > /tmp/mode.sh; adb push /tmp/mode.sh /data/local/tmp/mode.sh >/dev/null; adb shell "run-as $PKG sh /data/local/tmp/mode.sh"; }
+mode ask
+adb shell "run-as $PKG rm -rf files/sound"; adb logcat -b crash -c; adb logcat -G 16M; adb logcat -c
+play 1 snd1.mp4 ""; wait4 1; echo "1: $(found 1)" | tee -a $R
+play 2 snd2.mp4 "http://10.0.2.2:8000/none.html"; wait4 2; f=$(found 2); echo "2: $f" | tee -a $R
+ok $(near "$f" intro 61 101) "mp4: заставка второй серии найдена"
+ok $(near "$f" outro 210 240) "mp4: титры второй серии найдены"
+play 3 snd3.m3u8 "http://10.0.2.2:8000/none.html"; wait4 3; f=$(found 3); echo "3: $f" | tee -a $R
+ok $(near "$f" intro 45 85) "HLS: заставка третьей серии найдена"
+ok $(near "$f" outro 210 240) "HLS: титры третьей серии найдены"
+echo "HLS: кусков лёгкого качества $(grep -c 'snd3b_' $OUT/mock.log), полного $(grep -c 'snd3a_' $OUT/mock.log)" | tee -a $R
+adb shell am force-stop $PKG; sleep 1
+play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; sleep 16; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1; shot 95_skip; ui > /tmp/ui.xml
+ok $(grep -q 'Пропустить: заставка' /tmp/ui.xml && echo 1 || echo 0) "кнопка «Пропустить: заставка»"
+b=$(python3 -c "
+import re
+m=re.search(r'text=\"[^\"]*Пропустить: заставка[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',open('/tmp/ui.xml').read())
+if m: q=list(map(int,m.groups())); print((q[0]+q[2])//2,(q[1]+q[3])//2)"); [ -n "$b" ] && adb shell input tap $b; sleep 1; adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 3; shot 96_skipped; p=$(pos)
+ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "нажали — перемотало на конец заставки ($p мс)"
+# «Пропускать сразу»: перематывает само, без нажатия
+mode auto; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; sleep 17; shot 98_auto; p=$(pos)
+ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "«Пропускать сразу»: перемотало само ($p мс)"
+mode ask; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
+adb shell input keyevent KEYCODE_HOME; sleep 5; shot 97_pip
+adb shell dumpsys activity activities > /tmp/act.txt
+r=$(python3 -c "
+import re
+t=open('/tmp/act.txt').read(); i=t.find('pinned'); m=re.search(r'(?:mBounds=|bounds=|appBounds=)Rect\((-?\d+), (-?\d+) - (-?\d+), (-?\d+)\)',t[max(0,i-1500):i+1500]) if i>=0 else None
+print('%.2f'%((int(m[3])-int(m[1]))/(int(m[4])-int(m[2]))) if m else 0)")
+ok $(python3 -c "print(1 if abs($r-2.39)<0.06 else 0)") "маленькое окно по форме видео 2,40:1 ($r)"
+ok $(adb logcat -d -b crash | grep -q "Process: $PKG" && echo 0 || echo 1) "без вылетов"
+adb logcat -d -s KinoSound:V > $OUT/sound_log.txt; adb logcat -d | grep -iE "KinoSound|VLC.*(sout|mux|transcode|error)" | tail -150 > $OUT/sound_vlc.txt; adb logcat -d -b crash > $OUT/sound_crash.txt
+adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; adb shell wm size reset; adb shell wm density reset
+cat $R

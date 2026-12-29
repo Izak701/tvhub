@@ -124,7 +124,7 @@ object MiniPlayer {
         val cv = android.widget.ImageView(a).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.BLACK) }
         box.addView(cv, FrameLayout.LayoutParams(-1, -1))
         coverV = cv
-        bar.addView(box, LinearLayout.LayoutParams(h * 16 / 9, h))
+        bar.addView(box, LinearLayout.LayoutParams((h * ((svc?.shape ?: 0f).takeIf { it > 0 } ?: 1.78f).coerceIn(0.56f, 2.4f)).toInt(), h))
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12f), 0, px(4f), 0) }
         val t = TextView(a).apply { setTextColor(Color.WHITE); textSize = 13.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         val sub = TextView(a).apply { setTextColor(0xFFAAAAAA.toInt()); textSize = 12f; maxLines = 1; text = "Kino" }

@@ -375,6 +375,8 @@ object HomeActions {
     fun openRecent(a: Activity, r: Repo.Recent) {
         val p = Repo.savedPosition(r.uri, r.name, r.page)
         val canResume = p != null && !p.watched && p.position > 5000 && (p.duration <= 0 || p.position < p.duration - 10_000)
+        // в избранном лежит сама страница сайта, ещё ничего с неё не смотрели — туда и идём
+        if (com.kino.app.ui.Favs.isPage(r)) { a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", r.page)); return }
         val site = r.page.startsWith("http")
         fun play(at: Long) = PlayerActivity.open(a, listOf(r.uri), listOf(r.name), 0, referer = r.page, startAt = at)
         fun source() = a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", r.page))
@@ -394,13 +396,15 @@ object HomeActions {
 
     fun recentMenu(a: Activity, r: Repo.Recent, refresh: () -> Unit) {
         val fav = Repo.isFav(r.uri, r.page)
-        val items = mutableListOf(if (fav) "★ Убрать из избранного" else "☆ В избранное", "Удалить из истории", "Сбросить позицию", "Скачать")
-        if (r.page.startsWith("http")) items.add(1, "Открыть на сайте")
+        val items = mutableListOf(if (fav) "★ Убрать из избранного" else "☆ В избранное")
+        if (r.page.startsWith("http")) items += "Открыть на сайте"
+        if (Repo.recent.any { it.uri == r.uri }) items += listOf("Удалить из истории", "Сбросить позицию")
+        if (!com.kino.app.ui.Favs.isPage(r)) items += "Скачать"
         MaterialAlertDialogBuilder(a).setTitle(r.name).setItems(items.toTypedArray()) { _, w ->
             when (items[w]) {
                 "☆ В избранное", "★ Убрать из избранного" -> {
                     val on = Repo.toggleFav(r.uri, r.name, r.page)
-                    android.widget.Toast.makeText(a, if (on) "Добавлено в избранное — на главной" else "Убрано из избранного", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(a, if (on) "★ В избранном Kino" else "Убрано из избранного", android.widget.Toast.LENGTH_SHORT).show()
                 }
                 "Открыть на сайте" -> a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", r.page))
                 "Удалить из истории" -> Repo.removeRecent(r.uri)

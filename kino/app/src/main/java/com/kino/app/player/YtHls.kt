@@ -114,6 +114,7 @@ class YtHls(ctx: Context) : YtPlayer {
     }
     override val playing get() = exo.playWhenReady && (exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_BUFFERING)
     override val timeMs: Long get() = exo.currentPosition.coerceAtLeast(0)
+    override val shape: Float get() = ratio
     override val lenMs: Long get() = exo.duration.let { if (it == C.TIME_UNSET || it < 0) 0L else it }
 
     private val poll = object : Runnable {

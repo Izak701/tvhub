@@ -13,7 +13,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - run: bash tools/sync-common.sh
@@ -50,7 +50,7 @@ jobs:
           disable-animations: true
           sdcard-path-or-size: 512M   # внешний накопитель для проверки «Файлов»
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash tools/e2e.sh; bash tools/e2e-apps.sh; bash tools/e2e-links.sh; bash tools/e2e-pip.sh; bash tools/e2e-season.sh; bash tools/e2e-safe.sh
+          script: bash tools/e2e.sh; bash tools/e2e-apps.sh; bash tools/e2e-links.sh; bash tools/e2e-pip.sh; bash tools/e2e-season.sh; bash tools/e2e-sound.sh; bash tools/e2e-favs.sh; bash tools/e2e-safe.sh
       - name: Итоги в журнал
         if: always()
         run: |
@@ -82,6 +82,8 @@ jobs:
           if grep -q "^FAIL" e2e-out/dl.txt 2>/dev/null || ! grep -q "^OK" e2e-out/dl.txt 2>/dev/null; then echo "::error::Загрузки, флешка или пауза:"; cat e2e-out/dl.txt; fail=1; fi
           cat e2e-out/pip.txt; if grep -q "^FAIL" e2e-out/pip.txt 2>/dev/null || ! grep -q "^OK" e2e-out/pip.txt 2>/dev/null; then echo "::error::Маленькое окно — см. выше"; fail=1; fi
           cat e2e-out/links.txt; if grep -q "^FAIL" e2e-out/links.txt 2>/dev/null || ! grep -q "^OK" e2e-out/links.txt 2>/dev/null; then echo "::error::Телепрограмма, субтитры, сценарий — см. выше"; fail=1; fi
+          cat e2e-out/sound.txt; if grep -q "^FAIL" e2e-out/sound.txt 2>/dev/null || ! grep -q "^OK" e2e-out/sound.txt 2>/dev/null; then echo "::error::Поиск заставок — см. выше"; cat e2e-out/sound_log.txt; fail=1; fi
+          cat e2e-out/favs.txt; if grep -q "^FAIL" e2e-out/favs.txt 2>/dev/null || ! grep -q "^OK" e2e-out/favs.txt 2>/dev/null; then echo "::error::Избранное — см. выше"; fail=1; fi
           cat e2e-out/season.txt; if grep -q "^FAIL" e2e-out/season.txt 2>/dev/null || ! grep -q "^OK" e2e-out/season.txt 2>/dev/null; then echo "::error::Серии с сайта — см. выше"; cat e2e-out/season_log.txt; fail=1; fi
           if grep -q "^FAIL" e2e-out/safe.txt 2>/dev/null || ! grep -q "^OK" e2e-out/safe.txt 2>/dev/null; then echo "::error::Безопасный режим:"; cat e2e-out/safe.txt; fail=1; fi
           grep -qh "playing ok" e2e-out/logcat_full.txt 2>/dev/null && echo "YouTube играет ✓" || echo "::warning::YouTube на эмуляторе не заиграл (бывает с серверов GitHub — YouTube просит «не робот»)"

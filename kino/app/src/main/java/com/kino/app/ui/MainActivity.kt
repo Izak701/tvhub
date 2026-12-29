@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) {
             val tab = intent.getStringExtra("tab")
             if (tab == "downloads") openTab(tab)
+            else if (tab == "favs") { nav.selectedItemId = R.id.nav_recent; show("favs") }
             else if (tab == "bookmarks") show("bookmarks") // закладки открываются из «Главной»/ТВ без своей вкладки
             else nav.selectedItemId = when (tab) {
                 "files" -> R.id.nav_files
@@ -124,12 +125,12 @@ class MainActivity : AppCompatActivity() {
         root.setBackgroundColor(androidx.core.content.ContextCompat.getColor(this, R.color.bg))
         val container = findViewById<android.view.View>(R.id.container)
         container.layoutParams = android.widget.LinearLayout.LayoutParams(0, -1, 1f)
-        val start = intent.getStringExtra("tab")?.takeIf { it in setOf("files", "downloads", "recent", "bookmarks", "more", "home") } ?: "files"
+        val start = intent.getStringExtra("tab")?.takeIf { it in setOf("files", "downloads", "recent", "favs", "bookmarks", "more", "home") } ?: "files"
         val railId = { t: String -> if (t == "home") "catalog" else t }
         val rail = com.kino.app.ui.tv.TvRail(this, railId(start)) { id ->
             when (id) {
                 "home" -> openTvHome()
-                "files", "downloads", "recent", "bookmarks", "more" -> { show(id); tvRail?.select(id) }
+                "files", "downloads", "recent", "favs", "bookmarks", "more" -> { show(id); tvRail?.select(id) }
                 "catalog" -> com.kino.app.ui.home.HomeActions.action(this, "catalog") {}
                 else -> com.kino.app.ui.home.HomeActions.action(this, id) { refreshVisible() }
             }
@@ -180,6 +181,7 @@ class MainActivity : AppCompatActivity() {
         "files" -> FilesFragment()
         "downloads" -> DownloadsFragment()
         "recent" -> RecentFragment()
+        "favs" -> RecentFragment().apply { arguments = Bundle().apply { putBoolean("fav", true) } }
         "bookmarks" -> ListFragment.newInstance(ListFragment.MODE_BOOKMARKS)
         "more" -> MoreFragment()
         else -> ListFragment.newInstance(ListFragment.MODE_HOME)

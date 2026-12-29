@@ -29,6 +29,7 @@ class TvRail(private val a: Activity, private var current: String, private val o
             Nav("files", "Файлы", R.drawable.ic_folder),
             Nav("downloads", "Загрузки", R.drawable.ic_download),
             Nav("recent", "История", R.drawable.ic_history),
+            Nav("favs", "Избранное", R.drawable.ic_star),
             Nav("catalog", "Каталог", R.drawable.ic_movie),
             Nav("bookmarks", "Закладки", R.drawable.ic_bookmark),
             Nav("more", "Настройки", R.drawable.ic_menu)

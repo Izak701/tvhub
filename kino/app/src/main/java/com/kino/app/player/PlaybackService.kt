@@ -381,7 +381,7 @@ class PlaybackService : Service() {
 
     private fun startMedia(it: Item, startMs: Long) {
         closePfd()
-        durationMs = 0L; maxTime = 0L
+        durationMs = 0L; maxTime = 0L; shape = 0f; creditsAt = 0L
         // «Авто» — один раз, при старте, лучшее под экран (сам VLC менял бы качество посреди просмотра)
         val q = qualities.getOrNull(qualityIdx)?.let { if (it.url == null && it.maxHeight == 0) qualities[bestIndex(qualities)] else it }
         // «[1080p]a,[720p]b» без найденных вариантов — берём последнюю ссылку
@@ -508,10 +508,31 @@ class PlaybackService : Service() {
         fun pause()
         fun seekTo(ms: Long)
         fun setRate(r: Float)
+        /** ширина / высота картинки; 0 — неизвестно */
+        val shape: Float get() = 0f
         /** звук (аудиофокус) берёт себе сам; служба его держать не должна — иначе каждый старт ролика для неё «звук забрали», и она ставит паузу */
         val ownFocus: Boolean get() = false
     }
     var ext: Ext? = null; private set
+
+    /** Форма видео: ширина / высота с учётом поворота; 0 — ещё неизвестна. */
+    var shape = 0f; private set
+
+    /** Узнать форму видео. VLC спрашиваем в фоне: на главном потоке он мог бы ждать смену потока. */
+    fun readShape(then: () -> Unit) {
+        ext?.shape?.takeIf { it > 0 }?.let { shape = it; then(); return }
+        val gen = tracksGen; val m = mp
+        vlcStopper.execute {
+            val r = runCatching { m.currentVideoTrack }.getOrNull()?.takeIf { it.width > 0 && it.height > 0 }?.let { t ->
+                val w = t.width * (if (t.sarNum > 0 && t.sarDen > 0) t.sarNum.toFloat() / t.sarDen else 1f)
+                if (t.orientation >= 4) t.height / w else w / t.height   // 4…7 — снято боком
+            } ?: return@execute
+            handler.post { if (gen == tracksGen) { shape = r; then() } }
+        }
+    }
+
+    /** Отсюда у текущего видео титры (подтверждено другой серией): дошли — серия просмотрена. */
+    var creditsAt = 0L
 
     fun attachExt(e: Ext?) {
         if (ext === e) return
@@ -1325,7 +1346,7 @@ class PlaybackService : Service() {
         progressKeys(it).forEach { k ->
             val pr = Repo.progress.getOrPut(k) { Progress() }
             pr.position = pos; pr.duration = durationMs; pr.time = now
-            pr.watched = Repo.seen(pos, durationMs)
+            pr.watched = Repo.seen(pos, durationMs) || (creditsAt > 0 && pos >= creditsAt)
         }
         Repo.saveProgress()
     }
