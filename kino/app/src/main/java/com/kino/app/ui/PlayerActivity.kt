@@ -173,7 +173,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, cfg)
-        if (inPip) { setControls(false); skipChip?.visibility = View.GONE; startPipWatch() } else stopPipWatch()
+        if (!inPip) stopPipWatch()
+        if (inPip) { setControls(false); skipChip?.visibility = View.GONE; startPipWatch() }
         // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
         else videoLayout.postDelayed({
             // окно развернули (а не закрыли) и это YouTube на телефоне — в экран просмотра, а не в этот плеер
@@ -211,7 +212,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun stopPipWatch() {
         handler.removeCallbacks(pipTick)
-        pipCover?.let { (it.parent as? ViewGroup)?.removeView(it) }; pipCover = null
+        pipCover?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; pipCover = null
         pipFrame = null; pipUri = null
     }
 
@@ -247,7 +248,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun grabFrame(done: (android.graphics.Bitmap?) -> Unit) {
         fun find(v: View): View? = when (v) {
             is android.view.SurfaceView, is android.view.TextureView -> v.takeIf { it.visibility == View.VISIBLE && it.width > 0 }
-            is ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
+            is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
             else -> null
         }
         val v = find(videoLayout)
@@ -265,7 +266,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             f.addView(TextView(this).apply { setTextColor(0xFFFFFFFF.toInt()); textSize = 12f; maxLines = 3; gravity = android.view.Gravity.CENTER; setPadding(24, 8, 24, 8) },
                 android.widget.FrameLayout.LayoutParams(-1, -1))
             f.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.FIT_CENTER }, android.widget.FrameLayout.LayoutParams(-1, -1))
-            findViewById<ViewGroup>(R.id.root).addView(f, android.widget.FrameLayout.LayoutParams(-1, -1))
+            findViewById<android.view.ViewGroup>(R.id.root).addView(f, android.widget.FrameLayout.LayoutParams(-1, -1))
             pipCover = f
         }
         (box.getChildAt(0) as TextView).text = name
