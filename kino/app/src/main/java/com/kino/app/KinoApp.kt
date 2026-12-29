@@ -133,6 +133,7 @@ class KinoApp : Application() {
             if (!SafeMode.on) Thread { runCatching { com.kino.app.data.Backup.autoIfDue(this) } }.apply { priority = Thread.MIN_PRIORITY }.start()
         }, 20_000)
         com.kino.app.ui.MiniPlayer.init(this)
+        com.kino.app.ui.SeasonPrep.init(this)
         com.kino.app.data.AutoUpdate.init(this)   // автообновление по расписанию (если включено)
         // автотесты: вход тестового аккаунта YouTube подкладывается файлом (только отладочная сборка)
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)

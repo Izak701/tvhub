@@ -103,6 +103,31 @@ object Repo {
         return keys
     }
 
+    /** За сколько до конца серия считается досмотренной (и появляется плашка «Следующая серия»): титры. */
+    fun tailMs(dur: Long): Long = when {
+        dur < 30_000 -> 0L
+        dur >= 15 * 60_000 -> maxOf(120_000L, dur * 8 / 100)
+        else -> dur * 13 / 100
+    }
+    fun seen(pos: Long, dur: Long) = dur > 0 && pos > dur * 0.92 || dur >= 30_000 && pos >= dur - tailMs(dur)
+
+    /** Серия с сайта просмотрена? [page] — страница этой серии. */
+    fun epWatched(name: String, page: String): Boolean = epKey(name, page)?.let { progress[it]?.watched } == true
+
+    fun setEpWatched(name: String, page: String, on: Boolean) {
+        val k = epKey(name, page) ?: return
+        val p = progress.getOrPut(k) { Progress() }
+        p.watched = on; p.time = System.currentTimeMillis(); p.position = 0
+        saveProgress()
+    }
+
+    /** Ключ серии: «страница + сезон/серия»; номера в подписи нет — «страница + подпись». */
+    private fun epKey(name: String, page: String): String? {
+        if (!page.startsWith("http")) return null
+        val tag = epTag(name) ?: return "page:" + page.substringBefore('#') + "|" + name
+        return "ep:" + page.substringBefore('#').trimEnd('/') + "|" + tag
+    }
+
     private val SEASON = Regex("""(?:сезон|season)\s*(\d{1,2})|(\d{1,2})\s*-?\s*(?:й\s*)?(?:сезон|season)""")
     /** «1–26 серия» и «серия 1-26» — сколько серий вышло, а не номер: такое не берём. */
     private val EPISODE = Regex("""(?:серия|эпизод|episode)\s*(\d{1,3})(?!\d)(?!\s*[-–—]\s*\d{1,3}(?![\dp]))|""" +

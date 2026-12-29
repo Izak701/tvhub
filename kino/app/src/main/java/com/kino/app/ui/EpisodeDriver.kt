@@ -27,7 +27,10 @@ import org.json.JSONObject
  * ловит ссылку на поток и отдаёт её плееру Kino. Следующая серия готовится заранее, под конец текущей.
  */
 @SuppressLint("SetJavaScriptEnabled")
-class EpisodeDriver(private val a: Activity, startPage: String) {
+class EpisodeDriver(private val a: android.content.Context, startPage: String, private val room: () -> ViewGroup) {
+    /** Обычный случай: браузер лежит под окном экрана (плеера). */
+    constructor(act: Activity, startPage: String) : this(act, startPage, { act.window.decorView as ViewGroup })
+
     /** href — ссылка на страницу серии (пусто, если серия переключается кнопкой на той же странице). */
     /** frame — адрес встроенного плеера (iframe), если серии внутри него, а не на самой странице. */
     data class Ep(val index: Int, val label: String, val active: Boolean, val href: String = "", val season: Int = -1, val frame: String = "")
@@ -125,7 +128,7 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
             }
         }
         // во весь экран, но под плеером: сайт считает страницу видимой, и её плеер можно «нажать»
-        val root = a.window.decorView as ViewGroup
+        val root = room()
         root.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
         w.visibility = View.VISIBLE
         web = w
@@ -251,7 +254,14 @@ class EpisodeDriver(private val a: Activity, startPage: String) {
             }.onFailure { episodes = emptyList(); seasons = emptyList() }
     }
 
-    private fun seasonLabel(e: Ep) = seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
+    /** Серия по подписи и сезону (в заново прочитанном списке номера могут быть другими). */
+    fun find(label: String, season: String): Ep? = episodes.firstOrNull { it.label == label && (season.isEmpty() || seasonLabel(it) == season) }
+        ?: if (seasons.isEmpty()) episodes.firstOrNull { it.label == label } else null
+
+    /** Прочитать список серий заново при следующей просьбе. */
+    fun forget() { ready = false }
+
+    fun seasonLabel(e: Ep) = seasons.firstOrNull { it.index == e.season }?.label.orEmpty()
 
     /** Серия с таким номером («s2e4»; s0 — сезон не назван: тогда сначала ищем в активном). */
     private fun byTag(t: String): Ep? {

@@ -1325,7 +1325,7 @@ class PlaybackService : Service() {
         progressKeys(it).forEach { k ->
             val pr = Repo.progress.getOrPut(k) { Progress() }
             pr.position = pos; pr.duration = durationMs; pr.time = now
-            pr.watched = pos > durationMs * 0.92
+            pr.watched = Repo.seen(pos, durationMs)
         }
         Repo.saveProgress()
     }

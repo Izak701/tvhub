@@ -17,7 +17,7 @@ P
 bright() { [ "$1" != - ] && [ "${1:-0}" -gt 30 ] && echo 1 || echo 0; }
 nap() { adb shell input keyevent KEYCODE_SLEEP; sleep 8; adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep "$1"; }
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; adb shell wm size 1080x2400; adb shell wm density 420; sleep 2
-adb logcat -b crash -c
+adb logcat -b crash -c; adb logcat -c
 ffmpeg -loglevel error -y -f lavfi -i testsrc=s=640x360:r=25:d=300 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -movflags +faststart /tmp/mockv/ep9.mp4   # остальные ep — сплошной цвет: не видно, идёт ли видео
 adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/ep9.mp4?tok=pip' --esal names 'Маленькое окно' --ei index 0" >/dev/null; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 6; v=$(look 70_pip_play); ok $(bright "$v") "окно играет ($v)"
@@ -27,5 +27,6 @@ nap 8; v=$(look 73_pip_pause_sleep); ok $(bright "$v") "экран гас на �
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 10; v=$(look 74_pip_again); sleep 3; look 75_pip_again >/dev/null
 cmp -s $OUT/74_pip_again.png $OUT/75_pip_again.png && s=1 || s=0; ok $([ "$(bright "$v")" = 1 ] && [ $s = 0 ] && echo 1 || echo 0) "«Играть» — видео пошло ($v, стоит: $s)"
 ok $(adb logcat -d -b crash | grep -q "Process: $PKG" && echo 0 || echo 1) "без вылетов"
+adb logcat -d | grep -E "KinoPip|KinoPlay|screen_toggled|Waking up|Going to sleep" > $OUT/pip_log.txt
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; adb shell wm size reset; adb shell wm density reset
 cat $R

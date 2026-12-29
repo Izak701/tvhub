@@ -151,6 +151,13 @@ class MainActivity : AppCompatActivity() {
         show(tag)
     }
 
+    /** «Файлы» сразу в нужной папке. */
+    fun openFolder(dir: java.io.File) {
+        openTab("files")
+        supportFragmentManager.executePendingTransactions()
+        (supportFragmentManager.findFragmentByTag("files") as? FilesFragment)?.show(dir)
+    }
+
     /** Сколько сейчас качается — числом на вкладке «Файлы». */
     private fun badge() {
         val n = com.kino.app.player.Downloads.active(); val v = navView ?: return

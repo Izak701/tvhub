@@ -20,6 +20,10 @@
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:ellipsize="start" android:maxLines="1" android:textColor="@color/text2" android:textSize="12sp" />
         </LinearLayout>
+        <ImageButton android:id="@+id/savedBtn"
+            android:layout_width="44dp" android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Скачанное в Kino" android:src="@drawable/ic_download" app:tint="@color/text" />
         <ImageButton android:id="@+id/openFileBtn"
             android:layout_width="44dp" android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"

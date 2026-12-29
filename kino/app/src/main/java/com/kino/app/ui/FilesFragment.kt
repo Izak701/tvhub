@@ -58,6 +58,7 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
         view.findViewById<ImageButton>(R.id.openFileBtn).setOnClickListener { runCatching { picker.launch(arrayOf("video/*", "audio/*", "application/*")) }.onFailure { android.widget.Toast.makeText(requireContext(), "На этом устройстве нет окна выбора файла", android.widget.Toast.LENGTH_LONG).show() } }
         view.findViewById<ImageButton>(R.id.openUrlBtn).setOnClickListener { openUrlDialog(requireContext()) }
         view.findViewById<MaterialButton>(R.id.permBtn).setOnClickListener { requestAccess() }
+        view.findViewById<ImageButton>(R.id.savedBtn).setOnClickListener { show(kinoDir()) }
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
         if (!isTv(requireContext())) (view as LinearLayout).addView(filesTabs(requireContext(), "files"), 1)
 
@@ -154,7 +155,9 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
             // готовые видео из приложения «VR Видео»
             val vr = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "VR Видео")
             val vrRow = if (access && vr.isDirectory) listOf(FileAdapter.Row(vr.absolutePath, "VR Видео", "Готовые 3D-видео из приложения «VR Видео»", true)) else emptyList()
-            rows = storages + vrRow + sites + FileAdapter.Row(ADD_SITE, "Добавить сайт", "Ссылка на страницу или папку с видео", true, icon = R.drawable.ic_add)
+            val saved = kinoDir()
+            val savedRow = if (access) listOf(FileAdapter.Row(saved.absolutePath, "Скачанное в Kino", "Видео из вкладки «Загрузки» · ${saved.absolutePath}", true, icon = R.drawable.ic_download)) else emptyList()
+            rows = savedRow + storages + vrRow + sites + FileAdapter.Row(ADD_SITE, "Добавить сайт", "Ссылка на страницу или папку с видео", true, icon = R.drawable.ic_add)
         } else {
             header?.text = d.name; path?.text = d.absolutePath
             val all = d.listFiles()?.filter { !it.isHidden } ?: emptyList()
@@ -246,6 +249,19 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
         dir = f
         prefs().edit().putString("lastDir", f?.absolutePath).apply()
         refresh()
+    }
+
+    /** Открыть папку (кнопка «Скачанное», «Папка» в «Загрузках»). Папки ещё нет — создаём, чтобы было что показать. */
+    fun show(f: File) {
+        if (view == null) return
+        if (!hasAccess()) { refresh(); Toast.makeText(requireContext(), "Сначала разрешите доступ к файлам", Toast.LENGTH_SHORT).show(); return }
+        if (!f.isDirectory && !f.mkdirs()) { Toast.makeText(requireContext(), "Скачанных видео пока нет", Toast.LENGTH_SHORT).show(); return }
+        go(f)
+    }
+
+    companion object {
+        /** Куда Kino складывает скачанное. */
+        fun kinoDir() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Kino")
     }
 
     private fun up() {

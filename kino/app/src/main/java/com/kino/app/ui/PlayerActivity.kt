@@ -140,6 +140,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // другое видео в том же плеере: список серий прежнего сериала к нему не относится
+        if (intent.getStringArrayListExtra("uris") != null || intent.data != null) { epDriver?.release(); epDriver = null; epsAuto = false }
         takeIntent(intent)
         svc?.let { s -> pending?.let { applyIntent(s, it) }; pending = null }
     }
@@ -174,7 +176,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     override fun onPictureInPictureModeChanged(inPip: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, cfg)
         if (!inPip) stopPipWatch()
-        if (inPip) { setControls(false); skipChip?.visibility = View.GONE; startPipWatch() }
+        if (inPip) { setControls(false); skipChip?.visibility = View.GONE; hideNextEp(); startPipWatch() }
         // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
         else videoLayout.postDelayed({
             // окно развернули (а не закрыли) и это YouTube на телефоне — в экран просмотра, а не в этот плеер
@@ -227,14 +229,19 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             handler.postDelayed(this, 1000)
             val s = svc ?: return
             val it = s.current() ?: run { finish(); return }
+            // экран погашен: картинки и не должно быть. Раньше обе попытки вернуть её тратились здесь — и после включения экрана окно оставалось чёрным
+            if (!(getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive) { pipMiss = 0; pipHeals = 0; return }
             if (it.uri != pipUri) { pipUri = it.uri; pipFrame = null; pipHeals = 0 }
             if (Formats.isAudio(it.name) || Formats.isAudio(it.uri)) return   // у музыки своя заставка
             grabFrame { bmp ->
                 if (!inPip() || isFinishing) return@grabFrame
+                android.util.Log.d("KinoPip", "кадр=${bmp?.let { b -> if (MiniPlayer.isBlack(b)) "чёрный" else "есть" } ?: "нет"} vout=$voutNow играет=${s.mp.isPlaying} стоянка=${s.isParked} пусто=$pipMiss")
                 if (bmp != null && !MiniPlayer.isBlack(bmp)) { pipFrame = bmp; pipMiss = 0; pipCover?.visibility = View.GONE; return@grabFrame }
                 pipMiss++
                 val none = s.isParked || voutNow == 0 || !s.mp.vlcVout.areViewsAttached()
-                if (none && pipMiss >= 2) showPipCover(it.uri, it.name)
+                // кадра нет совсем (bmp пуст) — поверхность ещё пустая: после включения экрана так бывает до 10 с.
+                // На паузе новый кадр сам не придёт. В обоих случаях показываем последний виденный
+                if ((bmp == null && pipFrame != null) || (pipMiss >= 2 && (none || (!s.mp.isPlaying && pipFrame != null)))) showPipCover(it.uri, it.name)
                 // звук идёт, картинки нет. Тёмная сцена выглядит так же, поэтому не больше двух раз на ролик
                 if (pipMiss == 3 && pipHeals < 2 && s.mp.isPlaying && !s.vlcIsBusy && s.mp.videoTracksCount > 0) {
                     pipHeals++; pipMiss = 0
@@ -245,13 +252,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }
     }
 
+    /** Поверхность, на которой рисуется видео. */
+    private fun findView(v: View): View? = when (v) {
+        is android.view.SurfaceView, is android.view.TextureView -> v.takeIf { it.visibility == View.VISIBLE && it.width > 0 }
+        is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { findView(v.getChildAt(it)) }
+        else -> null
+    }
+
     private fun grabFrame(done: (android.graphics.Bitmap?) -> Unit) {
-        fun find(v: View): View? = when (v) {
-            is android.view.SurfaceView, is android.view.TextureView -> v.takeIf { it.visibility == View.VISIBLE && it.width > 0 }
-            is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
-            else -> null
-        }
-        val v = find(videoLayout)
+        val v = findView(videoLayout)
         if (Build.VERSION.SDK_INT < 26 || v == null) { done(null); return }
         if (v is android.view.TextureView) { done(runCatching { v.getBitmap(480, 480 * v.height / v.width) }.getOrNull()); return }
         runCatching {
@@ -446,7 +455,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 curTime.text = fmt(t)
                 if (duration > 0) seek.progress = (t * 1000 / duration).toInt()
                 if (duration > 0) shortsProgress?.progress = (t * 1000 / duration).toInt()
-                checkIntro(t)
+                checkIntro(t); checkNextEp(t)
                 // под конец серии заранее готовим следующую — переключение будет без паузы
                 if (!prefetchAsked && duration > 0 && t > duration * 0.85) { prefetchAsked = true; epDriver?.prefetchNext() }
             }
@@ -482,6 +491,17 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val s = svc ?: return
         val it = s.current() ?: return
         findViewById<TextView>(R.id.title).text = it.name
+        if (openChecked != it.uri) {   // до первой записи позиции: она снимет отметку «просмотрено»
+            openChecked = it.uri; hideNextEp(); nextEpHidden = ""
+            seenOnOpen = when {
+                it.uri == pickedUri -> ""   // серию выбрали сами в списке — не переспрашиваем
+                it.name == openName && seenOnOpen.isNotEmpty() -> it.uri   // то же видео, только ссылка обновилась
+                com.kino.app.data.Repo.savedPosition(it.uri, epName(it), s.referer)?.watched == true -> it.uri
+                else -> ""
+            }
+            openName = it.name
+            if (seenOnOpen.isNotEmpty() && (s.items.size > 1)) handler.postDelayed({ offerAfterSeen() }, 3000)
+        }
         // переключили ролик — плеер YouTube (если был) на паузу, пока наш плеер пробует новый
         embed?.let { e -> if (e.videoId != com.kino.app.player.YouTube.videoId(it.uri)) e.pause() }
         if (toWatch()) return   // следующий ролик в списке — YouTube: дальше в экране просмотра
@@ -608,11 +628,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val list = if (eps.isEmpty()) d.episodes else eps
         val labels = mutableListOf<String>()
         if (hasSeasons) labels += "▤  Сезоны…"
-        labels += "⬇  Скачать весь сезон"
+        labels += "⬇  Скачать серии…"
         val extra = labels.size
-        list.forEach { labels += (if (it.active) "▶  " else "     ") + it.label }
+        list.forEach { labels += (if (it.active) "▶  " else if (epSeen(d, it)) "✓  " else "     ") + it.label + dlMark(d, it) }
         val title = if (hasSeasons) d.seasons.firstOrNull { it.index == season }?.label ?: "Серии" else "Серии"
-        MaterialAlertDialogBuilder(this).setTitle(title)
+        val dlg = MaterialAlertDialogBuilder(this).setTitle(title)
             .setItems(labels.toTypedArray()) { _, w ->
                 if (hasSeasons && w == 0) {
                     val names = d.seasons.map { (if (it.active) "▶  " else "     ") + it.label }.toTypedArray()
@@ -621,6 +641,122 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 } else if (w == extra - 1) downloadSeason(d, list)
                 else playEpisode(list[w - extra])
             }.show()
+        // удержание (на пульте — долгое ОК): отметить серию просмотренной или снять отметку
+        dlg.listView?.setOnItemLongClickListener { _, _, w, _ ->
+            val ep = list.getOrNull(w - extra) ?: return@setOnItemLongClickListener false
+            val on = !epSeen(d, ep)
+            com.kino.app.data.Repo.setEpWatched(epFullName(d, ep), ep.href.ifBlank { d.page }, on)
+            info(if (on) "${ep.label}: просмотрена" else "${ep.label}: отметка снята")
+            dlg.dismiss(); showSeason(d, season); true
+        }
+        // открываем список сразу на той серии, что играет
+        list.indexOfFirst { it.active }.takeIf { it > 3 }?.let { i -> dlg.listView?.setSelection(i + extra - 2) }
+    }
+
+    /** Название серии, под которым Kino её запоминает. */
+    private fun epFullName(d: EpisodeDriver, ep: EpisodeDriver.Ep) = EpisodeDriver.fullName(svc?.current()?.name.orEmpty(), d.seasonLabel(ep), ep.label)
+    private fun epSeen(d: EpisodeDriver, ep: EpisodeDriver.Ep) : Boolean {
+        val page = ep.href.ifBlank { d.page }
+        if (com.kino.app.data.Repo.epWatched(epFullName(d, ep), page)) return true
+        // сезон на странице подписан просто цифрой, а видео открыли с сайта с названием «1 сезон 2 серия»
+        val n = d.seasonLabel(ep).trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: return false
+        return com.kino.app.data.Repo.epWatched("$n сезон, ${ep.label}", page)
+    }
+
+    // ---------------- плашка «Следующая серия» ----------------
+
+    private var nextEpCard: android.widget.LinearLayout? = null
+    private var nextEpHidden = ""      // для этого видео плашку закрыли
+    private var seenOnOpen = ""        // открыли уже просмотренную серию
+    private var openChecked = ""
+    private var openName = ""
+    private var pickedUri = ""
+
+    /** Что включить дальше: серия с сайта или следующее видео списка (папка, скачанные серии). */
+    private fun nextUp(): Pair<String, () -> Unit>? {
+        val s = svc ?: return null
+        val uri = s.current()?.uri ?: return null
+        if (embed != null || shortsMode || com.kino.app.player.YouTube.isYoutube(uri) || Formats.isAudio(uri) || Formats.isAudio(s.current()?.name.orEmpty())) return null
+        s.items.getOrNull(s.index + 1)?.let { n -> return n.name to { s.next() } }
+        val d = epDriver ?: return null
+        return d.next()?.let { e -> listOf(d.seasonLabel(e).takeIf { d.seasons.size > 1 }.orEmpty(), e.label).filter { it.isNotBlank() }.joinToString(" · ") to { playEpisode(e) } }
+    }
+
+    /** Титры пошли — предлагаем следующую; отмотали назад — убираем. */
+    private fun checkNextEp(t: Long) {
+        val uri = svc?.current()?.uri ?: return
+        val tail = duration > 0 && t >= duration - com.kino.app.data.Repo.tailMs(duration) && t < duration
+        if (tail && nextEpHidden != uri && !sleepAtEnd && !inPip()) showNextEp((if ((svc?.index ?: 0) < (svc?.items?.lastIndex ?: 0)) "Следующее видео через " else "Следующая серия через ") + fmt(duration - t))
+        else if (seenOnOpen != uri) hideNextEp()
+    }
+
+    /** Открыли серию, которую уже досмотрели, — предлагаем следующую. */
+    private fun offerAfterSeen() {
+        val uri = svc?.current()?.uri ?: return
+        if (seenOnOpen != uri || nextEpHidden == uri || inPip()) return
+        showNextEp("Эту серию вы уже посмотрели. Дальше:")
+        handler.postDelayed({ if (seenOnOpen == uri) { seenOnOpen = ""; hideNextEp() } }, 20_000)
+    }
+
+    private fun showNextEp(head: String) {
+        val nx = nextUp() ?: run { hideNextEp(); return }
+        val card = nextEpCard ?: buildNextEp().also { nextEpCard = it }
+        (card.getChildAt(0) as TextView).text = head
+        (card.getChildAt(1) as TextView).text = nx.first
+        card.visibility = View.VISIBLE
+        skipChip?.visibility = View.GONE
+    }
+
+    private fun hideNextEp() { nextEpCard?.visibility = View.GONE }
+
+    private fun buildNextEp(): android.widget.LinearLayout {
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+        fun btn(t: String, main: Boolean, click: () -> Unit) = TextView(this).apply {
+            text = t; textSize = 15f; setPadding(px(16), px(9), px(16), px(9)); isFocusable = true; isClickable = true
+            setTextColor(if (main) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 20 * dp; setColor(if (main) android.graphics.Color.WHITE else 0x33FFFFFF) }
+            setOnClickListener { click() }
+        }
+        val c = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; isClickable = true; visibility = View.GONE
+            setPadding(px(18), px(14), px(18), px(14)); elevation = px(8).toFloat()
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 18 * dp; setColor(0xF21C1C22.toInt()) }
+            addView(TextView(context).apply { textSize = 13f; setTextColor(0xFFB8B8C0.toInt()) })
+            addView(TextView(context).apply { textSize = 17f; maxLines = 2; maxWidth = px(280); ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(android.graphics.Color.WHITE); setPadding(0, px(3), 0, px(10)) })
+            addView(android.widget.LinearLayout(context).apply {
+                addView(btn(if (isTv()) "▶  Смотреть (ОК)" else "▶  Смотреть", true) { goNextEp() })
+                addView(btn("Скрыть", false) { closeNextEp() }, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
+            })
+        }
+        findViewById<FrameLayout>(R.id.root).addView(c, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END or android.view.Gravity.BOTTOM).apply { rightMargin = px(24); bottomMargin = px(110) })
+        return c
+    }
+
+    private fun nextEpShown() = nextEpCard?.visibility == View.VISIBLE
+
+    private fun goNextEp(): Boolean {
+        if (!nextEpShown()) return false
+        val nx = nextUp()
+        closeNextEp()
+        nx?.second?.invoke()
+        return true
+    }
+
+    private fun closeNextEp(): Boolean {
+        if (!nextEpShown()) return false
+        nextEpHidden = svc?.current()?.uri.orEmpty(); seenOnOpen = ""
+        hideNextEp()
+        return true
+    }
+
+    /** Кнопка меню «Открыть страницу на сайте»: видео закрывается, место запоминается. */
+    private fun openSitePage() {
+        val s = svc ?: return
+        val page = (epDriver?.page ?: s.referer).takeIf { it.startsWith("http") } ?: s.referer
+        s.savePos()
+        onNeedWeb(page, true)
     }
 
     private fun playEpisode(ep: EpisodeDriver.Ep) {
@@ -642,7 +778,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             val seasonLabel = epDriver?.seasons?.firstOrNull { it.index == ep.season }?.label
             val name = EpisodeDriver.fullName(s.current()?.name.orEmpty(), seasonLabel.orEmpty(), ep.label)
             com.kino.app.data.Repo.touchRecent(url, name, page); noteSiteMeta(url)
-            siteFresh += url
+            siteFresh += url; pickedUri = url
             prefetchAsked = false
             s.setPlaylist(listOf(PlaybackService.Item(url, name)), 0, page, s.titleId, s.sourceId)
             updateEpButton()
@@ -665,29 +801,52 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     // ---------------- скачать сезон ----------------
 
-    /** По очереди получает ссылку на каждую серию и ставит её на скачивание (папка «Загрузки/Kino»). */
-    private fun downloadSeason(d: EpisodeDriver, eps: List<EpisodeDriver.Ep>) {
-        val s = svc ?: return
-        val base = EpisodeDriver.baseName(s.current()?.name.orEmpty())
-        val season = d.seasons.firstOrNull { it.index == eps.firstOrNull()?.season }?.label
-        var i = 0; var ok = 0
-        fun step() {
-            if (isFinishing) return
-            val ep = eps.getOrNull(i) ?: run { info("Сезон: поставлено на скачивание $ok из ${eps.size}"); return }
-            i++
-            info("Готовлю ${ep.label} ($i из ${eps.size})…")
-            d.fetch(ep) { url ->
-                if (url != null) {
-                    ok++
-                    val name = listOfNotNull(base.ifBlank { null }, season, ep.label).joinToString(" · ")
-                    com.kino.app.player.DownloadService.start(this, url, name, ep.href.ifBlank { d.page })
-                }
-                step()
-            }
+    /** Под каким именем серия лежит в «Загрузках». */
+    private fun dlName(d: EpisodeDriver, ep: EpisodeDriver.Ep) = epFullName(d, ep)
+
+    private fun dlMark(d: EpisodeDriver, ep: EpisodeDriver.Ep): String {
+        val n = dlName(d, ep)
+        val i = com.kino.app.player.Downloads.items.firstOrNull { it.name == n } ?: return ""
+        return when (i.state) {
+            com.kino.app.player.Downloads.St.DONE -> "   ⬇ скачана"
+            com.kino.app.player.Downloads.St.ERROR, com.kino.app.player.Downloads.St.PAUSED -> "   ⬇ не докачана"
+            else -> "   ⬇ качается"
         }
-        MaterialAlertDialogBuilder(this).setTitle("Скачать ${eps.size} серий?")
-            .setMessage("Серии будут по очереди поставлены на скачивание в «Загрузки/Kino». Это займёт время: Kino открывает каждую серию на сайте.")
-            .setNegativeButton("Отмена", null).setPositiveButton("Скачать") { _, _ -> step() }.show()
+    }
+
+    /** Выбор серий галочками; выбранные сразу появляются в «Загрузках», ссылки для них получает [SeasonPrep]. */
+    private fun downloadSeason(d: EpisodeDriver, eps: List<EpisodeDriver.Ep>) {
+        val marks = eps.map { dlMark(d, it) }
+        // сразу отмечены те, что ещё не смотрели и не качали
+        val on = BooleanArray(eps.size) { !epSeen(d, eps[it]) && marks[it].isEmpty() }
+        val names = eps.mapIndexed { i, e -> e.label + (if (epSeen(d, e)) "   ✓ просмотрена" else "") + marks[i] }.toTypedArray()
+        val page = d.page
+        val dlg = MaterialAlertDialogBuilder(this).setTitle("Какие серии скачать")
+            .setMultiChoiceItems(names, on) { _, _, _ -> }   // подменяется ниже: нужен счётчик на кнопке
+            .setNegativeButton("Отмена", null).setNeutralButton("Все", null)
+            .setPositiveButton("Скачать") { _, _ -> queueEpisodes(d, page, eps.filterIndexed { i, _ -> on[i] }) }.create()
+        fun buttons() {
+            val n = on.count { it }
+            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.apply { text = "Скачать ($n)"; isEnabled = n > 0 }
+            dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL)?.text = if (n == on.size) "Снять все" else "Все"
+        }
+        dlg.show()
+        dlg.listView.setOnItemClickListener { _, _, i, _ -> on[i] = dlg.listView.isItemChecked(i); buttons() }
+        dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val all = on.any { !it }
+            on.indices.forEach { i -> on[i] = all; dlg.listView.setItemChecked(i, all) }
+            buttons()
+        }
+        buttons()
+    }
+
+    private fun queueEpisodes(d: EpisodeDriver, page: String, eps: List<EpisodeDriver.Ep>) {
+        if (eps.isEmpty() || !com.kino.app.player.DownloadService.allowed(this)) return
+        val list = eps.map { e ->
+            dlName(d, e) to org.json.JSONObject().put("page", page).put("label", e.label).put("season", d.seasonLabel(e)).put("href", if (e.frame.isEmpty()) e.href else "")
+        }
+        val n = com.kino.app.player.Downloads.addSeason(list, { it.optString("href").ifBlank { page } }, Play.currentUa)
+        info(if (n == 0) "Эти серии уже качаются" else "Серий в загрузках: $n. Ход виден в «Файлы» → «Загрузки», из плеера можно выйти")
     }
 
     // ---------------- таймер сна ----------------
@@ -795,7 +954,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (introChecked != key) { introChecked = key; svc?.seekTo(seg.end); info("Заставка пропущена") }
             chip.visibility = View.GONE; return
         }
-        val show = seg != null && segMode(seg) == com.kino.app.player.Segments.ASK && seg.start !in skippedAsk
+        val show = seg != null && !nextEpShown() && segMode(seg) == com.kino.app.player.Segments.ASK && seg.start !in skippedAsk
         if (show && chip.visibility != View.VISIBLE) {
             chip.text = "⏭  Пропустить: " + com.kino.app.player.Segments.name(seg!!.cat).lowercase() +
                 if (isTv(this)) "  (ОК)" else ""
@@ -1434,6 +1593,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             d.alignActive(epName(s.current()))
             d.nowPlaying(s.current()?.uri)
             updateEpButton()
+            offerAfterSeen()
             // запомнить сериал для уведомлений о новых сериях
             val maxNum = eps.mapNotNull { Regex("\\d+").find(it.label)?.value?.toIntOrNull() }.maxOrNull() ?: eps.size
             val base = EpisodeDriver.baseName(s.current()?.name.orEmpty())
@@ -1980,7 +2140,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { navPrev(); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
                 // панель скрыта — пауза/продолжить и показать панель; на строке перемотки «ОК» — тоже пауза
-                if (!controlsVisible && skipNow()) return true
+                if (!controlsVisible && (goNextEp() || skipNow())) return true
                 else if (!controlsVisible) { togglePlay(); setControls(true); return true }
                 else if (currentFocus === seek) { togglePlay(); scheduleHide(); return true }
             // YouTube: ▼ — следующее видео, ▲ — предыдущее (как лента в приложении YouTube)
@@ -1991,7 +2151,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             KeyEvent.KEYCODE_DPAD_UP -> if (!controlsVisible) { setControls(true); return true }
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO ->
                 if (!controlsVisible) { setControls(true); return true }
-            KeyEvent.KEYCODE_BACK -> if (controlsVisible && isTv()) { setControls(false); return true }
+            KeyEvent.KEYCODE_BACK -> if (isTv() && !controlsVisible && closeNextEp()) return true
+                else if (controlsVisible && isTv()) { setControls(false); return true }
         }
         if (controlsVisible) scheduleHide()
         return super.onKeyDown(keyCode, event)
@@ -2619,6 +2780,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val bg = prefs().getBoolean("bg", true)
         val sections = ArrayList<Pair<String, List<MItem>>>()
         sections += "Видео" to buildList {
+            if (s.referer.startsWith("http")) add(MItem(R.drawable.ic_globe, "Открыть страницу на сайте", Uri.parse(epDriver?.page ?: s.referer).host.orEmpty().removePrefix("www.")) { openSitePage() })
             if (embed != null) add(MItem(R.drawable.ic_layers, "Качество", embedQualityLabel()) { embedQuality() })
             if (embed == null && s.qualities.size > 1) add(MItem(R.drawable.ic_layers, "Качество", s.qualities[s.qualityIdx].label.substringBefore(" ·")) { qualityMenu() })
             add(MItem(R.drawable.ic_speed, "Аппаратное декодирование", toggle = s.hw) {

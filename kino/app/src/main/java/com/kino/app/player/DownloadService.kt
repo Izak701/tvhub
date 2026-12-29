@@ -42,6 +42,7 @@ class DownloadService : Service() {
     private val nm by lazy { getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager }
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private var lastStart = 0
+    private var ending = false
     private var workers = 0   // только главный поток
     private var cpu: android.os.PowerManager.WakeLock? = null
     private var wifi: android.net.wifi.WifiManager.WifiLock? = null
@@ -49,15 +50,15 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        lastStart = startId
+        lastStart = startId; self = this; ending = false
         when (intent?.action) {
-            ACTION_PAUSE -> { Downloads.pauseAll(); if (workers == 0) stopSelf(startId); return START_NOT_STICKY }
+            ACTION_PAUSE -> { Downloads.pauseAll(); if (workers == 0) { ending = true; stopSelf(startId) }; return START_NOT_STICKY }
             ACTION_RESUME -> { nm.cancel(PAUSED_ID); Downloads.resumeAll() }
         }
         createChannel()
         val n = notif()
         // на Android 12+ без типа и из фона нельзя; не вышло — очередь останется в списке до открытия Kino
-        if (runCatching { startForeground(NOTIF_ID, n) }.isFailure) { stopSelf(startId); return START_NOT_STICKY }
+        if (runCatching { startForeground(NOTIF_ID, n) }.isFailure) { ending = true; stopSelf(startId); return START_NOT_STICKY }
         nm.cancel(PAUSED_ID)
         running = true
         // экран погас — процессор и Wi‑Fi не засыпают, иначе загрузка вставала
@@ -72,7 +73,7 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
-        running = false
+        running = false; self = null
         ui.removeCallbacksAndMessages(null)
         runCatching { cpu?.release() }; runCatching { wifi?.release() }
         super.onDestroy()
@@ -86,7 +87,9 @@ class DownloadService : Service() {
             workers++
             Thread({ work(j); ui.post { workers--; Downloads.changed(); pump() } }, "kino-dl").start()
         }
-        if (workers > 0) return
+        if (com.kino.app.ui.SeasonPrep.busy()) com.kino.app.ui.SeasonPrep.kick()   // место в очереди освободилось — ссылка для следующей серии
+        if (workers > 0 || com.kino.app.ui.SeasonPrep.busy()) return
+        ending = true
         ui.removeCallbacks(tick)
         // полоску загрузки убираем совсем (с DETACH она оставалась висеть бесконечно рядом с «Скачано»)
         androidx.core.app.ServiceCompat.stopForeground(this, androidx.core.app.ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -94,6 +97,10 @@ class DownloadService : Service() {
         val p = Downloads.items.filter { it.state == St.PAUSED && it.stop == Downloads.PAUSE }
         if (p.isNotEmpty()) nm.notify(PAUSED_ID, base(android.R.drawable.stat_sys_download_done, "Загрузка на паузе", p.joinToString { it.name }).setContentIntent(openTab())
             .addAction(0, "Продолжить", service(ACTION_RESUME, 8)).build())
+        else Downloads.items.count { it.state == St.PREP }.let { left ->
+            if (left > 0) nm.notify(PAUSED_ID, base(android.R.drawable.stat_sys_download_done, "Откройте Kino, чтобы докачать серии", "Осталось: $left. Сайт отдаёт видео только при открытом Kino")
+                .setContentIntent(openTab()).setAutoCancel(true).build())
+        }
         stopSelf(lastStart)
     }
 
@@ -108,6 +115,11 @@ class DownloadService : Service() {
                 android.util.Log.i("KinoDL", "done ${j.file} ${j.got}")
                 done(j, "Скачано · ${Downloads.mb(j.got)}")
                 toast("Скачано: ${j.file} · ${Downloads.mb(j.got)}")
+            }
+            // ссылки сайтов живут недолго: для серии берём свежую и продолжаем с того же места
+            j.ep.isNotEmpty() && e is Http && e.code in 400..499 && j.got > j.staleAt -> {
+                android.util.Log.i("KinoDL", "ссылка серии устарела (${e.code}) at=${j.got} — беру свежую")
+                j.staleAt = j.got; j.state = St.PREP
             }
             j.stop == Downloads.PAUSE -> { j.state = St.PAUSED; android.util.Log.i("KinoDL", "paused at=${j.got}") }
             else -> {
@@ -585,18 +597,20 @@ class DownloadService : Service() {
     private fun notif(): Notification {
         val run = Downloads.items.filter { it.state == St.RUNNING }
         val wait = Downloads.items.count { it.state == St.QUEUED }
+        val later = wait + Downloads.items.count { it.state == St.PREP && it.note.isEmpty() }
         val one = run.singleOrNull()
         val speed = run.sumOf { it.speed }.toLong()
         val b = when {
             one != null -> base(android.R.drawable.stat_sys_download, one.head(), one.tail())
                 .setStyle(NotificationCompat.BigTextStyle().bigText(one.tail()))
                 .setProgress(100, one.percent().coerceAtLeast(0), one.percent() < 0)
+            run.isEmpty() && wait == 0 -> base(android.R.drawable.stat_sys_download, Downloads.items.firstOrNull { it.state == St.PREP && it.note.isNotEmpty() }?.name ?: "Загрузка серий", "Получаю ссылку с сайта…").setProgress(100, 0, true)
             run.isEmpty() -> base(android.R.drawable.stat_sys_download, "Загрузка", "В очереди").setProgress(100, 0, true)
             else -> base(android.R.drawable.stat_sys_download, "Качается ${run.size} видео · ${Downloads.mb(speed)}/с", run.joinToString(" | ") { it.head() })
                 .setStyle(NotificationCompat.BigTextStyle().bigText(run.joinToString("\n") { it.head() + " · " + it.tail() }))
                 .setProgress(100, run.map { it.percent().coerceAtLeast(0) }.average().toInt(), false)
         }
-        if (wait > 0) b.setSubText("в очереди ещё $wait")
+        if (later > 0) b.setSubText("в очереди ещё $later")
         return b.setOngoing(true).setOnlyAlertOnce(true).setContentIntent(openTab())
             .addAction(0, "Пауза", service(ACTION_PAUSE, 7)).addAction(0, "Загрузки", openTab()).build()
     }
@@ -614,6 +628,27 @@ class DownloadService : Service() {
 
     companion object {
         @Volatile var running = false; private set
+        private var self: DownloadService? = null
+
+        /** Служба уже работает — пусть посмотрит на очередь (из фона заново запустить её Android не даёт). false — не работает. */
+        fun poke(): Boolean {
+            val s = self?.takeIf { !it.ending } ?: return false
+            s.ui.post { if (self === s && !s.ending) s.pump() }
+            return true
+        }
+
+        /** Разрешения для скачивания есть (уведомления — по желанию). false — просим, нажать придётся ещё раз. */
+        fun allowed(ctx: Context): Boolean {
+            if (Build.VERSION.SDK_INT >= 33 && ctx is android.app.Activity &&
+                ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                ctx.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 78)
+            if (Build.VERSION.SDK_INT in 23..28 && ctx is android.app.Activity &&
+                ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                ctx.requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 77)
+                android.widget.Toast.makeText(ctx, "Разрешите доступ к памяти и нажмите «Скачать» ещё раз", android.widget.Toast.LENGTH_LONG).show(); return false
+            }
+            return true
+        }
         const val CHANNEL = "downloads"
         const val NOTIF_ID = 4242
         private const val PAUSED_ID = 4243
@@ -624,19 +659,11 @@ class DownloadService : Service() {
 
         /** Поставить в очередь. Если ссылка — страница с несколькими качествами «[1080p]…», берётся первая. */
         fun start(ctx: Context, url: String, name: String, referer: String, ytHeight: Int = 0) {
-            // без разрешения на уведомления прогресса не видно — попросим (Android 13+)
-            if (Build.VERSION.SDK_INT >= 33 && ctx is android.app.Activity &&
-                ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                ctx.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 78)
             val u = if (url.trimStart().startsWith("[")) url.substringAfter(']').substringBefore(',').substringBefore(" or ").trim() else url
             if (u.startsWith("content:") || u.startsWith("/") || u.startsWith("file:")) {
                 android.widget.Toast.makeText(ctx, "Это уже файл на устройстве", android.widget.Toast.LENGTH_SHORT).show(); return
             }
-            if (Build.VERSION.SDK_INT in 23..28 && ctx is android.app.Activity &&
-                ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                ctx.requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 77)
-                android.widget.Toast.makeText(ctx, "Разрешите доступ к памяти и нажмите «Скачать» ещё раз", android.widget.Toast.LENGTH_LONG).show(); return
-            }
+            if (!allowed(ctx)) return   // без разрешения на уведомления прогресса не видно — тоже попросит
             if (!u.startsWith("http") && !YouTube.isYoutube(u)) {
                 android.widget.Toast.makeText(ctx, "Этот поток скачать нельзя", android.widget.Toast.LENGTH_SHORT).show(); return
             }
