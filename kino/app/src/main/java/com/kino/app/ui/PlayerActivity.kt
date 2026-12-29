@@ -90,6 +90,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             pending?.let { applyIntent(s, it) }
             pending = null
             if (s.items.isEmpty()) { finish(); return }
+            if (inPip()) startPipWatch()   // экран гас и снова включился, а маленькое окно осталось
             // телефон, играет YouTube/ВК (уведомление, «Продолжить на…», передача с другого устройства…) — только экран просмотра
             if (intent?.getBooleanExtra(EXTRA_PIP, false) != true && toWatch(intent?.getBooleanExtra(EXTRA_HANDOFF, false) == true)) return
             MiniPlayer.active = false
@@ -172,7 +173,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, cfg)
-        if (inPip) { setControls(false); skipChip?.visibility = View.GONE }
+        if (!inPip) stopPipWatch()
+        if (inPip) { setControls(false); skipChip?.visibility = View.GONE; startPipWatch() }
         // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
         else videoLayout.postDelayed({
             // окно развернули (а не закрыли) и это YouTube на телефоне — в экран просмотра, а не в этот плеер
@@ -191,6 +193,93 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         startActivity(Intent(this, YtWatchActivity::class.java).putExtra("cast", cast))
         finish(); @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         return true
+    }
+
+    // ---------- маленькое окно не должно быть чёрным ----------
+
+    private fun inPip() = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
+    private var pipCover: android.widget.FrameLayout? = null
+    private var pipFrame: android.graphics.Bitmap? = null   // последний показанный кадр
+    private var pipUri: String? = null
+    private var pipMiss = 0    // сколько проверок подряд картинки нет
+    private var pipHeals = 0
+
+    private fun startPipWatch() {
+        if (Build.VERSION.SDK_INT < 26 || isTv()) return
+        pipMiss = 0; pipHeals = 0
+        handler.removeCallbacks(pipTick); handler.post(pipTick)
+    }
+
+    private fun stopPipWatch() {
+        handler.removeCallbacks(pipTick)
+        pipCover?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; pipCover = null
+        pipFrame = null; pipUri = null
+    }
+
+    /**
+     * Раз в секунду смотрим, что на самом деле видно в окне. Есть картинка — запоминаем кадр. Нет (пауза, экран гас,
+     * поток открывается заново) — показываем последний кадр или обложку; если видео при этом играет — возвращаем картинку.
+     * Обычное восстановление здесь не годится: у маленького окна никогда нет фокуса.
+     */
+    private val pipTick: Runnable = object : Runnable {
+        override fun run() {
+            if (!inPip() || isFinishing) return
+            handler.postDelayed(this, 1000)
+            val s = svc ?: return
+            val it = s.current() ?: run { finish(); return }
+            if (it.uri != pipUri) { pipUri = it.uri; pipFrame = null; pipHeals = 0 }
+            if (Formats.isAudio(it.name) || Formats.isAudio(it.uri)) return   // у музыки своя заставка
+            grabFrame { bmp ->
+                if (!inPip() || isFinishing) return@grabFrame
+                if (bmp != null && !MiniPlayer.isBlack(bmp)) { pipFrame = bmp; pipMiss = 0; pipCover?.visibility = View.GONE; return@grabFrame }
+                pipMiss++
+                val none = s.isParked || voutNow == 0 || !s.mp.vlcVout.areViewsAttached()
+                if (none && pipMiss >= 2) showPipCover(it.uri, it.name)
+                // звук идёт, картинки нет. Тёмная сцена выглядит так же, поэтому не больше двух раз на ролик
+                if (pipMiss == 3 && pipHeals < 2 && s.mp.isPlaying && !s.vlcIsBusy && s.mp.videoTracksCount > 0) {
+                    pipHeals++; pipMiss = 0
+                    android.util.Log.i("KinoPlay", "маленькое окно без картинки — возвращаю ($pipHeals)")
+                    reattachVideo(); s.showPicture()
+                }
+            }
+        }
+    }
+
+    private fun grabFrame(done: (android.graphics.Bitmap?) -> Unit) {
+        fun find(v: View): View? = when (v) {
+            is android.view.SurfaceView, is android.view.TextureView -> v.takeIf { it.visibility == View.VISIBLE && it.width > 0 }
+            is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
+            else -> null
+        }
+        val v = find(videoLayout)
+        if (Build.VERSION.SDK_INT < 26 || v == null) { done(null); return }
+        if (v is android.view.TextureView) { done(runCatching { v.getBitmap(480, 480 * v.height / v.width) }.getOrNull()); return }
+        runCatching {
+            val b = android.graphics.Bitmap.createBitmap(480, maxOf(1, 480 * v.height / v.width), android.graphics.Bitmap.Config.ARGB_8888)
+            android.view.PixelCopy.request(v as android.view.SurfaceView, b, { r -> done(b.takeIf { r == android.view.PixelCopy.SUCCESS }) }, handler)
+        }.onFailure { done(null) }
+    }
+
+    private fun showPipCover(uri: String, name: String) {
+        val box = pipCover ?: android.widget.FrameLayout(this).also { f ->
+            f.setBackgroundColor(0xFF16161A.toInt())
+            f.addView(TextView(this).apply { setTextColor(0xFFFFFFFF.toInt()); textSize = 12f; maxLines = 3; gravity = android.view.Gravity.CENTER; setPadding(24, 8, 24, 8) },
+                android.widget.FrameLayout.LayoutParams(-1, -1))
+            f.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.FIT_CENTER }, android.widget.FrameLayout.LayoutParams(-1, -1))
+            findViewById<android.view.ViewGroup>(R.id.root).addView(f, android.widget.FrameLayout.LayoutParams(-1, -1))
+            pipCover = f
+        }
+        (box.getChildAt(0) as TextView).text = name
+        val img = box.getChildAt(1) as android.widget.ImageView
+        val frame = pipFrame
+        val tag = if (frame != null) "f" + frame.hashCode() else uri
+        if (img.tag != tag) {
+            img.setImageDrawable(null)
+            if (frame != null) img.setImageBitmap(frame)
+            else com.kino.app.player.YouTube.videoId(uri)?.let { id -> ImageLoader.load(img, "https://i.ytimg.com/vi/$id/hqdefault.jpg") }
+            img.tag = tag
+        }
+        box.visibility = View.VISIBLE
     }
 
     private var voutNow = 0
@@ -302,6 +391,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         super.onStop()
         embed?.let { if (isFinishing) stopEmbed() else if (!prefs().getBoolean("bg", true)) it.pause() }
         handler.removeCallbacksAndMessages(null)
+        voutNow = 0   // дальше события о картинке не приходят: старое число не говорит, что она есть
         svc?.let { s ->
             if (s.listener === this) s.listener = null   // экран просмотра мог уже подключиться
             s.savePos()
@@ -1038,7 +1128,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return false
     }
 
-    override fun onYoutubeEnded() { buffering(false); showNextPanel("Видео закончилось — что смотрим дальше?") }
+    override fun onYoutubeEnded() { buffering(false); if (inPip()) { finish(); return }; showNextPanel("Видео закончилось — что смотрим дальше?") }
 
     /** Очередь и похожие ролики карточками — вы выбираете, ничего не включается само. */
     private fun showNextPanel(title: String?) {
@@ -1679,6 +1769,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun setControls(show: Boolean) {
         if (shortsMode && show) { setControls(false); return } // в Shorts своя раскладка поверх видео
+        if (show && inPip()) { setControls(false); return } // в маленьком окне кнопки рисует сам Android
         if (locked) { controls.visibility = View.GONE; return }
         val wasHidden = !controlsVisible || controls.visibility != View.VISIBLE
         controlsVisible = show

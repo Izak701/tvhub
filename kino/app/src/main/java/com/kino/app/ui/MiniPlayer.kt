@@ -193,7 +193,7 @@ object MiniPlayer {
         return null
     }
 
-    private fun isBlack(b: android.graphics.Bitmap): Boolean {
+    fun isBlack(b: android.graphics.Bitmap): Boolean {
         for (y in 0 until b.height step 3) for (x in 0 until b.width step 3) {
             val c = b.getPixel(x, y)
             if (Color.red(c) > 18 || Color.green(c) > 18 || Color.blue(c) > 18) return false

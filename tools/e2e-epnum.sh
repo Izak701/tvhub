@@ -9,7 +9,7 @@ for m in re.finditer(r'<node [^>]*>',sys.stdin.read()):
     if t and t.group(1).strip().lower()==sys.argv[1].lower():
         q=list(map(int,re.search(r'bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',n).groups())); print((q[0]+q[2])//2,(q[1]+q[3])//2); break" "$1"); [ -n "$b" ] && adb shell input tap $b; echo "tap '$1' -> $b"; }
 top() { adb shell run-as $PKG cat files/recent.json | python3 -c "import sys,json; d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d['recent'][0]; print(r['n']+' ~ '+r.get('e',''))"; }
-last() { grep -o "/v/ep[0-9]*.mp4?tok=[^ ]* VLC" $OUT/mock.log | tail -1 | grep -o "ep[0-9]*" ; }
+last() { grep -o "/v/ep[0-9]*.mp4?tok=[^ ]* VLC" $OUT/mock.log | tail -1 | grep -oE "ep[0-9]+" | head -1; }   # в случайном tok тоже бывает «ep»
 want() { local n="$(top)" v="$(last)"; if [ "$v" = "ep$1" ] && echo "$n" | grep -q "ерия $1 "; then echo "OK $2: $v, «$n»"; else echo "FAIL $2: ждали $1, играет $v, подписано «$n»"; fi | tee -a $LOG; }
 adb shell am force-stop $PKG
 adb shell "am start -n $PKG/.ui.WebPlayerActivity --es url http://10.0.2.2:8000/range.html" >/dev/null; sleep 8
