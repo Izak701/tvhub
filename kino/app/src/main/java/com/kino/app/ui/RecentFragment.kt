@@ -28,13 +28,20 @@ import com.kino.app.ui.home.Covers
 import com.kino.app.ui.home.HomeActions
 import com.kino.app.ui.home.Tint
 
-/** История: сетка карточек с обложками, как на главной. */
+/** История и избранное: сетка карточек с обложками, как на главной. Телефон — переключатель сверху, ТВ — два пункта меню слева. */
 class RecentFragment : Fragment(R.layout.fragment_recent), Refreshable {
     private var empty: TextView? = null
     private val adapter = Cards()
+    private var fav = false
+    private var head: View? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         empty = view.findViewById(R.id.empty)
+        head = view
+        fav = savedInstanceState?.getBoolean("fav") ?: (arguments?.getBoolean("fav") == true)
+        view.findViewById<View>(R.id.tabHist).setOnClickListener { fav = false; refresh() }
+        view.findViewById<View>(R.id.tabFav).setOnClickListener { fav = true; refresh() }
+        if (isTv(requireContext())) view.findViewById<View>(R.id.tabs).visibility = View.GONE
         view.findViewById<RecyclerView>(R.id.list).apply {
             val cols = (resources.configuration.screenWidthDp / 190).coerceIn(2, 6)
             layoutManager = GridLayoutManager(context, cols)
@@ -50,9 +57,17 @@ class RecentFragment : Fragment(R.layout.fragment_recent), Refreshable {
     }
 
     override fun refresh() {
-        adapter.items = Repo.recent.filter { !com.kino.app.player.YouTube.isYoutube(it.uri) }   // YouTube — в своей истории
+        val v = head ?: return
+        adapter.items = if (fav) Repo.favList() else Repo.recent.filter { !com.kino.app.player.YouTube.isYoutube(it.uri) }   // YouTube — в своей истории
+        v.findViewById<TextView>(R.id.header).text = if (fav) "Избранное" else "История"
+        v.findViewById<View>(R.id.clearBtn).visibility = if (fav) View.GONE else View.VISIBLE
+        empty?.text = if (fav) "Здесь будет всё, что вы отметите ★:\nв браузере Kino — звезда вверху страницы,\nв плеере и на YouTube — меню ⋮" else "Пока ничего не смотрели"
+        for ((id, on) in listOf(R.id.tabHist to !fav, R.id.tabFav to fav))
+            v.findViewById<TextView>(id).setBackgroundResource(if (on) R.drawable.bg_accent_pill else R.drawable.bg_chip_btn)
         empty?.visibility = if (adapter.items.isEmpty()) View.VISIBLE else View.GONE
     }
+
+    override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putBoolean("fav", fav) }
 
     private inner class VH(val root: LinearLayout) : RecyclerView.ViewHolder(root) {
         lateinit var image: ImageView
@@ -161,7 +176,7 @@ class RecentFragment : Fragment(R.layout.fragment_recent), Refreshable {
             Covers.video(h.image, r.uri, r.page, r.name)
 
             val host = if (r.page.startsWith("http")) android.net.Uri.parse(r.page).host?.removePrefix("www.") else null
-            h.site.text = host ?: if (r.uri.startsWith("/") || r.uri.startsWith("content:")) "Файл" else "Ссылка"
+            h.site.text = host ?: if (com.kino.app.player.YouTube.isYoutube(r.uri)) "YouTube" else if (r.uri.startsWith("/") || r.uri.startsWith("content:")) "Файл" else "Ссылка"
             val p = Repo.progress[r.uri]
             when {
                 p?.watched == true -> { h.badge.text = "✓ Просмотрено"; h.badge.visibility = View.VISIBLE; h.bar.visibility = View.GONE }

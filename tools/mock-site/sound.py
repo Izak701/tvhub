@@ -1,0 +1,26 @@
+# Три «серии» для проверки поиска заставок: разный звук, одна и та же заставка в разных местах, одни титры до конца.
+# 1 и 2 — файлы mp4, 3 — поток HLS с двумя качествами. Картинка 480×200: заодно форма маленького окна.
+import numpy as np, subprocess, os, wave
+R = 16000; OUT = "/tmp/mockv"; os.makedirs(OUT, exist_ok=True)
+def tune(sec, seed):   # «музыка»: случайная мелодия из аккордов
+    g = np.random.default_rng(seed); o = []
+    while sum(map(len, o)) < sec * R:
+        n = int(R * g.choice([.18, .25, .36, .5])); t = np.arange(n) / R; f = 220 * 2 ** (g.integers(0, 24) / 12)
+        o.append(sum(a * np.sin(2 * np.pi * f * k * t) for k, a in [(1, .3), (1.26, .2), (1.5, .2), (2, .12), (3, .07)]) * np.exp(-3 * t))
+    return np.concatenate(o)[:sec * R]
+def scene(sec, seed):   # всё остальное: шум и тоны, в каждой серии свои
+    g = np.random.default_rng(seed); o = []
+    while sum(map(len, o)) < sec * R:
+        n = int(R * g.uniform(.1, .9)); t = np.arange(n) / R
+        o.append(g.uniform(.01, .15) * (g.normal(0, 1, n) * g.uniform(0, 1) + np.sin(2 * np.pi * g.uniform(150, 3500) * t)))
+    return np.concatenate(o)[:sec * R]
+op, ed = tune(40, 1), tune(30, 2)
+for n, at in [(1, 20), (2, 61), (3, 45)]:
+    x = scene(240, 100 + n); x[at * R:(at + 40) * R] = op * .8; x[210 * R:] = ed
+    w = wave.open("/tmp/s.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(R); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes()); w.close()
+    v = ["-f", "lavfi", "-i", "testsrc2=s=480x200:r=15:d=240", "-i", "/tmp/s.wav", "-ar", "44100", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-g", "30"]
+    ff = ["ffmpeg", "-loglevel", "error", "-y"]
+    if n < 3: subprocess.run(ff + v + ["-movflags", "+faststart", f"{OUT}/snd{n}.mp4"], check=True)
+    else:
+        for q in "ab": subprocess.run(ff + v + ["-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod", "-hls_segment_filename", f"{OUT}/snd3{q}_%03d.ts", f"{OUT}/snd3{q}.m3u8"], check=True)
+        open(f"{OUT}/snd3.m3u8", "w").write("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1920x800\nsnd3a.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=480x200\nsnd3b.m3u8\n")

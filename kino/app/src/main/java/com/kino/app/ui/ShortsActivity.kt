@@ -616,6 +616,7 @@ class ShortsActivity : AppCompatActivity() {
             "https://i.ytimg.com/vi/${YouTube.videoId(u)}/oardefault.jpg", -1, -1, 0, "")
         val items = arrayListOf(
             YtSheet.Item(R.drawable.ic_info, "Описание") { description(u) },
+            Favs.ytItem(this, vid),
             YtSheet.Item(R.drawable.ic_list, "Сохранить в плейлист") { YtSave.show(this, vid) },
             YtSheet.Item(R.drawable.ic_bookmark, if (YtStore.isLater(this, u)) "Убрать из «Смотреть позже»" else "Смотреть позже") {
                 toast(if (YtStore.toggleLater(this, vid)) "Добавлено в «Смотреть позже»" else "Убрано") },

@@ -1352,6 +1352,8 @@ class YouTubeActivity : AppCompatActivity() {
             Toast.makeText(this, if (on) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show()
             if (tab == Tab.LATER && channel == null && query == null) show(Tab.LATER)
         }
+        items += (if (com.kino.app.data.Repo.isFav(v.url, "")) "Убрать из избранного Kino" else "В избранное Kino") to {
+            Favs.say(this, com.kino.app.data.Repo.toggleFav(v.url, v.title, "")) }
         items += "Сохранить в плейлист" to { YtSave.show(this, v) }
         if (v.channelUrl.isNotBlank()) {
             items += "Канал: ${v.channel}" to { openChannel(YouTube.Chan(v.channelUrl, v.channel, null)) }

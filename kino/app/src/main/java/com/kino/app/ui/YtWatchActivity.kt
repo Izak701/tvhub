@@ -1694,6 +1694,7 @@ class YtWatchActivity : AppCompatActivity() {
     private fun menu() {
         val v = curVid() ?: return
         val items = arrayListOf(
+            Favs.ytItem(this, v),
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },
             YtSheet.Item(R.drawable.ic_bookmark, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Смотреть позже") {
                 toast(if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано") },
@@ -1712,6 +1713,7 @@ class YtWatchActivity : AppCompatActivity() {
             YtSheet.Item(R.drawable.ic_queue, "Добавить в очередь") { if (s?.enqueue(v.url, v.title) == true) toast("Добавлено в очередь") else playVid(v) },
             YtSheet.Item(R.drawable.ic_bookmark, if (YtStore.isLater(this, v.url)) "Убрать из «Смотреть позже»" else "Смотреть позже") {
                 toast(if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано") },
+            Favs.ytItem(this, v),
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },
             YtSheet.Item(R.drawable.ic_share, "Поделиться") {
                 runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, v.url), "Поделиться")) } })

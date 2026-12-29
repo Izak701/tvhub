@@ -59,6 +59,7 @@ object YtSave {
         }
         fun refill(accountLists: List<YouTube.Chan>?) {
             body.removeAllViews()
+            body.addView(row("Избранное Kino", "вместе с фильмами и сайтами", com.kino.app.data.Repo.isFav(v.url, "")) { Favs.say(a, com.kino.app.data.Repo.toggleFav(v.url, v.title, "")) })
             body.addView(row("Смотреть позже", "", YtStore.isLater(a, v.url)) { YtStore.toggleLater(a, v) })
             YtStore.lists(a).forEach { p ->
                 body.addView(row(p.name, "${p.vids.size} видео · в Kino", YtStore.inList(p, v.url)) { t ->

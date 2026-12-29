@@ -39,8 +39,8 @@ object StreamProxy {
     }
 
     /** Ссылка через посредника. */
-    fun wrap(url: String, referer: String): String = runCatching {
-        "http://127.0.0.1:${ensure()}/s?t=$secret&u=" + enc(url) + "&r=" + enc(referer)
+    fun wrap(url: String, referer: String, quiet: Boolean = false): String = runCatching {
+        "http://127.0.0.1:${ensure()}/s?t=$secret&u=" + enc(url) + "&r=" + enc(referer) + if (quiet) "&b=1" else ""
     }.getOrDefault(url)
 
     /**
@@ -132,7 +132,12 @@ object StreamProxy {
         val q = Uri.parse("http://x$path")
         val out = c.getOutputStream()
         if (q.getQueryParameter("t") != secret) { status(out, 403, "text/plain", 0); return }
+        if (q.path == "/p.m3u8") {
+            val b = parts[q.getQueryParameter("id")]?.toByteArray() ?: run { status(out, 404, "text/plain", 0); return }
+            status(out, 200, "application/vnd.apple.mpegurl", b.size.toLong()); out.write(b); out.flush(); return
+        }
         val url = q.getQueryParameter("u")?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+        if (q.getQueryParameter("b") == "1") hush.set(true)
         if (q.path == "/y") { serveYoutube(url, headers["range"], out); return }
         val ref = q.getQueryParameter("r").orEmpty()
 
@@ -148,8 +153,9 @@ object StreamProxy {
 
         if (up.playlist != null) {
             // плейлист: все адреса внутри — тоже через посредника
-            val rewritten = rewrite(up.playlist, u, ref).toByteArray(Charsets.UTF_8)
-            status(out, code, "application/vnd.apple.mpegurl", rewritten.size.toLong())
+            val rewritten = rewrite(up.playlist, u, ref, hush.get() == true).toByteArray(Charsets.UTF_8)
+            // сервер мог ответить 206 (часть файла), но плейлист отдаём целиком: 206 без Content-Range плеер отвергает — видео не начиналось
+            status(out, if (code == 206) 200 else code, "application/vnd.apple.mpegurl", rewritten.size.toLong())
             out.write(rewritten); out.flush(); return
         }
 
@@ -183,11 +189,76 @@ object StreamProxy {
     const val DENIED = 2   // сервер отказал: ссылка устарела
     /** Что в последний раз пошло не так с сервером видео (0 — всё в порядке). */
     @Volatile var trouble = 0
+        set(v) { if (hush.get() != true) field = v }
+    /** Этот поток слушает серию для поиска заставки: его беды с сетью просмотра не касаются. */
+    private val hush = ThreadLocal<Boolean>()
+
+    // ---------------- кусок плейлиста (поиск заставок) ----------------
+
+    class Playlist(val text: String, val url: String, val ref: String, val total: Double)
+    private val parts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val DUR = Regex("""#EXTINF:\s*([\d.]+)""")
+
+    /** Плейлист HLS целиком (из мастера — отдельный звук или самое лёгкое качество); null — это не HLS или прямой эфир. */
+    fun playlist(url: String, ref: String): Playlist? {
+        hush.set(true)
+        try {
+            var u = url
+            for (k in 0..2) {
+                val up = open(u, ref, null); up.cn.disconnect()
+                val t = up.playlist ?: return null
+                if (!t.contains("#EXT-X-STREAM-INF")) {
+                    if (!t.contains("#EXT-X-ENDLIST")) return null
+                    return Playlist(t, up.u, ref, DUR.findAll(t).sumOf { it.groupValues[1].toDoubleOrNull() ?: 0.0 })
+                }
+                val lines = t.lines().map { it.trim() }
+                val sound = lines.filter { it.startsWith("#EXT-X-MEDIA:") && it.contains("TYPE=AUDIO") && it.contains("URI=\"") }
+                    .let { l -> l.firstOrNull { it.contains("DEFAULT=YES") } ?: l.firstOrNull() }?.let { Regex("URI=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+                val next = sound ?: lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") }
+                    .minByOrNull { Regex("[:,]BANDWIDTH=(\\d+)").find(lines[it])?.groupValues?.get(1)?.toLongOrNull() ?: Long.MAX_VALUE }
+                    ?.let { i -> lines.drop(i + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") } } ?: return null
+                u = abs(up.u, next)
+            }
+            return null
+        } finally { hush.set(false) }
+    }
+
+    /** Только куски, попадающие в [from]…[to] секунд. Возвращает адрес для плеера и настоящее начало первого куска. */
+    fun part(p: Playlist, from: Double, to: Double): Pair<String, Double> {
+        val head = ArrayList<String>(); val body = ArrayList<String>(); var pend = ArrayList<String>()
+        var key: String? = null; var map: String? = null
+        var t = 0.0; var d = 0.0; var start = -1.0; var skipped = 0L; var seq = 0L
+        for (l0 in p.text.lines()) {
+            val l = l0.trim()
+            when {
+                l.isEmpty() || l == "#EXTM3U" || l == "#EXT-X-ENDLIST" -> {}
+                l.startsWith("#EXT-X-MEDIA-SEQUENCE") -> seq = l.substringAfter(':').trim().toLongOrNull() ?: 0
+                l.startsWith("#EXT-X-VERSION") || l.startsWith("#EXT-X-TARGETDURATION") -> head += l
+                l.startsWith("#EXT-X-KEY") -> { key = l; if (start >= 0) pend.add(l) }
+                l.startsWith("#EXT-X-MAP") -> { map = l; if (start >= 0) pend.add(l) }
+                l.startsWith("#EXTINF") -> { d = DUR.find(l)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0; pend.add(l) }
+                l.startsWith("#EXT-X-BYTERANGE") || l.startsWith("#EXT-X-DISCONTINUITY") -> pend.add(l)
+                l.startsWith("#") -> {}
+                else -> {
+                    if (t + d > from && t < to) {
+                        if (start < 0) { start = t; key?.let { body += it }; map?.let { body += it } }
+                        body += pend; body += l
+                    } else if (start < 0) skipped++
+                    pend = ArrayList(); t += d
+                }
+            }
+        }
+        val text = rewrite((listOf("#EXTM3U") + head + "#EXT-X-MEDIA-SEQUENCE:${seq + skipped}" + "#EXT-X-PLAYLIST-TYPE:VOD" + body + "#EXT-X-ENDLIST").joinToString("\n"), p.url, p.ref, true)
+        val id = java.util.UUID.randomUUID().toString()
+        if (parts.size > 6) parts.clear()
+        parts[id] = text
+        return "http://127.0.0.1:${ensure()}/p.m3u8?t=$secret&id=$id" to start.coerceAtLeast(0.0)
+    }
 
     private val waiting = java.util.concurrent.atomic.AtomicInteger(0)
     /** Прямо сейчас ждём данные из сети: видео стоит из-за интернета, а не из-за плеера. */
     val waitingNet: Boolean get() = waiting.get() > 0
-    private inline fun <T> net(block: () -> T): T { waiting.incrementAndGet(); try { return block() } finally { waiting.decrementAndGet() } }
+    private inline fun <T> net(block: () -> T): T { if (hush.get() == true) return block(); waiting.incrementAndGet(); try { return block() } finally { waiting.decrementAndGet() } }
 
     private class Up(val cn: HttpURLConnection, val u: String, val code: Int, val ct: String, val buf: BufferedInputStream?,
                      val head: ByteArray, val n: Int, val playlist: String?)
@@ -269,12 +340,12 @@ object StreamProxy {
         return 0
     }
 
-    private fun rewrite(m3u: String, base: String, ref: String): String = m3u.lines().joinToString("\n") { line ->
+    private fun rewrite(m3u: String, base: String, ref: String, quiet: Boolean): String = m3u.lines().joinToString("\n") { line ->
         val t = line.trim()
         when {
             t.isEmpty() -> line
-            t.startsWith("#") -> Regex("""URI="([^"]+)"""").replace(line) { m -> "URI=\"" + wrap(abs(base, m.groupValues[1]), ref) + "\"" }
-            else -> wrap(abs(base, t), ref)
+            t.startsWith("#") -> Regex("""URI="([^"]+)"""").replace(line) { m -> "URI=\"" + wrap(abs(base, m.groupValues[1]), ref, quiet) + "\"" }
+            else -> wrap(abs(base, t), ref, quiet)
         }
     }
 

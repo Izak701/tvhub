@@ -279,6 +279,7 @@ class YtPlaylistActivity : AppCompatActivity() {
             YtSheet.Item(R.drawable.ic_queue, "Добавить в очередь") { YtQueue.add(this, v) },
             YtSheet.Item(R.drawable.ic_yt_save, if (later) "Убрать из «Смотреть позже»" else "Сохранить в «Смотреть позже»") {
                 Toast.makeText(this, if (YtStore.toggleLater(this, v)) "Добавлено в «Смотреть позже»" else "Убрано", Toast.LENGTH_SHORT).show() },
+            Favs.ytItem(this, v),
             YtSheet.Item(R.drawable.ic_add, "Сохранить в плейлист") { YtSave.show(this, v) },
             YtSheet.Item(R.drawable.ic_download, "Скачать") { com.kino.app.player.DownloadService.start(this, v.url, v.title, "", ytHeight = 1080) },
             YtSheet.Item(R.drawable.ic_share, "Поделиться") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, v.url), "Поделиться")) })

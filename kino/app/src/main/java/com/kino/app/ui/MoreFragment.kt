@@ -308,7 +308,7 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                     com.kino.app.player.Segments.AUTO to "Пропускать сразу", com.kino.app.player.Segments.OFF to "Выключено")
                 val cur = com.kino.app.player.Segments.introMode(ctx)
                 val rr = row(this, R.drawable.ic_speed, cYellow, "Заставки сериалов: " + (modes.firstOrNull { it.first == cur }?.second ?: ""),
-                    "Kino узнаёт заставку по главам видео и по вашим перемоткам в двух сериях; можно отметить вручную (⋮ → «Отметить конец заставки»)")
+                    "Кнопка «Пропустить» на заставке и титрах. «Пропускать сразу» — только когда Kino уверен")
                 rr.view.setOnClickListener {
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx).setTitle("Заставки сериалов")
                         .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), modes.indexOfFirst { it.first == cur }) { d, w ->
@@ -316,6 +316,12 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                         }.show()
                 }
             }
+            switchRow(this, R.drawable.ic_speed, cYellow, "Находить заставки самому (бета)",
+                "Нейросеть на устройстве слушает начало и конец серии и сравнивает серии между собой. Звук никуда не отправляется",
+                prefs.getBoolean("ai_intro", true)) { prefs.edit().putBoolean("ai_intro", it).apply() }
+            switchRow(this, R.drawable.ic_speed, cYellow, "…и через мобильный интернет",
+                "Для видео одним файлом: начало и конец серии скачиваются ещё раз, это до 100–200 МБ. Потоки (HLS) слушаются всегда в самом лёгком качестве",
+                prefs.getBoolean("ai_mobile", false)) { prefs.edit().putBoolean("ai_mobile", it).apply() }
             if (!isTv(ctx)) switchRow(this, R.drawable.ic_tv, cYellow, "Картинка в картинке",
                 "Вышли на главный экран во время просмотра — видео в маленьком окне", prefs.getBoolean("pip", true)) { prefs.edit().putBoolean("pip", it).apply() }
             if (!isTv(ctx)) switchRow(this, R.drawable.ic_layers, cYellow, "Мини-плеер",

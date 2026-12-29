@@ -88,6 +88,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             f = os.path.join("/tmp/mockv", os.path.basename(p))
             if not os.path.exists(f): self.send_error(404); return
             data = open(f, "rb").read()
+            if os.path.basename(p).startswith("snd"):   # как у настоящих серверов: части файла и свои типы
+                r = self.headers.get("Range", ""); at = int(r[6:].split("-")[0] or 0) if r.startswith("bytes=") else 0
+                if at >= len(data): self.send_response(416); self.send_header("Content-Range", "bytes */%d" % len(data)); self.send_header("Content-Length", "0"); self.end_headers(); return
+                self.send_response(206 if r else 200); self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Type", {"m3u8": "application/vnd.apple.mpegurl", "ts": "video/mp2t"}.get(p.rsplit(".", 1)[-1], "video/mp4"))
+                if r: self.send_header("Content-Range", "bytes %d-%d/%d" % (at, len(data) - 1, len(data)))
+                self.send_header("Content-Length", str(len(data) - at)); self.end_headers()
+                try: self.wfile.write(data[at:])
+                except Exception: pass
+                return
             self.send_response(200); self.send_header("Content-Type", "video/mp4")
             self.send_header("Content-Length", str(len(data))); self.end_headers()
             try: self.wfile.write(data)
