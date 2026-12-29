@@ -28,6 +28,7 @@ ok $(near "$f" outro 210 240) "mp4: титры второй серии найд�
 play 3 snd3.m3u8 "http://10.0.2.2:8000/none.html"; wait4 3; f=$(found 3); echo "3: $f" | tee -a $R
 ok $(near "$f" intro 45 85) "HLS: заставка третьей серии найдена"
 ok $(near "$f" outro 210 240) "HLS: титры третьей серии найдены"
+ok $(python3 -c "import re,sys; m=re.findall(r'recap (\d+)–(\d+)',sys.argv[1]); print(1 if len(m)==1 and int(m[0][0])<=6 and 26<=int(m[0][1])<=37 else 0)" "$f") "HLS: пересказ прошлой серии найден"
 echo "HLS: кусков лёгкого качества $(grep -c 'snd3b_' $OUT/mock.log), полного $(grep -c 'snd3a_' $OUT/mock.log)" | tee -a $R
 adb shell am force-stop $PKG; sleep 1
 play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; sleep 16; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1; shot 95_skip; ui > /tmp/ui.xml

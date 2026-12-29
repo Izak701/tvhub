@@ -14,8 +14,8 @@ import kotlin.math.sin
 
 /**
  * Нейросеть «где в серии заставка или титры» (assets/theme.bin). Обучена для Kino на собранных «сериях»: речь, шумы,
- * музыка под речью и без неё, заставки с песнями и без. Слушает весь отрезок сразу и для каждой секунды выдаёт
- * вероятности: речь, музыка, заставка/титры. Считается на устройстве обычным кодом.
+ * музыка под речью и без неё, заставки с песнями и без, пересказы и анонсы. Слушает весь отрезок сразу и для каждой секунды
+ * выдаёт вероятности: речь, музыка, заставка/титры, нарезка («в предыдущих сериях», «в следующей серии»). Считается на устройстве.
  * Спектр 25 раз в секунду × 48 полос → 4 свёртки внутри секунды → 10 свёрток вдоль времени (видит ±2 минуты).
  */
 class ThemeNet(weights: ByteBuffer) {
@@ -53,9 +53,9 @@ class ThemeNet(weights: ByteBuffer) {
     private val c = listOf(C2(1, 16, 1, 2), C2(16, 32, 2, 2), C2(32, 48, 2, 2), C2(48, 64, 1, 2))
     private val fc = C1(384, D, 1, 1)
     private val tc = listOf(1, 2, 4, 8, 16, 32, 64, 1, 4, 16).map { C1(D, D, 3, it) to C1(D, D, 1, 1) }
-    private val out = C1(D + 2, 3, 1, 1)
+    private val out = C1(D + 2, OUT, 1, 1)
 
-    /** [db] — спектр в дБ, sec × 25 × 48. Возвращает sec × 3 вероятности: речь, музыка, тема. */
+    /** [db] — спектр в дБ, sec × 25 × 48. Возвращает sec × 4 вероятности: речь, музыка, тема, нарезка. */
     fun run(db: FloatArray, sec: Int, tail: Boolean, stop: () -> Boolean = { false }): FloatArray? {
         // громкость записи не важна: считаем относительно её собственной середины
         val e = FloatArray(sec * 25) { f -> var s = 0f; for (k in 0 until MEL) s += db[f * MEL + k]; s / MEL }.sorted()
@@ -91,17 +91,17 @@ class ThemeNet(weights: ByteBuffer) {
         return s0 + s1 + s2 + s3
     }
 
-    companion object { const val MEL = 48; private const val D = 80 }
+    companion object { const val MEL = 48; const val OUT = 4; private const val D = 80 }
 }
 
-/** Отпечаток куска серии: по нему узнаём одинаковый звук в разных сериях. [theme] — что сеть думает о каждой секунде, 0…100. */
-class SoundPrint(val fromMs: Long, val fp: IntArray, val db: ByteArray, val theme: ByteArray) {
+/** Отпечаток куска серии: по нему узнаём одинаковый звук в разных сериях. [theme], [mont] — что сеть думает о каждой секунде: заставка/титры и нарезка сцен, 0…100. */
+class SoundPrint(val fromMs: Long, val fp: IntArray, val db: ByteArray, val theme: ByteArray, val mont: ByteArray) {
     val lenMs: Long get() = fp.size * SoundBrain.HOP_MS
 
     fun write(o: java.io.DataOutputStream) {
         o.writeInt(2); o.writeLong(fromMs); o.writeInt(fp.size)
         val bb = ByteBuffer.allocate(fp.size * 4); bb.asIntBuffer().put(fp); o.write(bb.array()); o.write(db)
-        o.writeInt(theme.size); o.write(theme)
+        o.writeInt(theme.size); o.write(theme); o.write(mont)
     }
 
     companion object {
@@ -112,7 +112,8 @@ class SoundPrint(val fromMs: Long, val fp: IntArray, val db: ByteArray, val them
             val fp = IntArray(n); ByteBuffer.wrap(b).asIntBuffer().get(fp)
             val db = ByteArray(n); i.readFully(db)
             val s = ByteArray(i.readInt().also { require(it in 0..20_000) }); i.readFully(s)
-            return SoundPrint(from, fp, db, s)
+            val m = ByteArray(s.size); i.readFully(m)
+            return SoundPrint(from, fp, db, s, m)
         }
     }
 }
@@ -152,13 +153,13 @@ object SoundBrain {
             fp[f] = bits
             val t = prev; prev = cur; cur = t
         }
-        val sec = min(n / RATE, 600)
-        val theme = ByteArray(sec)
+        val sec = min(n / RATE, 700)
+        val theme = ByteArray(sec); val mont = ByteArray(sec)
         if (net != null && sec > 0) {
             val p = net.run(mel(pcm, n, sec), sec, tail, stop) ?: return null
-            for (t in 0 until sec) theme[t] = (p[t * 3 + 2] * 100).toInt().toByte()
+            for (t in 0 until sec) { theme[t] = (p[t * ThemeNet.OUT + 2] * 100).toInt().toByte(); mont[t] = (p[t * ThemeNet.OUT + 3] * 100).toInt().toByte() }
         }
-        return SoundPrint(fromMs, fp, db, theme)
+        return SoundPrint(fromMs, fp, db, theme, mont)
     }
 
     /** Спектр для сети: 25 кадров в секунду, 48 полос 50…7600 Гц (шкала мел), дБ. */
@@ -255,26 +256,85 @@ object SoundBrain {
         return out.filter { it.end - it.start <= maxMs }
     }
 
+    // ---------------- пересказ прошлых серий, анонс следующей ----------------
+
+    /**
+     * Нарезка из других серий: в [a] подряд идут короткие куски, которые звучат и в [from], но в разных местах.
+     * [skip] — уже найденная заставка: у повторяющейся мелодии кусочки похожи друг на друга, там не ищем. Возвращает края нарезки.
+     */
+    fun clips(a: SoundPrint, from: List<SoundPrint>, skip: List<Span> = emptyList(), limitMs: Long = 240_000): Span? {
+        val n = min(a.fp.size.toLong(), limitMs / HOP_MS).toInt(); val win = 36   // ≈2,3 с
+        if (n < win) return null
+        class Hit(val s: Int, val e: Int, val src: Int, val lag: Int)
+        val hits = ArrayList<Hit>()
+        val okA = BooleanArray(n) { f -> a.db[f] > QUIET && (a.fromMs + f * HOP_MS).let { t -> skip.none { t in it.start - 2000..it.end + 2000 } } &&
+            a.theme.getOrElse((f * HOP_MS / 1000).toInt()) { 0 } < 60 }
+        from.forEachIndexed { src, b ->
+            val m = b.fp.size; val okB = BooleanArray(m) { b.db[it] > QUIET }
+            for (lag in -(n - win)..(m - win)) {
+                val lo = max(0, -lag); val hi = min(n, m - lag); var i = lo; var s = -1; var e = -1
+                while (i + win <= hi) {
+                    var bits = 0; var k = i; var c = 0
+                    while (k < i + win) { bits += if (okA[k] && okB[k + lag]) Integer.bitCount(a.fp[k] xor b.fp[k + lag]) else 16; c++; k += 3 }
+                    var hit = bits < 0.28f * 32 * c
+                    if (hit) { bits = 0; for (q in i until i + win) bits += if (okA[q] && okB[q + lag]) Integer.bitCount(a.fp[q] xor b.fp[q + lag]) else 16; hit = bits < 0.25f * 32 * win }
+                    if (hit) { if (s < 0) s = i; e = i + win } else if (s >= 0 && i > e) { hits += Hit(s, e, src, lag); s = -1 }
+                    i += 9
+                }
+                if (s >= 0) hits += Hit(s, e, src, lag)
+            }
+        }
+        // один и тот же кусок находится на соседних сдвигах — оставляем самый длинный
+        val best = ArrayList<Hit>()
+        for (x in hits.sortedByDescending { it.e - it.s }) if (best.none { min(it.e, x.e) - max(it.s, x.s) > (x.e - x.s) / 3 }) best += x
+        best.removeAll { (it.e - it.s) * HOP_MS > 20_000 }   // длинное — это заставка или повтор сцены
+        best.sortBy { it.s }
+        // куски рядом (до 25 с) складываются в нарезку
+        var out: Span? = null; var g = ArrayList<Hit>()
+        fun close() {
+            val places = ArrayList<Hit>(); for (x in g) if (places.none { it.src == x.src && kotlin.math.abs(it.lag - x.lag) < 24 }) places += x
+            if (places.size >= 3) {
+                val s = g.minOf { it.s }; val e = g.maxOf { it.e }; val heard = g.sumOf { it.e - it.s }
+                if ((e - s) * HOP_MS >= 10_000 && heard > (e - s) * 0.35f) {
+                    val x = Span(a.fromMs + s * HOP_MS, a.fromMs + e * HOP_MS, true); if (out.let { it == null || x.end - x.start > it.end - it.start }) out = x
+                }
+            }
+            g = ArrayList()
+        }
+        for (x in best) { if (g.isNotEmpty() && x.s - g.maxOf { it.e } > 25_000 / HOP_MS) close(); g += x }
+        close()
+        return out
+    }
+
+    /** Нарезка по мнению сети. */
+    fun guessMontage(p: SoundPrint, open: Boolean = false): Span? = guess(p.mont, 10, 150, open)?.let { (a, b) -> Span(p.fromMs + a * 1000L, p.fromMs + b * 1000L, false) }
+
+    /** Средняя уверенность сети на отрезке, 0…100. */
+    fun mean(p: SoundPrint, v: ByteArray, s: Span): Int {
+        val a = ((s.start - p.fromMs) / 1000).toInt().coerceIn(0, v.size); val b = ((s.end - p.fromMs) / 1000).toInt().coerceIn(a, v.size)
+        return if (b <= a) 0 else (a until b).sumOf { v[it].toInt() } / (b - a)
+    }
+
     // ---------------- догадка по одной серии ----------------
 
     /** Заставка, если сравнить ещё не с чем: самый убедительный отрезок по мнению сети. [open] — запись обрывается, край не настоящий. */
-    fun guessIntro(p: SoundPrint, open: Boolean = false): Span? = guess(p, 12, 170, open)?.let { (a, b) -> Span(p.fromMs + a * 1000L, p.fromMs + b * 1000L, false) }
+    fun guessIntro(p: SoundPrint, open: Boolean = false): Span? = guess(p.theme, 12, 170, open)?.let { (a, b) -> Span(p.fromMs + a * 1000L, p.fromMs + b * 1000L, false) }
 
     /** Титры по мнению сети; дошли почти до конца записи — значит, до конца серии. */
-    fun guessOutro(p: SoundPrint): Span? = guess(p, 12, 280, false)?.let { (a, b) ->
+    fun guessOutro(p: SoundPrint): Span? = guess(p.theme, 12, 280, false)?.let { (a, b) ->
         Span(p.fromMs + a * 1000L, if (b >= p.theme.size - 6) p.fromMs + p.lenMs else p.fromMs + b * 1000L, false) }
 
     /** Отрезок с наибольшей суммой уверенности; короткие провалы внутри (голос поверх музыки) прощаются. */
-    private fun guess(p: SoundPrint, lo: Int, hi: Int, open: Boolean): Pair<Int, Int>? {
-        val n = p.theme.size
-        val s = FloatArray(n) { val v = p.theme[it] / 100f; ln((v + 1e-4f) / (1 - v + 1e-4f)).coerceIn(-3f, 4f) }
+    private fun guess(v: ByteArray, lo: Int, hi: Int, open: Boolean): Pair<Int, Int>? {
+        val n = v.size
+        val s = FloatArray(n) { val q = v[it] / 100f; ln((q + 1e-4f) / (1 - q + 1e-4f)).coerceIn(-3f, 4f) + 0.7f }
         var best = 0f; var a = 0; var b = 0; var c = 0f; var st = 0
         for (i in 0 until n) { if (c <= 0) { c = 0f; st = i }; c += s[i]; if (c > best) { best = c; a = st; b = i + 1 } }
         if (b - a !in lo..hi || (open && b > n - 6)) return null
-        val sure = (a until b).sumOf { p.theme[it].toInt() } / (b - a)
+        val sure = (a until b).sumOf { v[it].toInt() } / (b - a)
         return if (sure >= GUESS) a to b else null
     }
-    private const val GUESS = 60
+    private const val GUESS = 30
 
     // ---------------- быстрое преобразование Фурье ----------------
 

@@ -15,7 +15,9 @@ import org.videolan.libvlc.MediaPlayer
 /**
  * Заставки и титры сериалов без ручных отметок. В фоне слушаем начало и конец серии:
  *  • одинаковый звук в двух сериях — точно заставка/титры ([SoundBrain.common]);
- *  • пока серия одна — решает нейросеть [ThemeNet].
+ *  • пока серия одна — решает нейросеть [ThemeNet];
+ *  • короткие куски из других серий подряд — пересказ «в предыдущих сериях» или анонс следующей ([SoundBrain.clips]).
+ * Заставка ищется где угодно в первых 8–10 минутах: до неё бывают пересказ и целая сцена.
  * Всё считается на устройстве; хранятся только отпечатки (десятки КБ на серию), сам звук сразу удаляется.
  */
 object IntroFinder {
@@ -23,7 +25,8 @@ object IntroFinder {
     class Req(val series: String, val ep: String, val url: String, val ref: String, val durMs: Long)
     class Found(val segs: List<Segments.Seg>, val note: String, val failed: Boolean = false)
 
-    private const val HEAD = 480   // сколько секунд слушаем в начале и
+    private const val HEAD = 480   // сколько секунд слушаем в начале (у длинных серий — LONG: первая сцена там бывает на 8 минут)
+    private const val LONG = 600
     private const val TAIL = 300   // в конце
     private const val SOON = 100   // первая проба: начало серии, пока скачивается остальное
     private const val METERED = 30_000_000L   // столько тратим на серию через мобильный интернет, если видео — один файл
@@ -49,12 +52,12 @@ object IntroFinder {
                 val head = File(dir, hash(r.ep) + I); val tail = File(dir, hash(r.ep) + O)
                 if (head.exists() && r.durMs > 0 && !tail.exists()) say(Found(result(dir, r), "Слушаю конец серии…"))
                 var why = ""
-                if (!head.exists() || (r.durMs > 0 && !tail.exists())) why = listen(c, r, head, tail, { p -> early(dir, r, p)?.let { say(Found(listOf(it), "Слушаю серию…")) } }) { say(Found(result(dir, r), "Слушаю конец серии…")) }
+                if (!head.exists() || (r.durMs > 0 && !tail.exists())) why = listen(c, r, head, tail, { p -> early(dir, r, p).takeIf { it.isNotEmpty() }?.let { say(Found(it, "Слушаю серию…")) } }) { say(Found(result(dir, r), "Слушаю конец серии…")) }
                 trim(c, dir)
                 val segs = result(dir, r)
                 log("«${r.series}» ${r.ep}: ${segs.joinToString { "${it.cat} ${it.start / 1000}–${it.end / 1000}${if (it.sure) "" else "?"}" }} $why")
                 Found(segs, when {
-                    segs.isNotEmpty() -> segs.joinToString(", ") { (if (it.cat == "intro") "заставка " else "титры ") + time(it.start) + "–" + time(it.end) + if (it.sure) "" else " (догадка)" }
+                    segs.isNotEmpty() -> segs.joinToString(", ") { when (it.cat) { "intro" -> "заставка "; "outro" -> "титры "; Segments.RECAP -> "пересказ "; else -> "анонс " } + time(it.start) + "–" + time(it.end) + if (it.sure) "" else " (догадка)" }
                     why.isNotEmpty() -> why
                     (dir.listFiles { f -> f.name.endsWith(I) }?.size ?: 0) < 2 -> "В этой серии не нашлось. После второй серии сравню"
                     else -> "Общей заставки нет"
@@ -76,18 +79,58 @@ object IntroFinder {
         for (ext in listOf(I, O)) {
             val p = load(File(dir, me + ext)) ?: continue
             val same = SoundBrain.vote(others(dir, me, ext).mapNotNull { (o, far) -> SoundBrain.common(p, o, if (far) 20_000 else 8_000) }, if (ext == I) 240_000 else 300_000)
-            if (ext == I) {
-                val l = same.sortedByDescending { it.end - it.start }.take(3).ifEmpty { listOfNotNull(SoundBrain.guessIntro(p)) }
-                out += l.map { Segments.Seg(it.start, it.end, "intro", it.sure) }
-            } else {
-                val end = p.fromMs + p.lenMs
-                val l = same.ifEmpty { listOfNotNull(SoundBrain.guessOutro(p)) }
-                out += l.map { Segments.Seg(it.start, if (r.durMs > 0 && it.end > minOf(end, r.durMs) - 12_000) r.durMs else it.end, "outro", it.sure) }
+            if (ext == I) out += head(dir, me, p, same, false)
+            else {
+                val end = p.fromMs + p.lenMs; val last = if (r.durMs > 0) minOf(end, r.durMs) else end
+                fun fin(t: Long) = if (r.durMs > 0 && t > last - 12_000) r.durMs else t
+                // анонс — куски серии, которую уже послушали заранее, или нарезка по мнению сети: у самого конца либо вплотную к титрам
+                val l = own(p, same).ifEmpty { listOfNotNull(SoundBrain.guessOutro(p)) }
+                val cut = SoundBrain.clips(p, prints(dir, me, listOf(I)), own(p, same), Long.MAX_VALUE); val net = SoundBrain.guessMontage(p)
+                fun near(x: SoundBrain.Span) = x.end > last - 15_000 || l.any { o -> kotlin.math.abs(o.start - x.end) < 15_000 || kotlin.math.abs(x.start - o.end) < 15_000 }
+                val t = join(cut, net)?.takeIf(::near) ?: net?.takeIf(::near)
+                out += l.mapNotNull { o -> trimBy(o, t) }.map { Segments.Seg(it.start, fin(it.end), "outro", it.sure) }
+                if (t != null) out += Segments.Seg(t.start, fin(t.end), Segments.TEASER, t.sure)
             }
         }
         // короткая серия: начало и конец перекрываются — титры не считаем ещё и заставкой
-        return out.filterNot { a -> a.cat == "intro" && out.any { b -> b.cat == "outro" && a.end > b.start } }.sortedBy { it.start }
+        return out.filterNot { a -> (a.cat == "intro" || a.cat == Segments.RECAP) && out.any { b -> (b.cat == "outro" || b.cat == Segments.TEASER) && a.end > b.start } }.sortedBy { it.start }
     }
+
+    /** Начало серии: пересказ (если есть) и заставка, где бы она ни стояла. */
+    private fun head(dir: File, me: String, p: SoundPrint, same: List<SoundBrain.Span>, open: Boolean): List<Segments.Seg> {
+        val cut = SoundBrain.clips(p, prints(dir, me, listOf(I, O)), own(p, same)); val net = SoundBrain.guessMontage(p, open)
+        var rec = join(cut, net)?.takeIf { it.start < 90_000 } ?: net?.takeIf { it.start < 45_000 }   // без подтверждения верим только у самого начала
+        val edge = if (open) p.fromMs + p.lenMs - 6000 else Long.MAX_VALUE
+        val list = own(p, same).filter { it.end < edge }.sortedByDescending { it.end - it.start }.take(3).ifEmpty { listOfNotNull(SoundBrain.guessIntro(p, open)) }
+            .mapNotNull { trimBy(it, rec) }
+        // одинаковая в каждой серии подложка пересказа — это пересказ, а не заставка
+        val (re, intro) = list.partition { SoundBrain.mean(p, p.mont, it) >= 60 && SoundBrain.mean(p, p.theme, it) < 30 }
+        if (rec == null) rec = re.firstOrNull { it.start < 45_000 }
+        // пересказ кончается ровно там, где началась заставка
+        rec?.let { x -> intro.firstOrNull { it.start in x.end - 5000..x.end + 5000 }?.let { rec = x.copy(end = it.start) } }
+        return intro.map { Segments.Seg(it.start, it.end, "intro", it.sure) } + listOfNotNull(rec?.let { Segments.Seg(it.start, it.end, Segments.RECAP, it.sure) })
+    }
+
+    /** Куски прошлых серий нашлись — нарезка есть точно; края берём у сети, если она видит её же. */
+    private fun join(cut: SoundBrain.Span?, net: SoundBrain.Span?): SoundBrain.Span? = when {
+        cut == null -> null
+        net == null || minOf(cut.end, net.end) <= maxOf(cut.start, net.start) -> cut
+        else -> SoundBrain.Span(minOf(cut.start, net.start), maxOf(cut.end, net.end), true)
+    }
+
+    /** Совпадения, похожие на заставку: короткое и не музыкальное — скорее повтор сцены из прошлой серии. */
+    private fun own(p: SoundPrint, l: List<SoundBrain.Span>) = l.filter { it.end - it.start >= 20_000 || SoundBrain.mean(p, p.theme, it) >= 25 }
+
+    /** Отрезок без части, занятой нарезкой; null — ничего не осталось. */
+    private fun trimBy(s: SoundBrain.Span, m: SoundBrain.Span?): SoundBrain.Span? {
+        if (m == null || s.end <= m.start || s.start >= m.end) return s
+        val a = SoundBrain.Span(s.start, m.start, s.sure); val b = SoundBrain.Span(m.end, s.end, s.sure)
+        return (if (a.end - a.start > b.end - b.start) a else b).takeIf { it.end - it.start >= 8000 }
+    }
+
+    /** Отпечатки трёх последних других серий этого сериала. */
+    private fun prints(dir: File, me: String, ext: List<String>) = ext.flatMap { x ->
+        dir.listFiles { f -> f.name.endsWith(x) && !f.name.startsWith(me) }.orEmpty().sortedByDescending { it.lastModified() }.take(3).mapNotNull { load(it) } }
 
     /**
      * С кем сравнивать: другие серии этого сериала. Их нет — недавно просмотренное под другими именами (true):
@@ -102,11 +145,10 @@ object IntroFinder {
         return last(far, 8).map { it to true }
     }
 
-    /** Готово только самое начало: заставка, которая в нём целиком уместилась. */
-    private fun early(dir: File, r: Req, p: SoundPrint): Segments.Seg? {
-        val edge = p.fromMs + p.lenMs - 6000
-        val same = SoundBrain.vote(others(dir, hash(r.ep), I).mapNotNull { (o, far) -> SoundBrain.common(p, o, if (far) 20_000 else 8_000) }, 240_000).filter { it.end < edge }.maxByOrNull { it.end - it.start }
-        return (same ?: SoundBrain.guessIntro(p, open = true))?.let { Segments.Seg(it.start, it.end, "intro", it.sure) }
+    /** Готово только самое начало: пересказ и заставка, которые в нём целиком уместились. */
+    private fun early(dir: File, r: Req, p: SoundPrint): List<Segments.Seg> {
+        val same = SoundBrain.vote(others(dir, hash(r.ep), I).mapNotNull { (o, far) -> SoundBrain.common(p, o, if (far) 20_000 else 8_000) }, 240_000)
+        return head(dir, hash(r.ep), p, same, true).sortedBy { it.start }
     }
 
     /** Храним 6 последних серий сериала и 40 сериалов. */
@@ -141,12 +183,13 @@ object IntroFinder {
         }
         val dur = list?.let { (it.total * 1000).toLong() }?.takeIf { it > 0 } ?: r.durMs
         if (dur in 1 until 150_000) return "Серия слишком короткая"
-        var headSec = if (dur > 0) minOf(HEAD.toLong(), dur / 2000).toInt() else HEAD
+        var headSec = if (dur > 0) minOf((if (dur > 35 * 60_000) LONG else HEAD).toLong(), dur / 2000).toInt() else HEAD
+        var tailMax = TAIL
         if (budget < Long.MAX_VALUE) {
             val size = StreamProxy.size(url, ref)
-            val fit = if (size > 0 && dur > 0) minOf(budget * (dur / 1000) / size, HEAD.toLong()).toInt() else 0
+            val fit = if (size > 0 && dur > 0) minOf(budget * (dur / 1000) / size, 100_000L).toInt() else 0   // на сколько секунд хватает
             if (fit < 90) return "Жду Wi‑Fi: видео одним большим файлом"
-            headSec = minOf(headSec, fit)
+            headSec = minOf(headSec, fit); tailMax = minOf(TAIL, fit - headSec)
         }
         fun part(from: Int, to: Int, f: File) {
             val t0 = System.currentTimeMillis()
@@ -172,8 +215,8 @@ object IntroFinder {
             } finally { wav.delete() }
         }
         if (!head.exists()) { part(0, headSec, head); headDone() }
-        if (budget < Long.MAX_VALUE) return "Конец серии послушаю через Wi‑Fi"
-        if (dur > 0 && !tail.exists()) { val end = (dur / 1000).toInt(); part(end - minOf(TAIL, end * 35 / 100), end, tail) }
+        if (tailMax < 60) return "Конец серии послушаю через Wi‑Fi"
+        if (dur > 0 && !tail.exists()) { val end = (dur / 1000).toInt(); part(end - minOf(tailMax, end * 35 / 100), end, tail) }
         return ""
     }
 

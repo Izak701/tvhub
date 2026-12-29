@@ -697,12 +697,21 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         return d.next()?.let { e -> listOf(d.seasonLabel(e).takeIf { d.seasons.size > 1 }.orEmpty(), e.label).filter { it.isNotBlank() }.joinToString(" · ") to { playEpisode(e) } }
     }
 
+    /**
+     * Где кончилась сама серия: титры (или анонс), которые идут до конца файла, — их находит нейросеть.
+     * После титров есть ещё сцена, или их не нашли — null: плашка появится за полминуты до конца.
+     */
+    private fun creditsStart(l: List<com.kino.app.player.Segments.Seg>): Long? {
+        var at = duration - 3000; var from: Long? = null
+        for (g in l.filter { it.cat == "outro" || it.cat == com.kino.app.player.Segments.TEASER }.sortedByDescending { it.end })
+            if (g.end >= at) { at = g.start - 15_000; from = g.start } else break
+        return from
+    }
+
     /** Титры пошли — предлагаем следующую; отмотали назад — убираем. */
     private fun checkNextEp(t: Long) {
         val uri = svc?.current()?.uri ?: return
-        // титры нашлись по звуку и идут до самого конца — плашка появляется вместе с ними
-        val credits = soundSegs.lastOrNull { it.cat == "outro" && it.end >= duration - 3000 }?.start ?: Long.MAX_VALUE
-        val tail = duration > 0 && t >= minOf(credits, duration - com.kino.app.data.Repo.tailMs(duration)) && t < duration
+        val tail = duration > 0 && t < duration && t >= minOf(creditsStart(soundSegs) ?: Long.MAX_VALUE, duration - 30_000)
         if (tail && nextEpHidden != uri && !sleepAtEnd && !inPip()) showNextEp((if ((svc?.index ?: 0) < (svc?.items?.lastIndex ?: 0)) "Следующее видео через " else "Следующая серия через ") + fmt(duration - t))
         else if (seenOnOpen != uri) hideNextEp()
     }
@@ -720,8 +729,39 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val card = nextEpCard ?: buildNextEp().also { nextEpCard = it }
         (card.getChildAt(0) as TextView).text = head
         (card.getChildAt(1) as TextView).text = nx.first
+        if (card.visibility != View.VISIBLE) { nextEpSince = android.os.SystemClock.uptimeMillis(); pickNextEp(0) }
         card.visibility = View.VISIBLE
         skipChip?.visibility = View.GONE
+    }
+
+    /** ТВ: какая кнопка плашки выбрана пультом (0 — «Смотреть», 1 — «Скрыть»). */
+    private var nextEpSel = 0
+    private var nextEpSince = 0L
+    private fun pickNextEp(i: Int) {
+        nextEpSel = i
+        if (!isTv()) return
+        val row = nextEpCard?.getChildAt(2) as? android.view.ViewGroup ?: return
+        for (k in 0 until row.childCount) (row.getChildAt(k) as TextView).let { b ->
+            (b.background as android.graphics.drawable.GradientDrawable).setColor(if (k == i) android.graphics.Color.WHITE else 0x33FFFFFF)
+            b.setTextColor(if (k == i) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            b.isSelected = k == i
+        }
+    }
+
+    /** ТВ: плашка на экране — ◀/▶ выбирают кнопку, ОК нажимает её; видео не перематывается. */
+    private fun nextEpKey(e: KeyEvent): Boolean {
+        if (!isTv() || !nextEpShown() || controlsVisible || locked) return false
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT ->
+                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) { pickNextEp(if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) 0 else 1); android.util.Log.i("KinoNext", "выбрано $nextEpSel, место ${svc?.vlcTime()}") }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                // плашка выскочила прямо под палец, когда нажимали паузу, — серию не переключаем
+                if (android.os.SystemClock.uptimeMillis() - nextEpSince < 1000) return e.repeatCount > 0
+                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) { android.util.Log.i("KinoNext", "ОК на $nextEpSel"); if (nextEpSel == 0) goNextEp() else closeNextEp() }
+            }
+            else -> return false
+        }
+        return true
     }
 
     private fun hideNextEp() { nextEpCard?.visibility = View.GONE }
@@ -735,6 +775,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 20 * dp; setColor(if (main) android.graphics.Color.WHITE else 0x33FFFFFF) }
             setOnClickListener { click() }
+            setOnFocusChangeListener { _, on -> if (on) pickNextEp(if (main) 0 else 1) }
         }
         val c = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL; isClickable = true; visibility = View.GONE
@@ -743,7 +784,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             addView(TextView(context).apply { textSize = 13f; setTextColor(0xFFB8B8C0.toInt()) })
             addView(TextView(context).apply { textSize = 17f; maxLines = 2; maxWidth = px(280); ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(android.graphics.Color.WHITE); setPadding(0, px(3), 0, px(10)) })
             addView(android.widget.LinearLayout(context).apply {
-                addView(btn(if (isTv()) "▶  Смотреть (ОК)" else "▶  Смотреть", true) { goNextEp() })
+                addView(btn("▶  Смотреть", true) { goNextEp() })
                 addView(btn("Скрыть", false) { closeNextEp() }, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
             })
         }
@@ -964,8 +1005,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun segMode(seg: com.kino.app.player.Segments.Seg): String =
         if (svc?.sponsor?.isNotEmpty() == true) com.kino.app.player.Segments.mode(this, seg.cat)
         else com.kino.app.player.Segments.introMode(this).let {
-            // догадку не перематываем сами; титры последней серии — тоже
-            if (it == com.kino.app.player.Segments.AUTO && (!seg.sure || (seg.cat == "outro" && nextUp() == null))) com.kino.app.player.Segments.ASK else it
+            // догадку и анонс не перематываем сами; титры последней серии — тоже
+            if (it == com.kino.app.player.Segments.AUTO && (!seg.sure || seg.cat == com.kino.app.player.Segments.TEASER || (seg.cat == "outro" && nextUp() == null))) com.kino.app.player.Segments.ASK else it
         }
 
     /** Кнопка «Пропустить …»: показываем, пока идёт отрезок; «Пропускать сразу» — без вопроса (один раз). */
@@ -979,7 +1020,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (introChecked != key) { introChecked = key; autoTries = 0 }
             // сразу после старта VLC иногда теряет перемотку: место не сменилось — повторяем (но не когда сами вернулись в заставку)
             if (autoTries == 0 || (autoTries in 1..3 && now - autoAt > 2500 && svc?.isPlayingNow() == true)) {
-                autoTries++; autoAt = now; svc?.seekTo(seg.end); info(if (seg.cat == "outro") "Титры пропущены" else "Заставка пропущена")
+                autoTries++; autoAt = now; svc?.seekTo(seg.end); info(com.kino.app.player.Segments.skipped(seg.cat))
             }
             chip.visibility = View.GONE; return
         }
@@ -1027,8 +1068,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (soundFor == it.uri) return
         if (soundSince < 0 || soundSince > t) soundSince = t
         if (duration <= 0 || t - soundSince < 2500 || s.vlcIsBusy) return
-        if (soundTryUri != it.uri) { soundTryUri = it.uri; soundTries = 0 }
-        soundFor = it.uri; soundSince = -1; soundSegs = emptyList(); soundNote = ""
+        if (soundTryUri != it.uri) { soundTryUri = it.uri; soundTries = 0; soundSegs = emptyList() }
+        soundFor = it.uri; soundSince = -1; soundNote = ""
         if (!com.kino.app.player.IntroFinder.on(this)) { soundNote = "Выключено в настройках"; return }
         val (series, ep) = soundKey(epName(it) ?: it.name, it.uri) ?: run { soundNote = "Только для сериалов"; return }
         // самое лёгкое качество: звук тот же, трафика меньше
@@ -1042,7 +1083,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             soundSegs = f.segs; soundNote = f.note
             // связь подвела — ещё две попытки по ходу серии
             if (f.failed && soundTries++ < 2) handler.postDelayed({ if (soundFor == it.uri) soundFor = "" }, 30_000L * soundTries)
-            svc?.creditsAt = f.segs.lastOrNull { g -> g.cat == "outro" && g.sure && g.end >= duration - 3000 }?.start ?: 0
+            svc?.creditsAt = creditsStart(f.segs.filter { g -> g.sure }) ?: 0
             drawSegments()
         }
     }
@@ -1051,13 +1092,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun soundAhead(d: EpisodeDriver, e: EpisodeDriver.Ep, url: String) {
         if (!com.kino.app.player.IntroFinder.on(this)) return
         val (series, ep) = soundKey(epFullName(d, e), url) ?: return
-        com.kino.app.player.IntroFinder.want(this, com.kino.app.player.IntroFinder.Req(series, ep, url, com.kino.app.player.StreamHeaders.referer(url, e.href.ifBlank { d.page }), 0)) {}
+        com.kino.app.player.IntroFinder.want(this, com.kino.app.player.IntroFinder.Req(series, ep, url, com.kino.app.player.StreamHeaders.referer(url, e.href.ifBlank { d.page }), 0)) {
+            if (!isDestroyed && it.segs.isNotEmpty()) soundFor = ""   // теперь есть с чем сравнить и текущую серию: заставка точнее, виден анонс
+        }
     }
 
     private fun soundMenu() {
         val it = svc?.current() ?: return
         val b = MaterialAlertDialogBuilder(this).setTitle("Заставка и титры")
-            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Со второй серии сериала границы точные: сравнивается звук. По одной серии решает нейросеть, она может ошибиться.")
+            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Со второй серии сериала границы точные: сравнивается звук. По одной серии решает нейросеть, она может ошибиться. Пересказ прошлых серий и анонс следующей ищутся отдельно.")
             .setPositiveButton("Понятно", null)
         soundKey(epName(it) ?: it.name, it.uri)?.let { (a, e) ->
             if (com.kino.app.player.IntroFinder.on(this)) b.setNeutralButton("Послушать заново") { _, _ -> com.kino.app.player.IntroFinder.forget(this, a, e); soundFor = ""; soundSince = -1; soundNote = "Слушаю серию…" }
@@ -2213,6 +2256,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (nextPanel != null && event.action == KeyEvent.ACTION_UP &&
             (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) { hideNextPanel(); return true }
         if (nextPanel != null && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)) return true
+        if (nextPanel == null && nextEpKey(event)) return true
         // кнопки наушников/колонки — та же логика, что и в фоне (1/2/3 нажатия)
         if (com.kino.app.player.MediaKeys.isMedia(event.keyCode)) {
             svc?.keys?.handle(event)?.let { if (it) return true }
@@ -2242,7 +2286,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { navPrev(); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
                 // панель скрыта — пауза/продолжить и показать панель; на строке перемотки «ОК» — тоже пауза
-                if (!controlsVisible && (goNextEp() || skipNow())) return true
+                if (!controlsVisible && skipNow()) return true
                 else if (!controlsVisible) { togglePlay(); setControls(true); return true }
                 else if (currentFocus === seek) { togglePlay(); scheduleHide(); return true }
             // YouTube: ▼ — следующее видео, ▲ — предыдущее (как лента в приложении YouTube)
