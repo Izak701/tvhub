@@ -53,6 +53,7 @@ class DownloadsFragment : Fragment(), Refreshable {
             MaterialAlertDialogBuilder(c).setTitle("Сколько видео качать сразу")
                 .setSingleChoiceItems(arrayOf("По одному, друг за другом", "Два сразу", "Три сразу"), Downloads.parallel - 1) { d, w -> Downloads.parallel = w + 1; d.dismiss(); refresh() }.show()
         }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
+        chip(c, "📁 Папка") { (activity as? MainActivity)?.openFolder(FilesFragment.kinoDir()) }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
         root.addView(bar)
         val box = android.widget.FrameLayout(c)
         list = RecyclerView(c).apply { layoutManager = LinearLayoutManager(c); adapter = ad; itemAnimator = null; clipToPadding = false; setPadding(px(8), 0, px(8), px(16)) }
@@ -78,9 +79,9 @@ class DownloadsFragment : Fragment(), Refreshable {
     override fun refresh() {
         val l = list ?: return
         // сначала то, что качается, затем очередь по порядку, прерванное и готовое
-        val now = Downloads.items.sortedWith(compareBy<Item> { when (it.state) { St.RUNNING -> 0; St.QUEUED -> 1; St.PAUSED, St.ERROR -> 2; St.DONE -> 3 } }
+        val now = Downloads.items.sortedWith(compareBy<Item> { when (it.state) { St.RUNNING -> 0; St.PREP, St.QUEUED -> 1; St.PAUSED, St.ERROR -> 2; St.DONE -> 3 } }
             .thenBy { if (it.state == St.DONE) -it.time else it.time })
-        val run = now.count { it.state == St.RUNNING }; val wait = now.count { it.state == St.QUEUED }; val halt = now.count { it.state == St.PAUSED || it.state == St.ERROR }
+        val run = now.count { it.state == St.RUNNING }; val wait = now.count { it.state == St.QUEUED || it.state == St.PREP }; val halt = now.count { it.state == St.PAUSED || it.state == St.ERROR }
         val speed = now.sumOf { it.speed }.toLong()
         sub?.text = listOf(if (run > 0) "качается $run" else "", if (wait > 0) "в очереди $wait" else "", if (halt > 0) "прервано $halt" else "",
             "готово ${now.size - run - wait - halt}", if (run > 0) "${Downloads.mb(speed)}/с" else "").filter { it.isNotEmpty() }.joinToString(" · ")
@@ -137,9 +138,9 @@ class DownloadsFragment : Fragment(), Refreshable {
             info.setTextColor(if (i.state == St.ERROR) 0xFFFF8A80.toInt() else col(R.color.text2))
             val p = i.percent()
             bar.visibility = if (i.state == St.DONE) View.GONE else View.VISIBLE
-            bar.isIndeterminate = i.state == St.RUNNING && p < 0
+            bar.isIndeterminate = (i.state == St.RUNNING && p < 0) || (i.state == St.PREP && i.note.isNotEmpty())
             bar.progress = p.coerceAtLeast(0)
-            val busy = i.state == St.RUNNING || i.state == St.QUEUED
+            val busy = i.state == St.RUNNING || i.state == St.QUEUED || i.state == St.PREP
             go.setImageResource(if (busy) R.drawable.ic_pause else if (i.state == St.DONE) R.drawable.ic_play else R.drawable.ic_download)
             go.contentDescription = if (busy) "Пауза" else if (i.state == St.DONE) "Смотреть" else "Продолжить"
         }
@@ -147,7 +148,7 @@ class DownloadsFragment : Fragment(), Refreshable {
 
     private fun act(i: Item) {
         when (i.state) {
-            St.RUNNING, St.QUEUED -> Downloads.pause(i)
+            St.RUNNING, St.QUEUED, St.PREP -> Downloads.pause(i)
             St.PAUSED, St.ERROR -> Downloads.resume(i)
             St.DONE -> play(i)
         }
@@ -169,7 +170,7 @@ class DownloadsFragment : Fragment(), Refreshable {
         when (i.state) {
             St.DONE -> o += "Смотреть" to { play(i) }
             St.RUNNING -> o += "Пауза" to { Downloads.pause(i) }
-            St.QUEUED -> { o += "Качать следующим" to { Downloads.first(i) }; o += "Пауза" to { Downloads.pause(i) } }
+            St.QUEUED, St.PREP -> { o += "Качать следующим" to { Downloads.first(i) }; o += "Пауза" to { Downloads.pause(i) } }
             else -> { o += "Продолжить" to { Downloads.resume(i) }; o += "Качать следующим" to { Downloads.first(i) } }
         }
         if (i.referer.startsWith("http")) o += "Открыть страницу сайта" to { startActivity(android.content.Intent(c, WebPlayerActivity::class.java).putExtra("url", i.referer)) }

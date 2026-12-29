@@ -979,7 +979,7 @@ Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try
         if (siteStream != url || sec < 5) return
         val pos = (sec * 1000).toLong(); val len = (dur * 1000).toLong(); val now = System.currentTimeMillis()
         Repo.progressKeys(url, siteName(), sitePage).forEach { k ->
-            Repo.progress.getOrPut(k) { Progress() }.apply { position = pos; duration = len; time = now; watched = pos > len * 0.92 }
+            Repo.progress.getOrPut(k) { Progress() }.apply { position = pos; duration = len; time = now; watched = Repo.seen(pos, len) }
         }
         if (now - siteSavedAt > 10_000) { siteSavedAt = now; Repo.saveProgress() }
     }

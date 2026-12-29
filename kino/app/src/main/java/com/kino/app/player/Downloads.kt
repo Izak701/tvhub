@@ -21,7 +21,8 @@ import java.util.concurrent.Executors
  * перезагрузки загрузка продолжается с того места, где остановилась. Качает [DownloadService], показывает DownloadsFragment.
  */
 object Downloads {
-    enum class St { QUEUED, RUNNING, PAUSED, ERROR, DONE }
+    /** PREP — серия с сайта, ссылки на видео ещё нет: её получит [com.kino.app.ui.SeasonPrep]. */
+    enum class St { PREP, QUEUED, RUNNING, PAUSED, ERROR, DONE }
     const val GO = 0; const val PAUSE = 1; const val REMOVE = 2
 
     class Item(val id: String, @Volatile var url: String, val name: String, val referer: String, val ua: String, val ytHeight: Int) {
@@ -37,6 +38,10 @@ object Downloads {
         @Volatile var file = ""
         @Volatile var error = ""
         @Volatile var time = System.currentTimeMillis()
+        /** серия с сайта: страница, подпись, сезон (JSON) — по ним ссылку можно получить заново */
+        @Volatile var ep = ""
+        /** сколько было скачано, когда ссылка устарела в прошлый раз: без нового прогресса второй раз не просим */
+        @Volatile var staleAt = -1L
         // --- только пока качается, на диск не пишем
         @Volatile var pct = -1
         @Volatile var speed = 0.0
@@ -65,6 +70,7 @@ object Downloads {
 
         /** «45 % · ещё 12:40 · 3,4 МБ/с · 120 из 260 МБ» */
         fun line(): String = when (state) {
+            St.PREP -> if (note.isEmpty()) listOf("В очереди", percent().takeIf { it > 0 }?.let { "$it %" }.orEmpty()) else listOf(note.replaceFirstChar { it.uppercase() })
             St.QUEUED -> listOf("В очереди", percent().takeIf { it > 0 }?.let { "$it %" }.orEmpty(), if (got > 0) size() else "")
             St.RUNNING -> if (stop != GO) listOf("Останавливаю…") else listOf(percent().takeIf { it >= 0 }?.let { "$it %" }.orEmpty(), note, eta(), net(), size())
             St.PAUSED -> listOf("Пауза", percent().takeIf { it >= 0 }?.let { "$it %" }.orEmpty(), size())
@@ -100,7 +106,7 @@ object Downloads {
                     // Kino закрылся посреди загрузки — она снова в очереди и продолжится, когда Kino откроют
                     state = runCatching { St.valueOf(o.getString("st")) }.getOrDefault(St.PAUSED).let { if (it == St.RUNNING) St.QUEUED else it }
                     got = o.optLong("got"); total = o.optLong("total", -1); seg = o.optInt("seg"); segs = o.optInt("segs"); durMs = o.optLong("dur")
-                    uri = o.optString("uri"); file = o.optString("file"); error = o.optString("err"); time = o.optLong("t")
+                    uri = o.optString("uri"); file = o.optString("file"); error = o.optString("err"); time = o.optLong("t"); ep = o.optString("ep")
                 }
             }
         }.onFailure { android.util.Log.e("KinoDL", "список загрузок", it) }
@@ -144,7 +150,7 @@ object Downloads {
                 synchronized(i) {
                     a.put(JSONObject().put("id", i.id).put("url", i.url).put("name", i.name).put("ref", i.referer).put("ua", i.ua).put("yt", i.ytHeight)
                         .put("st", i.state.name).put("got", i.got).put("total", i.total).put("seg", i.seg).put("segs", i.segs).put("dur", i.durMs)
-                        .put("uri", i.uri).put("file", i.file).put("err", i.error).put("t", i.time))
+                        .put("uri", i.uri).put("file", i.file).put("err", i.error).put("t", i.time).put("ep", i.ep))
                 }
             }
             val tmp = File(app.filesDir, "downloads.json.new"); tmp.writeText(a.toString())
@@ -154,11 +160,14 @@ object Downloads {
 
     fun changed() { save(); ui.post { onChange?.invoke() } }
 
-    fun active() = items.count { it.state == St.QUEUED || it.state == St.RUNNING }
+    fun active() = items.count { it.state == St.PREP || it.state == St.QUEUED || it.state == St.RUNNING }
 
     /** Продолжить очередь, если есть что качать. Из фона Android службу запустить не даст — тогда продолжим при открытии Kino. */
     fun kick() {
-        if (items.none { it.state == St.QUEUED }) return
+        val prep = com.kino.app.ui.SeasonPrep.busy()
+        if (items.none { it.state == St.QUEUED } && !prep) return
+        if (prep) com.kino.app.ui.SeasonPrep.kick()
+        if (DownloadService.poke()) return
         runCatching { ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java)) }
             .onFailure { android.util.Log.w("KinoDL", "очередь подождёт открытия Kino: ${it.message}") }
     }
@@ -176,23 +185,44 @@ object Downloads {
         return true
     }
 
+    /**
+     * Серии с сайта: сразу видны в списке, ссылку каждая получит, когда до неё дойдёт очередь.
+     * @param eps название → описание серии (JSON). @return сколько добавлено (уже стоящие в очереди и скачанные не повторяем)
+     */
+    fun addSeason(eps: List<Pair<String, JSONObject>>, referer: (JSONObject) -> String, ua: String): Int {
+        val now = System.currentTimeMillis()
+        var n = 0
+        eps.forEachIndexed { k, (name, o) ->
+            val old = items.firstOrNull { it.ep.isNotEmpty() && it.name == name && it.state != St.DONE }
+            if (old != null) { if (old.state == St.PAUSED || old.state == St.ERROR) { resume(old); n++ }; return@forEachIndexed }
+            items.add(0, Item(java.util.UUID.randomUUID().toString().take(12), "", name, referer(o), ua, 0).apply { ep = o.toString(); state = St.PREP; time = now + k })
+            n++
+        }
+        changed(); kick()
+        return n
+    }
+
     fun pause(i: Item) {
-        if (i.state == St.QUEUED) i.state = St.PAUSED
+        if (i.state == St.QUEUED || i.state == St.PREP) i.state = St.PAUSED
         else if (i.state == St.RUNNING) { i.stop = PAUSE; hangUp(i) }
         changed()
     }
 
     fun resume(i: Item) {
         if (i.state == St.RUNNING) i.stop = GO
-        else if (i.state != St.DONE) { i.error = ""; i.stop = GO; i.state = St.QUEUED }
+        else if (i.state != St.DONE) {
+            // серия с сайта: ссылки нет или загрузка на ней оборвалась — сначала свежая ссылка, качаем с того же места
+            val fresh = i.ep.isNotEmpty() && (i.url.isEmpty() || i.state == St.ERROR)
+            i.error = ""; i.stop = GO; i.staleAt = -1; i.state = if (fresh) St.PREP else St.QUEUED
+        }
         changed(); kick()
     }
 
-    fun pauseAll() = items.forEach { if (it.state == St.QUEUED || it.state == St.RUNNING) pause(it) }
+    fun pauseAll() = items.forEach { if (it.state == St.PREP || it.state == St.QUEUED || it.state == St.RUNNING) pause(it) }
     fun resumeAll() = items.reversed().forEach { if (it.state == St.PAUSED || it.state == St.ERROR) resume(it) }
 
     /** Качать следующим. */
-    fun first(i: Item) { i.time = (items.filter { it.state == St.QUEUED }.minOfOrNull { it.time } ?: i.time) - 1; resume(i) }
+    fun first(i: Item) { i.time = (items.filter { it.state == St.QUEUED || it.state == St.PREP }.minOfOrNull { it.time } ?: i.time) - 1; resume(i) }
 
     /** Убрать из списка; [file] — вместе с файлом (недокачанный удаляется всегда). */
     fun remove(i: Item, file: Boolean) {
