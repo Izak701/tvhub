@@ -1276,6 +1276,11 @@ class MainActivity : Activity() {
         add(L.t("Состояние системы"), if (Health.launcherService(this)) L.t("всё ли работает · облегчённый режим") else L.t("⚠ служба лаунчера выключена")) {
             Health.show(this, prefs, isDefaultLauncher(), { requestHome() }) { openA11ySettings() }
         }
+        add(L.t("Найти телефон"), L.t("телефон с Пультом зазвонит, даже если звук выключен")) {
+            val i = Intent("com.example.pult.FIND_PHONE").setPackage("com.example.pult").addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            if (runCatching { packageManager.getPackageInfo("com.example.pult", 0) }.isSuccess) sendBroadcast(i)
+            else Toast.makeText(this, L.t("Нужен Пульт на этом устройстве и на телефоне"), Toast.LENGTH_LONG).show()
+        }
         add(L.t("Главный экран"), if (isDefaultLauncher()) L.t("этот лаунчер уже главный") else L.t("сделать этот лаунчер главным")) { requestHome() }
         add(L.t("Кнопка «Домой»"), homeKeyLabel()) { showHomeKeyMenu() }
         add(L.t("Управление: пульт, клавиатура, геймпад"), Keys.label(this)) { Keys.menu(this) }

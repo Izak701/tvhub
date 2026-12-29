@@ -111,8 +111,18 @@ class TvMainActivity : AppCompatActivity() {
         }
     }
 
+    /** Пульт, сценарий «Кино»: включить или выключить подсветку за ТВ. */
+    private fun scene(i: Intent) {
+        if (!i.hasExtra("ambi")) return
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("ambi_on", i.getBooleanExtra("ambi", false)).apply()
+        i.removeExtra("ambi")
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); scene(intent) }
+
     override fun onResume() {
         super.onResume()
+        scene(intent)
         home.refresh()
         com.kino.app.data.Accounts.load(this) { if (!isFinishing) home.refresh() }
         com.kino.app.data.YtContinue.load(this) { if (!isFinishing) home.refresh() }

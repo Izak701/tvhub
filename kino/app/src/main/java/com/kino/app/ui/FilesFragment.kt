@@ -151,7 +151,10 @@ class FilesFragment : Fragment(R.layout.fragment_files), Refreshable {
                 FileAdapter.Row(SITE + it.url, it.name, (if (it.web) "Сайт · " else "Папки · ") + it.url, true,
                     icon = if (it.web) R.drawable.ic_globe else R.drawable.ic_link, site = it.url)
             }
-            rows = storages + sites + FileAdapter.Row(ADD_SITE, "Добавить сайт", "Ссылка на страницу или папку с видео", true, icon = R.drawable.ic_add)
+            // готовые видео из приложения «VR Видео»
+            val vr = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "VR Видео")
+            val vrRow = if (access && vr.isDirectory) listOf(FileAdapter.Row(vr.absolutePath, "VR Видео", "Готовые 3D-видео из приложения «VR Видео»", true)) else emptyList()
+            rows = storages + vrRow + sites + FileAdapter.Row(ADD_SITE, "Добавить сайт", "Ссылка на страницу или папку с видео", true, icon = R.drawable.ic_add)
         } else {
             header?.text = d.name; path?.text = d.absolutePath
             val all = d.listFiles()?.filter { !it.isHidden } ?: emptyList()

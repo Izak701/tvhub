@@ -41,6 +41,8 @@ object P {
 
     const val STAT = 23        // json {"enc": мс} — телефон сообщает, сколько кодирует кадр (для замера задержки)
     const val LOG = 22         // utf8: строка журнала устройства → в журнал управляющего телефона
+    const val FIND = 24        // пусто: устройство ищет телефон — телефон звонит
+    const val SCENE = 25       // json {"vol": 0…100 или -1, "light": bool} — сценарий «Кино»: громкость, подсветка, открыть Kino
     const val PING = 20
     const val PONG = 21
     const val BYE = 30

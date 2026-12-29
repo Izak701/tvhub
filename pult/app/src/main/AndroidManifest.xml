@@ -114,6 +114,10 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <!-- «Найти телефон»: просьба от лаунчера и кнопка «Остановить» -->
+        <receiver android:name=".FindPhone$FindReceiver" android:exported="true">
+            <intent-filter><action android:name="com.example.pult.FIND_PHONE" /></intent-filter>
+        </receiver>
         <!-- кнопки в шторке: «Микрофон» и «Мой экран» -->
         <service
             android:name=".MicTile"

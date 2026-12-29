@@ -30,6 +30,7 @@
 
     <!-- «Открыть в Anixart / HDrezka»: видеть установленные приложения с ярлыком -->
     <queries>
+        <package android:name="com.vrvideo.app" />
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent>
     </queries>

@@ -44,7 +44,8 @@ class MicShareService : Service() {
             }, onLocal = { buf, cnt, rate -> local?.invoke(buf, cnt, rate) },
                 allow = { pkg -> MicAccess.isAllowed(this, pkg) },
                 onVoice = { id, _, _, from -> main.post { voice(id, from) } },
-                onVoiceEnd = { id -> main.post { if (id == voiceId) stopVoice() } }).apply {
+                onVoiceEnd = { id -> main.post { if (id == voiceId) stopVoice() } },
+                onFind = { main.post { FindPhone.ring(this) } }).apply {
                 micType = 0
                 start()
             }
