@@ -319,8 +319,8 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
             switchRow(this, R.drawable.ic_speed, cYellow, "Находить заставки самому (бета)",
                 "Нейросеть на устройстве слушает начало и конец серии и сравнивает серии между собой. Звук никуда не отправляется",
                 prefs.getBoolean("ai_intro", true)) { prefs.edit().putBoolean("ai_intro", it).apply() }
-            switchRow(this, R.drawable.ic_speed, cYellow, "…и через мобильный интернет",
-                "Для видео одним файлом: начало и конец серии скачиваются ещё раз, это до 100–200 МБ. Потоки (HLS) слушаются всегда в самом лёгком качестве",
+            switchRow(this, R.drawable.ic_speed, cYellow, "…без ограничений через мобильный интернет",
+                "Для видео одним файлом: слушать начало и конец полностью, это до 100–200 МБ на серию. Выключено — только начало, до 30 МБ. Потоки (HLS) слушаются всегда в самом лёгком качестве",
                 prefs.getBoolean("ai_mobile", false)) { prefs.edit().putBoolean("ai_mobile", it).apply() }
             if (!isTv(ctx)) switchRow(this, R.drawable.ic_tv, cYellow, "Картинка в картинке",
                 "Вышли на главный экран во время просмотра — видео в маленьком окне", prefs.getBoolean("pip", true)) { prefs.edit().putBoolean("pip", it).apply() }

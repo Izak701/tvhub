@@ -328,7 +328,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun reattachVideo() {
         val s = svc ?: return
-        runCatching { s.mp.detachViews(); s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this)) }
+        s.dropPicture()
+        runCatching { s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this)) }
+        s.showPicture()
         runCatching { s.mp.setVideoScale(scales[scaleIdx].first) }
     }
 
@@ -938,6 +940,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private var chapterSegs: List<com.kino.app.player.Segments.Seg> = emptyList()
     private var chaptersFor = ""
     private val skippedAsk = HashSet<Long>()
+    private var autoTries = 0
+    private var autoAt = 0L
 
     /** Заставка сериала (отмеченная или выученная): начало..конец. */
     private fun introSeg(): com.kino.app.player.Segments.Seg? {
@@ -971,9 +975,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val seg = allSegs().firstOrNull { t >= it.start - 500 && t < it.end - 1500 && segMode(it) in setOf(com.kino.app.player.Segments.ASK, com.kino.app.player.Segments.AUTO) }
         if (seg != null && segMode(seg) == com.kino.app.player.Segments.AUTO && svc?.sponsor.isNullOrEmpty()) {
             val key = svc?.current()?.uri.orEmpty() + "@" + seg.start
-            if (introChecked != key) { introChecked = key; svc?.seekTo(seg.end); info(if (seg.cat == "outro") "Титры пропущены" else "Заставка пропущена") }
+            val now = System.currentTimeMillis()
+            if (introChecked != key) { introChecked = key; autoTries = 0 }
+            // сразу после старта VLC иногда теряет перемотку: место не сменилось — повторяем (но не когда сами вернулись в заставку)
+            if (autoTries == 0 || (autoTries in 1..3 && now - autoAt > 2500 && svc?.isPlayingNow() == true)) {
+                autoTries++; autoAt = now; svc?.seekTo(seg.end); info(if (seg.cat == "outro") "Титры пропущены" else "Заставка пропущена")
+            }
             chip.visibility = View.GONE; return
         }
+        if (seg == null && autoTries > 0) autoTries = 9   // вышли из отрезка: дальше решает зритель
         val show = seg != null && !nextEpShown() && segMode(seg) == com.kino.app.player.Segments.ASK && seg.start !in skippedAsk
         if (show && chip.visibility != View.VISIBLE) {
             chip.text = "⏭  Пропустить: " + (if (seg!!.sure) "" else "похоже, ") + com.kino.app.player.Segments.name(seg.cat).lowercase() +
@@ -989,6 +999,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private var soundFor = ""
     private var soundNote = ""
     private var soundSince = -1L
+    private var soundTryUri = ""
+    private var soundTries = 0
 
     /** Сериал и серия, под которыми хранится отпечаток звука. null — это не серия (фильм, YouTube, музыка). */
     private fun soundKey(name: String, uri: String): Pair<String, String>? {
@@ -1002,7 +1014,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         // папка с сериями: «01.mkv», «Название - 05 [1080p].mkv»
         if (uri.startsWith("/")) File(uri).let { f -> if ((svc?.items?.size ?: 0) > 1) return "folder:" + f.parent to f.name }
         val d = epDriver
-        return if (d != null && d.ready && d.episodes.size > 1) EpisodeDriver.baseName(name).ifBlank { d.page } to name else null
+        if (d != null && d.ready && d.episodes.size > 1) return EpisodeDriver.baseName(name).ifBlank { d.page } to name
+        // номера серии в названии нет, но по длине это серия, а не фильм: слушаем, сравним с недавно просмотренным
+        if (uri.startsWith("http") && duration in 8 * 60_000L..80 * 60_000L) return EpisodeDriver.baseName(name).ifBlank { Uri.parse(uri).host.orEmpty() } to name + "|" + duration / 1000
+        return null
     }
 
     /** Серия идёт уже несколько секунд — слушаем её в фоне. */
@@ -1011,7 +1026,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val it = s.current() ?: return
         if (soundFor == it.uri) return
         if (soundSince < 0 || soundSince > t) soundSince = t
-        if (duration <= 0 || t - soundSince < 6000 || s.vlcIsBusy) return
+        if (duration <= 0 || t - soundSince < 2500 || s.vlcIsBusy) return
+        if (soundTryUri != it.uri) { soundTryUri = it.uri; soundTries = 0 }
         soundFor = it.uri; soundSince = -1; soundSegs = emptyList(); soundNote = ""
         if (!com.kino.app.player.IntroFinder.on(this)) { soundNote = "Выключено в настройках"; return }
         val (series, ep) = soundKey(epName(it) ?: it.name, it.uri) ?: run { soundNote = "Только для сериалов"; return }
@@ -1021,7 +1037,11 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         soundNote = "Слушаю серию…"
         com.kino.app.player.IntroFinder.want(this, com.kino.app.player.IntroFinder.Req(series, ep, url, com.kino.app.player.StreamHeaders.referer(url, s.referer), duration)) { f ->
             if (isDestroyed || soundFor != it.uri || svc?.current()?.uri != it.uri) return@want
+            // границы уточнились, пока кнопка на экране: уже нажатое «пропустить» остаётся в силе
+            if (skippedAsk.isNotEmpty()) f.segs.filter { n -> soundSegs.any { o -> o.start in skippedAsk && n.start < o.end && o.start < n.end } }.forEach { n -> skippedAsk += n.start }
             soundSegs = f.segs; soundNote = f.note
+            // связь подвела — ещё две попытки по ходу серии
+            if (f.failed && soundTries++ < 2) handler.postDelayed({ if (soundFor == it.uri) soundFor = "" }, 30_000L * soundTries)
             svc?.creditsAt = f.segs.lastOrNull { g -> g.cat == "outro" && g.sure && g.end >= duration - 3000 }?.start ?: 0
             drawSegments()
         }
@@ -1037,7 +1057,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun soundMenu() {
         val it = svc?.current() ?: return
         val b = MaterialAlertDialogBuilder(this).setTitle("Заставка и титры")
-            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Со второй серии сериала границы точные: сравнивается звук. По одной серии нейросеть только предполагает.")
+            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Со второй серии сериала границы точные: сравнивается звук. По одной серии решает нейросеть, она может ошибиться.")
             .setPositiveButton("Понятно", null)
         soundKey(epName(it) ?: it.name, it.uri)?.let { (a, e) ->
             if (com.kino.app.player.IntroFinder.on(this)) b.setNeutralButton("Послушать заново") { _, _ -> com.kino.app.player.IntroFinder.forget(this, a, e); soundFor = ""; soundSince = -1; soundNote = "Слушаю серию…" }

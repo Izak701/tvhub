@@ -193,6 +193,13 @@ object StreamProxy {
     /** Этот поток слушает серию для поиска заставки: его беды с сетью просмотра не касаются. */
     private val hush = ThreadLocal<Boolean>()
 
+    /** Размер файла на сервере; 0 — неизвестен. */
+    fun size(url: String, ref: String): Long {
+        hush.set(true)
+        return try { val up = open(url, ref, "bytes=0-1"); val r = up.cn.getHeaderField("Content-Range"); up.cn.disconnect(); r?.substringAfterLast('/')?.trim()?.toLongOrNull() ?: 0 }
+        catch (e: java.io.IOException) { 0 } finally { hush.set(false) }
+    }
+
     // ---------------- кусок плейлиста (поиск заставок) ----------------
 
     class Playlist(val text: String, val url: String, val ref: String, val total: Double)

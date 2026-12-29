@@ -578,11 +578,21 @@ class PlaybackService : Service() {
         vlcBg { if (!m.vlcVout.areViewsAttached()) m.setVideoTrackEnabled(false) }
     }
 
-    /** Отвязать картинку от экрана (звук идёт дальше), не подвешивая экран. */
+    /**
+     * Отвязать картинку от экрана (звук идёт дальше), не подвешивая экран. Видеодорожку выключаем только в фоне:
+     * на главном потоке VLC мог ждать сеть дольше 6 секунд — «зависание» при сворачивании в мини-плеер.
+     */
     fun dropPicture() {
-        if (vlcIsBusy) freePicture() else runCatching { mp.setVideoTrackEnabled(false) }
-        runCatching { mp.detachViews() }
+        val m = mp
+        if (runCatching { m.vlcVout.areViewsAttached() }.getOrDefault(false)) {
+            vlcBusy.incrementAndGet()
+            detachNow(m) { vlcBusy.decrementAndGet() }
+        }
+        runCatching { m.detachViews() }
     }
+
+    /** Экрана у видео нет — картинку не декодируем (в фоне). */
+    fun videoOff() { val m = mp; vlcBg { if (!m.vlcVout.areViewsAttached()) m.setVideoTrackEnabled(false) } }
 
     /** Картинка снова нужна. */
     fun showPicture() = vlcDo { if (mp.videoTrack == -1) mp.setVideoTrackEnabled(true) }
@@ -1514,8 +1524,17 @@ class PlaybackService : Service() {
 
         /** Отвязать картинку ДО остановки в фоне. Иначе экран, закрываясь, сам отвязывает её через VLC,
          *  а тот ждёт, пока фоновая остановка отпустит плеер (сеть — секунды): «зависание» на главном потоке. */
-        fun detachNow(m: org.videolan.libvlc.MediaPlayer) {
-            runCatching { if (m.vlcVout.areViewsAttached()) { m.setVideoTrackEnabled(false); m.vlcVout.detachViews() } }
+        fun detachNow(m: org.videolan.libvlc.MediaPlayer, done: () -> Unit = {}) {
+            if (!runCatching { m.vlcVout.areViewsAttached() }.getOrDefault(false)) { done(); return }
+            val off = java.util.concurrent.CountDownLatch(1)
+            vlcStopper.execute {
+                // даже если опоздали: новое окно включит дорожку следом (showPicture встаёт в ту же очередь)
+                try { runCatching { m.setVideoTrackEnabled(false) } } finally { off.countDown(); done() }
+            }
+            // обычно это миллисекунды; VLC занят — не ждём, счётчик картинок в нуле не даёт ему ждать самому
+            runCatching { off.await(400, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            runCatching { voutCount.setInt(m, 0) }.onFailure { android.util.Log.e("KinoPlay", "mVoutCount", it) }
+            runCatching { m.vlcVout.detachViews() }
         }
 
         /** Запущенная служба (для мини-плеера: играет ли что-то сейчас). */
