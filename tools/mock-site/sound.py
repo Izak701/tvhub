@@ -1,4 +1,4 @@
-# Три «серии» для проверки поиска заставок: разный звук, одна и та же заставка в разных местах, одни титры до конца.
+# Три «серии» для проверки поиска заставок: разный звук, одна и та же заставка в разных местах, одни титры до конца; третья начинается с пересказа второй.
 # 1 и 2 — файлы mp4, 3 — поток HLS с двумя качествами. Картинка 480×200: заодно форма маленького окна.
 import numpy as np, subprocess, os, wave
 R = 16000; OUT = "/tmp/mockv"; os.makedirs(OUT, exist_ok=True)
@@ -17,6 +17,9 @@ def scene(sec, seed):   # всё остальное: шум и тоны, в ка
 op, ed = tune(40, 1), tune(30, 2)
 for n, at in [(1, 20), (2, 61), (3, 45)]:
     x = scene(240, 100 + n); x[at * R:(at + 40) * R] = op * .8; x[210 * R:] = ed
+    if n == 3:   # «в предыдущих сериях»: восемь кусков второй серии вразнобой, 2…34 с
+        for i, k in enumerate([110, 30, 170, 8, 135, 50, 190, 120]): x[(2 + 4 * i) * R:(6 + 4 * i) * R] = prev[k * R:(k + 4) * R]
+    prev = x.copy()
     w = wave.open("/tmp/s.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(R); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes()); w.close()
     v = ["-f", "lavfi", "-i", "testsrc2=s=480x200:r=15:d=240", "-i", "/tmp/s.wav", "-ar", "44100", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-g", "30"]
     ff = ["ffmpeg", "-loglevel", "error", "-y"]

@@ -67,6 +67,19 @@ class H(http.server.SimpleHTTPRequestHandler):
                     self.wfile.write(data[i:i + 40000]); sent += 40000; time.sleep(0.1)
             except Exception: pass
             return
+        if p.startswith("/stall/"):   # начало отдаём сразу, дальше соединение висит (сеть пропала) — плеер ждёт, экран не должен
+            f = os.path.join("/tmp/mockv", os.path.basename(p))
+            if not os.path.exists(f): self.send_error(404); return
+            data = open(f, "rb").read(); r = self.headers.get("Range", ""); at = int(r[6:].split("-")[0]) if r.startswith("bytes=") else 0
+            LOG.write("STALL %s from=%d\n" % (p, at)); stop = len(data) // 3
+            self.send_response(206 if r else 200); self.send_header("Content-Type", "video/mp4"); self.send_header("Content-Length", str(len(data) - at)); self.send_header("Accept-Ranges", "bytes")
+            if r: self.send_header("Content-Range", "bytes %d-%d/%d" % (at, len(data) - 1, len(data)))
+            self.end_headers()
+            try:
+                if at < stop: self.wfile.write(data[at:stop]); self.wfile.flush()
+                time.sleep(40)
+            except Exception: pass
+            self.close_connection = True; return
         if p.startswith("/hlsc/"):   # непрерывный поток (время не сбрасывается), как у настоящих сайтов
             f = os.path.join("/tmp/mockv/hlsc", os.path.basename(p))
             if not os.path.exists(f): self.send_error(404); return

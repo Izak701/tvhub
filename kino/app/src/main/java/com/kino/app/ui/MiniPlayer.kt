@@ -53,7 +53,7 @@ object MiniPlayer {
             }
             handler.removeCallbacks(bgOff)
             // только переставить картинку: выключение/включение видеодорожки при каждом переходе давало рывок и перезапуск
-            video?.let { v -> runCatching { if (s.mp.vlcVout.areViewsAttached()) { s.freePicture(); s.mp.detachViews() }; s.mp.attachViews(v, null, false, false)
+            video?.let { v -> runCatching { if (s.mp.vlcVout.areViewsAttached()) s.dropPicture(); s.mp.attachViews(v, null, false, false)
                 s.showPicture()
                 // размер картинки — по мини-окну (иначе VLC мог оставить размер прошлого экрана)
                 s.mp.setVideoScale(org.videolan.libvlc.MediaPlayer.ScaleType.SURFACE_BEST_FIT)
@@ -255,11 +255,11 @@ object MiniPlayer {
 
     /** Ушли из приложения (мини-плеер нигде не показан 2 с) — видео не декодируем, звук продолжается. */
     private val bgOff = Runnable {
-        if (host == null) PlaybackService.instance?.let { s -> runCatching { if (!s.mp.vlcVout.areViewsAttached()) s.mp.setVideoTrackEnabled(false) } }
+        if (host == null) PlaybackService.instance?.let { s -> s.videoOff() }
     }
 
     private fun hide() {
-        svc?.let { s -> runCatching { if (s.mp.vlcVout.areViewsAttached()) { s.freePicture(); s.mp.detachViews() } } } // звук продолжается
+        svc?.let { s -> runCatching { if (s.mp.vlcVout.areViewsAttached()) s.dropPicture() } } // звук продолжается
         handler.removeCallbacks(bgOff); handler.postDelayed(bgOff, 2000)
         if (bound) { runCatching { host?.applicationContext?.unbindService(conn) }; bound = false }
         handler.removeCallbacks(tick)

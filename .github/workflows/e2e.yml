@@ -50,7 +50,7 @@ jobs:
           disable-animations: true
           sdcard-path-or-size: 512M   # внешний накопитель для проверки «Файлов»
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash tools/e2e.sh; bash tools/e2e-apps.sh; bash tools/e2e-links.sh; bash tools/e2e-pip.sh; bash tools/e2e-season.sh; bash tools/e2e-sound.sh; bash tools/e2e-favs.sh; bash tools/e2e-safe.sh
+          script: bash tools/e2e.sh; bash tools/e2e-apps.sh; bash tools/e2e-links.sh; bash tools/e2e-pip.sh; bash tools/e2e-season.sh; bash tools/e2e-sound.sh; bash tools/e2e-mini.sh; bash tools/e2e-tvnext.sh; bash tools/e2e-favs.sh; bash tools/e2e-safe.sh
       - name: Итоги в журнал
         if: always()
         run: |

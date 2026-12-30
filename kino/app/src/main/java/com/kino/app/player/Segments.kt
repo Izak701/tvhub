@@ -29,8 +29,12 @@ object Segments {
 
     fun mode(c: Context, cat: String): String = prefs(c).getString("sb_$cat", null) ?: CATS[cat]?.third ?: MARK
     fun setMode(c: Context, cat: String, m: String) = prefs(c).edit().putString("sb_$cat", m).apply()
-    fun name(cat: String) = CATS[cat]?.first ?: "вставка"
-    fun color(cat: String) = CATS[cat]?.second ?: 0xFFAAAAAA.toInt()
+    /** Находим сами в сериалах, в SponsorBlock таких нет. */
+    const val RECAP = "recap"; const val TEASER = "teaser"
+    fun name(cat: String) = when (cat) { RECAP -> "Пересказ прошлых серий"; TEASER -> "Анонс следующей серии"; else -> CATS[cat]?.first ?: "вставка" }
+    fun color(cat: String) = if (cat == RECAP || cat == TEASER) 0xFF008FD6.toInt() else CATS[cat]?.second ?: 0xFFAAAAAA.toInt()
+    /** «Пропускать сразу»: что сказать */
+    fun skipped(cat: String) = when (cat) { "outro" -> "Титры пропущены"; RECAP -> "Пересказ пропущен"; TEASER -> "Анонс пропущен"; else -> "Заставка пропущена" }
     fun modeName(m: String) = MODES.firstOrNull { it.first == m }?.second ?: m
     /** категории, которые вообще запрашивать */
     fun wanted(c: Context) = CATS.keys.filter { mode(c, it) != OFF }
