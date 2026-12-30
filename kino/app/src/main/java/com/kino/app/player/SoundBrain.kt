@@ -54,6 +54,8 @@ class ThemeNet(weights: ByteBuffer) {
     private val fc = C1(384, D, 1, 1)
     private val tc = listOf(1, 2, 4, 8, 16, 32, 64, 1, 4, 16).map { C1(D, D, 3, it) to C1(D, D, 1, 1) }
     private val out = C1(D + 2, OUT, 1, 1)
+    /** Признаки последнего прогона, sec × (D + 2): по ним учится [SoundSchool]. */
+    var feats = FloatArray(0); private set
 
     /** [db] — спектр в дБ, sec × 25 × 48. Возвращает sec × 4 вероятности: речь, музыка, тема, нарезка. */
     fun run(db: FloatArray, sec: Int, tail: Boolean, stop: () -> Boolean = { false }): FloatArray? {
@@ -78,6 +80,7 @@ class ThemeNet(weights: ByteBuffer) {
             for (k in 0 until D) o[s * (D + 2) + k] = max(0f, y[s * D + k])
             o[s * (D + 2) + D] = if (tail) 1f else 0f; o[s * (D + 2) + D + 1] = (if (tail) sec - s else s) / 480f
         }
+        feats = o
         return out.run(o, sec).also { for (i in it.indices) it[i] = 1f / (1f + exp(-it[i])) }
     }
 
@@ -95,7 +98,7 @@ class ThemeNet(weights: ByteBuffer) {
 }
 
 /** Отпечаток куска серии: по нему узнаём одинаковый звук в разных сериях. [theme], [mont] — что сеть думает о каждой секунде: заставка/титры и нарезка сцен, 0…100. */
-class SoundPrint(val fromMs: Long, val fp: IntArray, val db: ByteArray, val theme: ByteArray, val mont: ByteArray) {
+class SoundPrint(val fromMs: Long, val fp: IntArray, val db: ByteArray, val theme: ByteArray, val mont: ByteArray, val feats: SoundSchool.Feats? = null) {
     val lenMs: Long get() = fp.size * SoundBrain.HOP_MS
 
     fun write(o: java.io.DataOutputStream) {
@@ -126,13 +129,13 @@ object SoundBrain {
     private const val QUIET = -52      // дБ: тише — тишина, в сравнении не участвует
     private const val SAME = 0.34f     // доля различающихся бит, ниже которой звук считаем тем же (случайный — 0,5)
 
-    /** Найденный отрезок; [sure] — подтверждён другой серией, иначе это догадка нейросети. */
-    data class Span(val start: Long, val end: Long, val sure: Boolean)
+    /** Найденный отрезок; [sure] — подтверждён другой серией, иначе это догадка нейросети; [times] — в скольких сериях нашёлся. */
+    data class Span(val start: Long, val end: Long, val sure: Boolean, val times: Int = 1)
 
     // ---------------- отпечаток ----------------
 
     /** @param stop проверяется время от времени: true — бросить. */
-    fun print(pcm: ShortArray, n: Int, fromMs: Long, tail: Boolean, net: ThemeNet?, stop: () -> Boolean = { false }): SoundPrint? {
+    fun print(pcm: ShortArray, n: Int, fromMs: Long, tail: Boolean, net: ThemeNet?, school: SoundSchool? = null, stop: () -> Boolean = { false }): SoundPrint? {
         val frames = if (n < WIN) 0 else (n - WIN) / HOP + 1
         val hann = FloatArray(WIN) { (0.5 - 0.5 * cos(2 * PI * it / (WIN - 1))).toFloat() }
         val edges = IntArray(34) { (200.0 * (4000.0 / 200).pow(it / 33.0) * WIN / RATE).toInt() }
@@ -154,12 +157,14 @@ object SoundBrain {
             val t = prev; prev = cur; cur = t
         }
         val sec = min(n / RATE, 700)
-        val theme = ByteArray(sec); val mont = ByteArray(sec)
+        val theme = ByteArray(sec); val mont = ByteArray(sec); var feats: SoundSchool.Feats? = null
         if (net != null && sec > 0) {
             val p = net.run(mel(pcm, n, sec), sec, tail, stop) ?: return null
-            for (t in 0 until sec) { theme[t] = (p[t * ThemeNet.OUT + 2] * 100).toInt().toByte(); mont[t] = (p[t * ThemeNet.OUT + 3] * 100).toInt().toByte() }
+            val own = FloatArray(sec) { t -> p[t * ThemeNet.OUT + 2].let { q -> ln((q + 1e-6f) / (1 - q + 1e-6f)) } }
+            feats = SoundSchool.Feats.of(net.feats, own)
+            for (t in 0 until sec) { theme[t] = (100f / (1f + exp(-own[t] - (school?.shift(net.feats, t * SoundSchool.DIM) ?: 0f)))).toInt().toByte(); mont[t] = (p[t * ThemeNet.OUT + 3] * 100).toInt().toByte() }
         }
-        return SoundPrint(fromMs, fp, db, theme, mont)
+        return SoundPrint(fromMs, fp, db, theme, mont, feats)
     }
 
     /** Спектр для сети: 25 кадров в секунду, 48 полос 50…7600 Гц (шкала мел), дБ. */
@@ -233,7 +238,7 @@ object SoundBrain {
             if (len < minMs) continue
             if (len < 14_000) {   // короткое совпадение должно быть почти дословным
                 var bits = 0; for (k in s..e) bits += if (okA[k] && okB[k + r.lag]) Integer.bitCount(a.fp[k] xor b.fp[k + r.lag]) else 16
-                if (bits > 0.28f * 32 * (e - s + 1)) continue
+                if (bits > (if (len < 8_000) 0.24f else 0.28f) * 32 * (e - s + 1)) continue
             }
             for (k in s..e) used[k] = true
             out += Span(a.fromMs + s * HOP_MS, a.fromMs + e * HOP_MS + WIN * 1000L / RATE, true)
@@ -250,9 +255,9 @@ object SoundBrain {
             val g = groups.lastOrNull()?.takeIf { g -> min(s.end, g.maxOf { it.end }) - s.start > (s.end - s.start) / 2 }
             if (g != null) g += s else groups += mutableListOf(s)
         }
-        val med = groups.map { g -> Span(g.map { it.start }.sorted()[g.size / 2], g.map { it.end }.sorted()[g.size / 2], true) }
+        val med = groups.map { g -> Span(g.map { it.start }.sorted()[g.size / 2], g.map { it.end }.sorted()[g.size / 2], true, g.size) }
         val out = ArrayList<Span>()
-        for (s in med) { val l = out.lastOrNull(); if (l != null && s.start - l.end < 4000) out[out.size - 1] = Span(l.start, max(l.end, s.end), true) else out += s }
+        for (s in med) { val l = out.lastOrNull(); if (l != null && s.start - l.end < 4000) out[out.size - 1] = Span(l.start, max(l.end, s.end), true, max(l.times, s.times)) else out += s }
         return out.filter { it.end - it.start <= maxMs }
     }
 
@@ -318,14 +323,14 @@ object SoundBrain {
     // ---------------- догадка по одной серии ----------------
 
     /** Заставка, если сравнить ещё не с чем: самый убедительный отрезок по мнению сети. [open] — запись обрывается, край не настоящий. */
-    fun guessIntro(p: SoundPrint, open: Boolean = false): Span? = guess(p.theme, 12, 170, open)?.let { (a, b) -> Span(p.fromMs + a * 1000L, p.fromMs + b * 1000L, false) }
+    fun guessIntro(p: SoundPrint, open: Boolean = false): Span? = guess(p.theme, 6, 170, open)?.let { (a, b) -> Span(p.fromMs + a * 1000L, p.fromMs + b * 1000L, false) }
 
     /** Титры по мнению сети; дошли почти до конца записи — значит, до конца серии. */
     fun guessOutro(p: SoundPrint): Span? = guess(p.theme, 12, 280, false)?.let { (a, b) ->
         Span(p.fromMs + a * 1000L, if (b >= p.theme.size - 6) p.fromMs + p.lenMs else p.fromMs + b * 1000L, false) }
 
     /** Отрезок с наибольшей суммой уверенности; короткие провалы внутри (голос поверх музыки) прощаются. */
-    private fun guess(v: ByteArray, lo: Int, hi: Int, open: Boolean): Pair<Int, Int>? {
+    fun guess(v: ByteArray, lo: Int, hi: Int, open: Boolean): Pair<Int, Int>? {
         val n = v.size
         val s = FloatArray(n) { val q = v[it] / 100f; ln((q + 1e-4f) / (1 - q + 1e-4f)).coerceIn(-3f, 4f) + 0.7f }
         var best = 0f; var a = 0; var b = 0; var c = 0f; var st = 0

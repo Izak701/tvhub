@@ -160,6 +160,7 @@ class EpisodeDriver(private val a: android.content.Context, startPage: String, p
         val lower = url.lowercase()
         val ext = Formats.ext(android.net.Uri.parse(url).lastPathSegment ?: "")
         if (isSubFile(url)) {
+            if (aside.isNotEmpty() && jobKey == aside) return
             h.post { if (subs.size < 30 && !subs.containsKey(url)) { subs[url] = subLabel(url); rememberSub(page, url); onExtras?.invoke() } }
             return
         }
@@ -407,6 +408,13 @@ class EpisodeDriver(private val a: android.content.Context, startPage: String, p
         if (busy || prefetched?.first == key) return
         start(nx, user = false) { url -> if (url != null) { prefetched = key to url; onPrefetched?.invoke(nx, url) } }
     }
+
+    /** Соседняя серия нужна только послушать: её субтитры к текущей не добавляем, страницу потом останавливаем. */
+    fun peek(ep: Ep, done: (String?) -> Unit) {
+        aside = ep.label + "|" + ep.season
+        start(ep, user = false) { url -> aside = ""; if (!busy) stopPage(); done(url) }
+    }
+    private var aside = ""
 
     private fun mark(ep: Ep) {
         playingKey = ep.label + "|" + ep.season

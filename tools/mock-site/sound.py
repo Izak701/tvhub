@@ -15,15 +15,16 @@ def scene(sec, seed):   # всё остальное: шум и тоны, в ка
         o.append(g.uniform(.01, .15) * (g.normal(0, 1, n) * g.uniform(0, 1) + np.sin(2 * np.pi * g.uniform(150, 3500) * t)))
     return np.concatenate(o)[:sec * R]
 op, ed = tune(40, 1), tune(30, 2)
-for n, at in [(1, 20), (2, 61), (3, 45)]:
+for n, at in [(1, 20), (2, 61), (3, 45), (4, 33)]:
     x = scene(240, 100 + n); x[at * R:(at + 40) * R] = op * .8; x[210 * R:] = ed
     if n == 3:   # «в предыдущих сериях»: восемь кусков второй серии вразнобой, 2…34 с
         for i, k in enumerate([110, 30, 170, 8, 135, 50, 190, 120]): x[(2 + 4 * i) * R:(6 + 4 * i) * R] = prev[k * R:(k + 4) * R]
+    if n == 4: x[110 * R:165 * R] = tune(55, 77) * .9   # «клуб»: громкая музыка внутри сцены, в других сериях её нет
     prev = x.copy()
     w = wave.open("/tmp/s.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(R); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes()); w.close()
     v = ["-f", "lavfi", "-i", "testsrc2=s=480x200:r=15:d=240", "-i", "/tmp/s.wav", "-ar", "44100", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-g", "30"]
     ff = ["ffmpeg", "-loglevel", "error", "-y"]
-    if n < 3: subprocess.run(ff + v + ["-movflags", "+faststart", f"{OUT}/snd{n}.mp4"], check=True)
+    if n != 3: subprocess.run(ff + v + ["-movflags", "+faststart", f"{OUT}/snd{n}.mp4"], check=True)
     else:
         for q in "ab": subprocess.run(ff + v + ["-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod", "-hls_segment_filename", f"{OUT}/snd3{q}_%03d.ts", f"{OUT}/snd3{q}.m3u8"], check=True)
         open(f"{OUT}/snd3.m3u8", "w").write("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1920x800\nsnd3a.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=480x200\nsnd3b.m3u8\n")

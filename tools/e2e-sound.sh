@@ -15,7 +15,7 @@ print(1 if len(m)==1 and abs(int(m[0][0])-a)<3 and abs(int(m[0][1])-b)<3 and not
 pos() { adb shell dumpsys media_session | grep -A25 "$PKG" | grep -oE "position=[0-9]+" | head -1 | cut -d= -f2; }
 
 python3 -c "import numpy" 2>/dev/null || pip install -q numpy
-[ -f /tmp/mockv/snd3.m3u8 ] || python3 tools/mock-site/sound.py
+[ -f /tmp/mockv/snd4.mp4 ] || python3 tools/mock-site/sound.py
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; adb shell wm size 1080x2400; adb shell wm density 420; sleep 2
 echo "настройка заставок до теста: $(adb shell run-as $PKG grep -o 'intro_mode\">[a-z]*' shared_prefs/settings.xml)" | tee -a $R
 mode() { adb shell am force-stop $PKG; printf 'f=shared_prefs/settings.xml\nrm -f $f.bak\nsed -i "s#<string name=\\"intro_mode\\">[a-z]*</string>##" $f\nsed -i "s#</map>#<string name=\\"intro_mode\\">%s</string></map>#" $f\n' "$1" > /tmp/mode.sh; adb push /tmp/mode.sh /data/local/tmp/mode.sh >/dev/null; adb shell "run-as $PKG sh /data/local/tmp/mode.sh"; }
@@ -31,17 +31,28 @@ ok $(near "$f" outro 210 240) "HLS: титры третьей серии най�
 ok $(python3 -c "import re,sys; m=re.findall(r'recap (\d+)–(\d+)',sys.argv[1]); print(1 if len(m)==1 and int(m[0][0])<=6 and 26<=int(m[0][1])<=37 else 0)" "$f") "HLS: пересказ прошлой серии найден"
 echo "HLS: кусков лёгкого качества $(grep -c 'snd3b_' $OUT/mock.log), полного $(grep -c 'snd3a_' $OUT/mock.log)" | tee -a $R
 adb shell am force-stop $PKG; sleep 1
-play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; sleep 16; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1; shot 95_skip; ui > /tmp/ui.xml
-ok $(grep -q 'Пропустить: заставка' /tmp/ui.xml && echo 1 || echo 0) "кнопка «Пропустить: заставка»"
-b=$(python3 -c "
-import re
-m=re.search(r'text=\"[^\"]*Пропустить: заставка[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',open('/tmp/ui.xml').read())
-if m: q=list(map(int,m.groups())); print((q[0]+q[2])//2,(q[1]+q[3])//2)"); [ -n "$b" ] && adb shell input tap $b; sleep 1; adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 3; shot 96_skipped; p=$(pos)
-ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "нажали — перемотало на конец заставки ($p мс)"
+# плашка: 10 секунд, потом только вместе с меню, после заставки пропадает
+chip() { adb logcat -d -s KinoChip:V | grep -c "$1"; }
+waitc() { for i in $(seq 1 ${3:-40}); do [ $(chip "$1") -ge $2 ] && return; sleep 0.5; done; }
+at() { adb logcat -d -s KinoChip:V | grep "$1" | tail -1 | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+' | awk -F: '{print $1*3600+$2*60+$3}'; }
+adb logcat -c; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; waitc показана 1 80; sleep 4; shot 95_skip
+waitc скрыта 1; t=$(python3 -c "print(round($(at скрыта)-$(at показана),1))"); ok $(python3 -c "print(1 if 9.5<=$t<=12 else 0)") "плашка сама ушла через $t с"
+adb shell input tap 700 500; waitc "с меню" 1 12; sleep 0.5; shot 95b_menu; ok $([ $(chip "с меню") = 1 ] && echo 1 || echo 0) "нажали на экран — плашка вернулась вместе с меню"
+waitc скрыта 2 20; ok $([ $(chip скрыта) = 2 ] && echo 1 || echo 0) "меню ушло — ушла и плашка"
+adb shell input tap 700 500; waitc "с меню" 2 12; b=$(adb logcat -d -s KinoChip:V | grep "с меню" | tail -1 | sed 's/.*центр=//; s/,/ /'); adb shell input tap $b; sleep 2; shot 96_skipped; p=$(pos)
+ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "нажали плашку в меню — перемотало на конец заставки ($p мс)"
+adb shell am force-stop $PKG; adb logcat -c; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 90000; waitc показана 1 60; sleep 14; adb shell input tap 700 500; sleep 2; shot 96b_after; ok $([ $(chip "с меню") = 0 ] && echo 1 || echo 0) "заставка прошла — плашки нет и в меню"
 # «Пропускать сразу»: перематывает само, без нажатия
-mode auto; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; sleep 17; shot 98_auto; p=$(pos)
+mode auto; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; for i in $(seq 1 14); do sleep 2; p=$(pos); [ "${p:-0}" -ge 99000 ] && break; done; shot 98_auto
 ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "«Пропускать сразу»: перемотало само ($p мс)"
-mode ask; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
+# музыка внутри сцены: сериал слушаем впервые, соседняя серия — следующая в списке; клуб (110–165) заставкой не считаем
+mode ask; printf 'sed -i "/ai_mobile/d;s#</map>#\\n<boolean name=\\"ai_mobile\\" value=\\"true\\" />\\n</map>#" shared_prefs/settings.xml\n' > /tmp/am.sh; cat /tmp/am.sh; adb push /tmp/am.sh /data/local/tmp/am.sh >/dev/null; adb shell "run-as $PKG sh /data/local/tmp/am.sh"   # эмулятор бывает на мобильной сети
+ adb shell "run-as $PKG rm -rf files/sound"; adb logcat -c
+adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd4.mp4,http://10.0.2.2:8001/v/snd1.mp4' --esal names 'Клубный сериал · 1 сезон Серия 4,Клубный сериал · 1 сезон Серия 1' --ei index 0" >/dev/null
+for i in $(seq 1 50); do sleep 3; [ $(adb logcat -d -s KinoSound:V | grep -c 's1e4:') -ge 2 ] && break; done; adb logcat -d -s KinoSound:V | grep '«' | sed 's/.*KinoSound: /клуб: /' | tee -a $R
+f=$(found 4); adb shell run-as $PKG ls -la files/sound-school.bin | tee -a $R
+ok $(near "$f" intro 33 73) "соседняя серия прослушана сразу: заставка найдена, клуб ею не считается"
+adb shell am force-stop $PKG; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 5; shot 97_pip
 adb shell dumpsys activity activities > /tmp/act.txt
 r=$(python3 -c "
@@ -50,6 +61,6 @@ t=open('/tmp/act.txt').read(); i=t.find('pinned'); m=re.search(r'(?:mBounds=|bou
 print('%.2f'%((int(m[3])-int(m[1]))/(int(m[4])-int(m[2]))) if m else 0)")
 ok $(python3 -c "print(1 if abs($r-2.39)<0.06 else 0)") "маленькое окно по форме видео 2,40:1 ($r)"
 ok $(adb logcat -d -b crash | grep -q "Process: $PKG" && echo 0 || echo 1) "без вылетов"
-adb logcat -d -s KinoSound:V > $OUT/sound_log.txt; adb logcat -d | grep -iE "KinoSound|VLC.*(sout|mux|transcode|error)" | tail -150 > $OUT/sound_vlc.txt; adb logcat -d -b crash > $OUT/sound_crash.txt
+adb logcat -d -s KinoSound:V KinoChip:V > $OUT/sound_log.txt; adb logcat -d | grep -iE "KinoSound|VLC.*(sout|mux|transcode|error)" | tail -150 > $OUT/sound_vlc.txt; adb logcat -d -b crash > $OUT/sound_crash.txt
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; adb shell wm size reset; adb shell wm density reset
 cat $R
