@@ -106,7 +106,7 @@ class WebPlayerActivity : AppCompatActivity() {
         setContentView(R.layout.activity_web)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val url = intent.getStringExtra("url") ?: run { finish(); return }
+        val url = com.kino.app.data.Sites.moved(intent.getStringExtra("url") ?: run { finish(); return })
         referer = intent.getStringExtra("referer").orEmpty()
         // плеер Kino не смог показать поток этого сайта — смотрим на сайте, не перекидываем обратно
         if (intent.getBooleanExtra("stay", false)) {
