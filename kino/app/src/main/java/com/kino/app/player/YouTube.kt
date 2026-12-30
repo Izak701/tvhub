@@ -40,7 +40,7 @@ object YouTube {
         synchronized(cache) { cache[key]?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000L }?.let { return it.info } }
         init()
         val i = try {
-            StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key)
+            throw org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException("TEST: Sign in to confirm that you're not a bot")
         } catch (e: Exception) {
             // «Подтвердите, что вы не робот» — с вашим входом в YouTube (куки браузера Kino) обычно пускает
             // «Видео недоступно» (UNPLAYABLE) — часть роликов YouTube отдаёт только вошедшему: официальное приложение их играет
