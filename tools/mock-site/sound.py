@@ -28,3 +28,8 @@ for n, at in [(1, 20), (2, 61), (3, 45), (4, 33)]:
     else:
         for q in "ab": subprocess.run(ff + v + ["-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod", "-hls_segment_filename", f"{OUT}/snd3{q}_%03d.ts", f"{OUT}/snd3{q}.m3u8"], check=True)
         open(f"{OUT}/snd3.m3u8", "w").write("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1920x800\nsnd3a.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=480x200\nsnd3b.m3u8\n")
+# 5 и 6 — длинные серии (36 минут), заставка в каждой в своём месте: на 400-й и на 800-й секунде (дальше первых 10 минут)
+for n, at in [(5, 400), (6, 800)]:
+    x = scene(2160, 200 + n); x[at * R:(at + 40) * R] = op * .8; x[2130 * R:] = ed
+    w = wave.open("/tmp/s.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(R); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes()); w.close()
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=480x200:r=5:d=2160", "-i", "/tmp/s.wav", "-ar", "44100", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "35", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-g", "10", "-movflags", "+faststart", f"{OUT}/snd{n}.mp4"], check=True)

@@ -101,6 +101,15 @@ class ThemeNet(weights: ByteBuffer) {
 class SoundPrint(val fromMs: Long, val fp: IntArray, val db: ByteArray, val theme: ByteArray, val mont: ByteArray, val feats: SoundSchool.Feats? = null) {
     val lenMs: Long get() = fp.size * SoundBrain.HOP_MS
 
+    /** Продолжение записи [q]: стык подгоняем по времени, пропуск — тишина. Мнение сети остаётся только о первой части. */
+    fun plus(q: SoundPrint): SoundPrint {
+        val at = ((q.fromMs - fromMs) / SoundBrain.HOP_MS).toInt().coerceAtLeast(0); val n = at + q.fp.size
+        if (n <= fp.size) return this
+        val a = IntArray(n); val d = ByteArray(n) { -100 }
+        q.fp.copyInto(a, at); q.db.copyInto(d, at); fp.copyInto(a); db.copyInto(d)
+        return SoundPrint(fromMs, a, d, theme, mont)
+    }
+
     fun write(o: java.io.DataOutputStream) {
         o.writeInt(2); o.writeLong(fromMs); o.writeInt(fp.size)
         val bb = ByteBuffer.allocate(fp.size * 4); bb.asIntBuffer().put(fp); o.write(bb.array()); o.write(db)
@@ -313,6 +322,13 @@ object SoundBrain {
 
     /** Нарезка по мнению сети. */
     fun guessMontage(p: SoundPrint, open: Boolean = false): Span? = guess(p.mont, 10, 150, open)?.let { (a, b) -> Span(p.fromMs + a * 1000L, p.fromMs + b * 1000L, false) }
+
+    /** Последние кадры пересказа часто не из тех минут, что мы слышали: продлеваем конец (до 40 с), пока сеть ещё видит нарезку и не началась заставка. */
+    fun stretch(p: SoundPrint, end: Long): Long {
+        val at = ((end - p.fromMs) / 1000).toInt(); var t = at
+        while (t + 5 <= p.mont.size && t < at + 40 && (t until t + 5).sumOf { p.mont[it].toInt() } >= 125 && (t until t + 5).sumOf { p.theme[it].toInt() } < 200) t++
+        return if (t == at) end else p.fromMs + (t + 2) * 1000L
+    }
 
     /** Средняя уверенность сети на отрезке, 0…100. */
     fun mean(p: SoundPrint, v: ByteArray, s: Span): Int {

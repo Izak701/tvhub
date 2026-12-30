@@ -1120,8 +1120,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         }
     }
 
-    /** Для какого видео соседнюю серию уже слушали. */
+    /** Для какого видео слушаем соседние серии и сколько уже взяли (не больше двух). */
     private var soundNear = ""
+    private var soundNearN = 0
 
     /**
      * Заставка не подтверждена другой серией — сразу слушаем соседнюю, не дожидаясь конца этой: одинаковый звук есть
@@ -1129,19 +1130,27 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
      */
     private fun soundNeighbour(uri: String, tries: Int) {
         val s = svc ?: return
-        if (isDestroyed || soundNear == uri || s.current()?.uri != uri || soundSegs.any { it.cat == "intro" && it.sure }) return
+        if (isDestroyed || s.current()?.uri != uri || soundSegs.any { it.cat == "intro" && it.sure }) return
+        if (soundNear != uri) { soundNear = uri; soundNearN = 0 }
+        if (soundNearN >= 2) return
         // папка, скачанные серии: сосед лежит рядом в списке
         val mine = soundKey(epName(s.current()), uri) ?: return
-        val near = listOf(s.index + 1, s.index - 1).mapNotNull { s.items.getOrNull(it) }.firstOrNull { n -> soundKey(epName(n), n.uri)?.let { it.first == mine.first && it.second != mine.second } == true }
+        val near = listOf(s.index + 1, s.index - 1, s.index - 2).mapNotNull { s.items.getOrNull(it) }.filter { n -> soundKey(epName(n), n.uri)?.let { it.first == mine.first && it.second != mine.second } == true }
+        val mobile = "Соседнюю серию для сравнения послушаю через Wi‑Fi"
         // мобильный интернет: поток слушаем в лёгком качестве, а целый файл ради сравнения не качаем
         fun ok(u: String) = !u.startsWith("http") || u.contains(".m3u8") || com.kino.app.player.IntroFinder.freeNet(this)
-        if (near != null) { if (!ok(near.uri)) return; soundNear = uri; soundOther(epName(near), near.uri, s.referer); return }
+        if (near.isNotEmpty()) { val n = near.getOrNull(soundNearN) ?: return; if (!ok(n.uri)) { soundNote += "\n" + mobile; return }; soundNearN++; soundOther(epName(n), n.uri, s.referer); return }
         val d = epDriver
         // список серий на сайте ещё читается — подождём; занятый браузер сам поставит задание в очередь
         if (d == null || !d.ready) { if (tries < 12 && s.referer.startsWith("http")) handler.postDelayed({ soundNeighbour(uri, tries + 1) }, 10_000); return }
-        val e = d.next()?.takeIf { it.index >= 0 } ?: d.prev() ?: return
-        soundNear = uri
-        d.peek(e) { url -> if (url != null && ok(url) && !isDestroyed && svc?.current()?.uri == uri) soundAhead(d, e, url) }
+        val i = d.episodes.indexOfFirst { it.active }; if (i < 0) return
+        val e = listOf(i + 1, i - 1, i - 2).mapNotNull { d.episodes.getOrNull(it) }.getOrNull(soundNearN) ?: return
+        soundNearN++
+        d.peek(e) { url ->
+            if (isDestroyed || svc?.current()?.uri != uri) return@peek
+            if (url == null) soundNeighbour(uri, tries)   // эта серия не открылась — возьмём другую
+            else if (ok(url)) soundAhead(d, e, url) else soundNote += "\n" + mobile
+        }
     }
 
     /** Следующая серия уже известна: слушаем её заранее, чтобы кнопка была готова к началу заставки. */
@@ -1152,7 +1161,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun soundOther(name: String, url: String, page: String) {
         val (series, ep) = soundKey(name, url) ?: return
-        com.kino.app.player.IntroFinder.want(this, com.kino.app.player.IntroFinder.Req(series, ep, url, com.kino.app.player.StreamHeaders.referer(url, page), 0)) {
+        com.kino.app.player.IntroFinder.want(this, com.kino.app.player.IntroFinder.Req(series, ep, url, com.kino.app.player.StreamHeaders.referer(url, page), 0, duration)) {
             // теперь есть с чем сравнить и текущую серию: заставка точнее, лишняя догадка пропадёт, виден анонс
             if (!isDestroyed && !it.failed) soundFor = ""
         }

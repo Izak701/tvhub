@@ -22,12 +22,13 @@ import org.videolan.libvlc.MediaPlayer
  * Всё считается на устройстве; хранятся только отпечатки (десятки КБ на серию), сам звук сразу удаляется.
  */
 object IntroFinder {
-    /** @param url видео (как у плеера); @param ref откуда его отдаёт сайт; @param durMs 0 — ещё неизвестно (серия готовится заранее) */
-    class Req(val series: String, val ep: String, val url: String, val ref: String, val durMs: Long)
+    /** @param url видео (как у плеера); @param ref откуда его отдаёт сайт; @param durMs 0 — ещё неизвестно (серия готовится заранее); @param about — примерная длина: как у соседней серии */
+    class Req(val series: String, val ep: String, val url: String, val ref: String, val durMs: Long, val about: Long = 0)
     class Found(val segs: List<Segments.Seg>, val note: String, val failed: Boolean = false)
 
     private const val HEAD = 480   // сколько секунд слушаем в начале (у длинных серий — LONG: первая сцена там бывает на 8 минут)
     private const val LONG = 600
+    private const val DEEP = 960   // общего не нашлось: заставка бывает и на 12-й минуте, причём в каждой серии в своём месте
     private const val TAIL = 300   // в конце
     private const val SOON = 100   // первая проба: начало серии, пока скачивается остальное
     private const val METERED = 30_000_000L   // столько тратим на серию через мобильный интернет, если видео — один файл
@@ -57,6 +58,7 @@ object IntroFinder {
                 if (head.exists() && r.durMs > 0 && !tail.exists()) say(Found(result(dir, r), "Слушаю конец серии…"))
                 var why = ""
                 if (!head.exists() || (r.durMs > 0 && !tail.exists())) why = listen(c, r, head, tail, { p -> early(dir, r, p).takeIf { it.isNotEmpty() }?.let { say(Found(it, "Слушаю серию…")) } }) { say(Found(result(dir, r), "Слушаю конец серии…")) }
+                runCatching { deeper(c, dir, r, head) }.onFailure { log("дальше не послушал: $it") }
                 study(c, dir, r)
                 trim(c, dir)
                 val segs = result(dir, r)
@@ -121,6 +123,7 @@ object IntroFinder {
     private fun head(dir: File, me: String, p: SoundPrint, same: List<SoundBrain.Span>, open: Boolean, heard: Boolean): List<Segments.Seg> {
         val cut = SoundBrain.clips(p, prints(dir, me, listOf(I, O)), own(p, same)); val net = SoundBrain.guessMontage(p, open)
         var rec = join(cut, net)?.takeIf { it.start < 90_000 } ?: net?.takeIf { it.start < 45_000 }   // без подтверждения верим только у самого начала
+        rec = rec?.let { it.copy(end = SoundBrain.stretch(p, it.end)) }
         val edge = if (open) p.fromMs + p.lenMs - 6000 else Long.MAX_VALUE
         val list = own(p, same).filter { it.end < edge }.sortedByDescending { it.end - it.start }.take(3).ifEmpty { if (heard) emptyList() else listOfNotNull(SoundBrain.guessIntro(p, open)) }
             .mapNotNull { trimBy(it, rec) }
@@ -225,24 +228,56 @@ object IntroFinder {
         dir.listFiles { f -> listOf(".i", ".o", ".i2", ".o2").any { f.name.endsWith(it) } }.orEmpty().forEach { it.delete() }
         dir.listFiles { f -> f.name.endsWith(F) }.orEmpty().sortedByDescending { it.lastModified() }.drop(6).forEach { it.delete() }
         for (ext in listOf(I, O)) dir.listFiles { f -> f.name.endsWith(ext) }.orEmpty().sortedByDescending { it.lastModified() }.drop(6).forEach { it.delete() }
+        dir.listFiles { f -> f.name.endsWith(".deep") }.orEmpty().filter { !File(it.path.removeSuffix(".deep") + I).exists() }.forEach { it.delete() }
         File(c.filesDir, "sound").listFiles().orEmpty().sortedByDescending { it.lastModified() }.drop(40).forEach { it.deleteRecursively() }
     }
 
     /** Забыть всё об этой серии и послушать заново. */
     fun forget(ctx: Context, series: String, ep: String) {
-        val d = File(File(ctx.filesDir, "sound"), hash(series)); pool.execute { File(d, hash(ep) + I).delete(); File(d, hash(ep) + O).delete(); File(d, hash(ep) + NO).delete() }
+        val d = File(File(ctx.filesDir, "sound"), hash(series)); pool.execute { File(d, hash(ep) + I).delete(); File(d, hash(ep) + O).delete(); File(d, hash(ep) + NO).delete(); File(d, hash(ep) + ".deep").delete() }
     }
 
     // ---------------- звук серии ----------------
 
+    /**
+     * Сравнили с другой серией, а общей заставки в начале нет: у длинных серий она могла начаться позже, чем мы слушали.
+     * Дослушиваем ещё несколько минут (один раз на серию) и приставляем к отпечатку.
+     */
+    private fun deeper(c: Context, dir: File, r: Req, head: File) {
+        val mark = File(dir, hash(r.ep) + ".deep"); if (mark.exists() || loose(r)) return
+        val p = load(head) ?: return
+        val (same, heard) = compare(p, others(dir, hash(r.ep), I), 240_000)
+        if (!heard || own(p, same).isNotEmpty()) return
+        val (url, ref) = light(r)
+        val list = if (url.startsWith("http")) StreamProxy.playlist(url, ref) else null
+        val dur = list?.let { (it.total * 1000).toLong() }?.takeIf { it > 0 } ?: r.durMs.takeIf { it > 0 } ?: r.about
+        val from = ((p.fromMs + p.lenMs) / 1000).toInt(); val to = minOf(DEEP.toLong(), dur / 2000).toInt()
+        if (dur <= 35 * 60_000 || to - from < 60 || from < HEAD - 30) return
+        if (url.startsWith("http") && list == null && !freeNet(c)) return   // файл целиком через мобильный интернет — дождёмся Wi‑Fi
+        val wav = File(c.cacheDir, "kino-sound.wav")
+        try {
+            val cut = list?.let { StreamProxy.part(it, from.toDouble(), to.toDouble()) }
+            val src = cut?.first ?: if (url.startsWith("http") && ref.startsWith("http")) StreamProxy.wrap(url, ref, quiet = true) else url
+            record(c, src, if (cut == null) from else 0, to - from, wav)
+            val pcm = read(wav, to - from + 12)
+            if (pcm.size < SoundBrain.RATE * 40) { log("дальше: звука нет"); return }
+            val q = SoundBrain.print(pcm, pcm.size, ((cut?.second ?: from.toDouble()) * 1000).toLong(), false, null)!!
+            val tmp = File(head.path + ".tmp"); java.io.DataOutputStream(tmp.outputStream().buffered()).use { p.plus(q).write(it) }; tmp.renameTo(head)
+            mark.createNewFile()
+            log("дальше: дослушал до ${(q.fromMs + q.lenMs) / 1000} с")
+        } finally { wav.delete() }
+    }
+
+    /** Ссылка с самым лёгким качеством: звук тот же, трафика меньше. */
+    private fun light(r: Req): Pair<String, String> {
+        if (!r.url.startsWith("http") || !LinkResolver.needsResolve(r.url)) return r.url to r.ref
+        val q = LinkResolver.resolve(r.url, r.ref).filter { it.url != null }.minByOrNull { if (it.height > 0) it.height else 9999 }
+        return (q?.let { it.audio ?: it.url!! } ?: r.url) to r.ref
+    }
+
     /** Отпечатки начала и конца в файлы. Возвращает причину, если послушать нельзя. */
     private fun listen(c: Context, r: Req, head: File, tail: File, soon: (SoundPrint) -> Unit, headDone: () -> Unit): String {
-        var url = r.url; var ref = r.ref
-        if (url.startsWith("http") && LinkResolver.needsResolve(url)) {
-            // чем ниже качество, тем меньше трафика — звук тот же
-            val q = LinkResolver.resolve(url, ref).filter { it.url != null }
-            q.minByOrNull { if (it.height > 0) it.height else 9999 }?.let { url = it.audio ?: it.url!! }
-        }
+        val (url, ref) = light(r)
         val http = url.startsWith("http")
         val list = if (http) StreamProxy.playlist(url, ref) else null
         var budget = Long.MAX_VALUE   // байт на начало серии
@@ -253,7 +288,7 @@ object IntroFinder {
         }
         val dur = list?.let { (it.total * 1000).toLong() }?.takeIf { it > 0 } ?: r.durMs
         if (dur in 1 until 150_000) return "Серия слишком короткая"
-        var headSec = if (dur > 0) minOf((if (dur > 35 * 60_000) LONG else HEAD).toLong(), dur / 2000).toInt() else HEAD
+        var headSec = if (dur > 0) minOf((if (dur > 35 * 60_000) LONG else HEAD).toLong(), dur / 2000).toInt() else if (r.about > 35 * 60_000) LONG else HEAD
         var tailMax = TAIL
         if (budget < Long.MAX_VALUE) {
             val size = StreamProxy.size(url, ref)
