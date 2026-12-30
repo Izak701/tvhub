@@ -45,9 +45,38 @@ object Sites {
      * Встроенные закладки: один раз кладём плитку на главную (открывается во встроенном браузере Kino).
      * Удалили — больше не возвращаем (флаг + пометка удаления, которая уходит и на другие устройства).
      */
-    private val PRESETS = listOf(Site("HDrezka", "https://hdrezka.ag/", web = true))
+    private val PRESETS = listOf(Site("HDrezka", "https://hdrezka.cm/", web = true))
+
+    /** Сайт переехал: старый адрес → новый (для плиток, порядка плиток, детского режима и страниц из истории). */
+    fun moved(url: String): String = url.replace(Regex("^https?://(www\\.)?hdrezka\\.ag(?=[/?#]|$)"), "https://hdrezka.cm")
+
+    /** Один раз переводим сохранённое на новый адрес. Старый помечаем удалённым — иначе синхронизация вернёт его с другого устройства. */
+    private fun moveOld(ctx: Context) {
+        val sp = prefs(ctx)
+        if (sp.getBoolean("moved_rezka_cm", false)) return
+        all(ctx).forEach { s ->
+            val to = moved(s.url); if (to == s.url) return@forEach
+            if (all(ctx).none { it.url == to }) put(ctx, s.copy(url = to))
+            remove(ctx, s.url)
+        }
+        // плитку убирали под старым адресом — под новым она тоже не нужна
+        val del = deleted(ctx); val have = all(ctx)
+        val gone = PRESETS.filter { p -> have.none { it.url == p.url } && del.keys.any { moved(it) == p.url } }
+        val e = sp.edit()
+        gone.forEach { e.putBoolean("preset_v2_" + it.url, true) }
+        sp.getString("tiles_order", null)?.let { o -> e.putString("tiles_order", o.split('\n').joinToString("\n") { k -> tile(k) }) }
+        sp.getStringSet("tiles_hidden", null)?.let { v -> e.putStringSet("tiles_hidden", v.map { tile(it) }.toSet()) }
+        // настройки браузера для этого сайта: блокировщик, вид, версия для компьютера
+        for ((k, v) in sp.all) if (k.endsWith(":hdrezka.ag")) k.removeSuffix("ag").let { n -> when (v) { is Boolean -> e.putBoolean(n + "cm", v); is String -> e.putString(n + "cm", v) } }
+        val kids = ctx.getSharedPreferences("profiles", Context.MODE_PRIVATE)
+        kids.getStringSet("kids_sites", null)?.let { v -> kids.edit().putStringSet("kids_sites", v.map { moved(it) }.toSet()).apply() }
+        e.putBoolean("moved_rezka_cm", true).apply()
+    }
+
+    private fun tile(key: String) = if (key.startsWith("site:")) "site:" + moved(key.removePrefix("site:")) else moved(key)
 
     fun ensurePresets(ctx: Context) {
+        moveOld(ctx)
         val sp = prefs(ctx)
         val del = deleted(ctx)
         val have = all(ctx)
