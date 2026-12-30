@@ -24,8 +24,8 @@ android {
         applicationId = "com.kino.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 200
-        versionName = "4.97"
+        versionCode = 201
+        versionName = "4.98"
         // адрес для «Сообщить об ошибке» — из секрета GitHub KINO_BUG_EMAIL (в коде репозитория его нет)
         buildConfigField("String", "BUG_EMAIL", "\"" + (System.getenv("KINO_BUG_EMAIL") ?: "").replace("\"", "") + "\"")
     }

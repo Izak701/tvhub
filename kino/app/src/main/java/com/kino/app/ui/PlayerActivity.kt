@@ -344,7 +344,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         super.onResume()
         findViewById<View>(R.id.root)?.post { placeBars() } // настройки регуляторов могли измениться
         if (fromWatch) { armedPortrait = false; watchOrient.enable() }
-        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u, 0) }
+        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u, loginAt) }
     }
 
     override fun onDestroy() {
@@ -1955,7 +1955,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** ролик, на котором плеер YouTube уже один раз закрылся сам */
     private var goneId: String? = null
 
-    override fun onNeedYtSite(url: String) = startEmbed(url, 0)
+    override fun onNeedYtSite(url: String, startMs: Long) = startEmbed(url, startMs / 1000)
 
     private fun showEmbed(e: com.kino.app.player.YtPlayer) {
         stopEmbed(); embed = e
@@ -2016,7 +2016,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 }
                 // не уходим с экрана сами: говорим причину, дальше решает зритель
                 stopEmbed(); buffering(false)
-                YtRefused.show(this@PlayerActivity, url, code, retry = { startEmbed(url, 0) }, login = { loginFor = url }) { finish() }
+                YtRefused.show(this@PlayerActivity, url, code, retry = { startEmbed(url, startSec) }, login = { loginFor = url; loginAt = startSec }) { finish() }
             }
         }
         e.load(id, startSec); svc?.rate?.let { if (it != 1f) e.setRate(it) }
@@ -2026,6 +2026,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** ушли входить в YouTube ради этого ролика */
     private var loginFor: String? = null
+    private var loginAt = 0L
 
     private fun stopEmbed() { embed?.release(); embed = null }
     /** «Качество», когда играет не VLC: у HLS выбор есть, у плеера сайта YouTube — нет. */

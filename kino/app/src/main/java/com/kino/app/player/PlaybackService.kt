@@ -61,7 +61,7 @@ class PlaybackService : Service() {
         /** ссылка — страница, видео достаётся только через браузер; stay — смотреть на сайте, не возвращаться в плеер */
         fun onNeedWeb(url: String, stay: Boolean = false) {}
         /** ролик YouTube не отдаётся нашему плееру — играть его плеером YouTube (YtEmbed) прямо в экране Kino, с нашими кнопками */
-        fun onNeedYtSite(url: String) { onNeedWeb(url, true) }
+        fun onNeedYtSite(url: String, startMs: Long = 0L) { onNeedWeb(url, true) }
         /** у ролика YouTube только поток HLS — его играет [YtHls] на экране Kino; true — экран взял ролик */
         fun onYtHls(play: (YtHls) -> Unit): Boolean = false
         /** режим «Спрашивать качество»: найдено несколько вариантов */
@@ -356,8 +356,11 @@ class PlaybackService : Service() {
                             // «This video is not available» — обычно ролик «для детей»: YouTube не отдаёт его сторонним плеерам,
                             // а на сайте он идёт. Сразу открываем сайт YouTube вместо окна с ошибкой.
                             val na = err.javaClass.simpleName.contains("ContentNotAvailable") || (err.message ?: "").contains("UNPLAYABLE")
-                            if (na && listener != null) {
-                                listener?.onNeedYtSite(it.uri); return@post
+                            // «Подтвердите, что вы не робот» — так же: официальный плеер YouTube в этой сети ролики играет
+                            val bot = YouTube.isBotCheck(err)
+                            if ((na || bot) && listener != null) {
+                                com.kino.app.Trail.add("плеер", (if (bot) "YouTube просит «не робот»" else "ролик не отдан") + " — включаю плеер YouTube")
+                                listener?.onNeedYtSite(it.uri, start); return@post
                             }
                             lastResolveError = YouTube.explain(err)
                             err("YouTube: ${lastResolveError}"); return@post

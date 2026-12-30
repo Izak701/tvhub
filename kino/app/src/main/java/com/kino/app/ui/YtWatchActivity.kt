@@ -231,7 +231,7 @@ class YtWatchActivity : AppCompatActivity() {
             startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", url).putExtra("stay", stay))
             finish()
         }
-        override fun onNeedYtSite(url: String) { startEmbed(url) }
+        override fun onNeedYtSite(url: String, startMs: Long) { startEmbed(url, startMs / 1000) }
         override fun onYtHls(play: (com.kino.app.player.YtHls) -> Unit): Boolean { startHls(play); return true }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
@@ -375,7 +375,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u) }
+        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u, loginAt) }
     }
 
     override fun onDestroy() { stopEmbed(); super.onDestroy() }
@@ -643,7 +643,7 @@ class YtWatchActivity : AppCompatActivity() {
                 }
                 // не уходим с экрана сами: говорим причину, дальше решает зритель
                 stopEmbed(); spinner.visibility = View.GONE
-                YtRefused.show(this@YtWatchActivity, url, code, retry = { startEmbed(url) }, login = { loginFor = url }) {
+                YtRefused.show(this@YtWatchActivity, url, code, retry = { startEmbed(url, startSec) }, login = { loginFor = url; loginAt = startSec }) {
                     showError("YouTube не включил этот ролик") }
             }
         }
@@ -676,6 +676,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     /** ушли входить в YouTube ради этого ролика */
     private var loginFor: String? = null
+    private var loginAt = 0L
 
     private fun stopEmbed() { embed?.release(); embed = null }
     /** «Качество», когда играет не VLC: у HLS выбор есть, у плеера сайта YouTube — нет. */
