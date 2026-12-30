@@ -312,6 +312,13 @@ class PlaybackService : Service() {
 
     fun current() = items.getOrNull(index)
 
+    /**
+     * Ролик просили включить плеером YouTube (ссылка, место в мс). Отказ приходит быстро и мог достаться экрану, который
+     * уже закрывается (плеер → экран просмотра), — новый экран забирает просьбу отсюда, иначе остался бы чёрным.
+     */
+    var siteAsked: Pair<String, Long>? = null
+        private set
+
     /** @param startAtMs позиция старта (−1 — сохранённая), keepQuality — не сбрасывать выбор качества */
     fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
         val it = current() ?: return
@@ -322,6 +329,7 @@ class PlaybackService : Service() {
         resumeAsk = if (startAtMs < 0 && start > 0) start else 0L
         if (!keepQuality) musicNow = false
         val token = ++loadToken
+        siteAsked = null
         if (!keepQuality) {
             stallStep = 0; swDecode = false
             if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyStep = 0; noChunk = false; midEndTries = 0; audioStep = 0 }
@@ -360,6 +368,7 @@ class PlaybackService : Service() {
                             val bot = YouTube.isBotCheck(err)
                             if ((na || bot) && listener != null) {
                                 com.kino.app.Trail.add("плеер", (if (bot) "YouTube просит «не робот»" else "ролик не отдан") + " — включаю плеер YouTube")
+                                siteAsked = it.uri to start
                                 listener?.onNeedYtSite(it.uri, start); return@post
                             }
                             lastResolveError = YouTube.explain(err)
