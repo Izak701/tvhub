@@ -19,7 +19,7 @@ key DPAD_LEFT; ok $([ $(n 'выбрано 0') = 1 ] && echo 1 || echo 0) "◀ �
 key DPAD_RIGHT DPAD_CENTER; sleep 1; shot 72_tv_hidden
 sw=$(adb logcat -d -s KinoEp:V | grep -c 'job#[0-9]* user')   # «bg» — это тихая подготовка следующей, не переключение
 ok $([ $(n 'ОК на 1') = 1 ] && [ $sw = 0 ] && echo 1 || echo 0) "ОК на «Скрыть»: серия та же"
-adb shell am force-stop $PKG; play 3 40000; sleep 14; key DPAD_RIGHT DPAD_LEFT; c=$(pos); key DPAD_LEFT; sleep 1; d=$(pos); ok $([ "$d" -lt "$c" ] && [ $(n 'выбрано') = 3 ] && echo 1 || echo 0) "плашки нет — ◀ опять перематывает ($c → $d)"
+adb shell am force-stop $PKG; play 3 40000; sleep 14; key DPAD_RIGHT DPAD_LEFT; c=$(pos); key DPAD_LEFT; sleep 3; d=$(pos); ok $([ "$d" -lt "$c" ] && [ $(n 'выбрано') = 3 ] && echo 1 || echo 0) "плашки нет — ◀ опять перематывает ($c → $d)"
 adb shell am force-stop $PKG; play 1 88000; sleep 15; key DPAD_CENTER; sleep 14; shot 73_tv_second
 ok $([ $(n 'ОК на 0') = 1 ] && [ "$(last)" = ep2 ] && echo 1 || echo 0) "ОК на «Смотреть»: включилась вторая ($(last))"
 ok $(adb logcat -d -b crash | grep -q "Process: $PKG" && echo 0 || echo 1) "без вылетов"

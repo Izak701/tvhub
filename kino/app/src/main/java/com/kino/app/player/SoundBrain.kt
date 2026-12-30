@@ -323,7 +323,7 @@ object SoundBrain {
     // ---------------- догадка по одной серии ----------------
 
     /** Заставка, если сравнить ещё не с чем: самый убедительный отрезок по мнению сети. [open] — запись обрывается, край не настоящий. */
-    fun guessIntro(p: SoundPrint, open: Boolean = false): Span? = guess(p.theme, 12, 170, open)?.let { (a, b) -> Span(p.fromMs + a * 1000L, p.fromMs + b * 1000L, false) }
+    fun guessIntro(p: SoundPrint, open: Boolean = false): Span? = guess(p.theme, 6, 170, open)?.let { (a, b) -> Span(p.fromMs + a * 1000L, p.fromMs + b * 1000L, false) }
 
     /** Титры по мнению сети; дошли почти до конца записи — значит, до конца серии. */
     fun guessOutro(p: SoundPrint): Span? = guess(p.theme, 12, 280, false)?.let { (a, b) ->

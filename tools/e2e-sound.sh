@@ -41,17 +41,18 @@ adb shell input tap 700 500; waitc "с меню" 1 12; sleep 0.5; shot 95b_menu;
 waitc скрыта 2 20; ok $([ $(chip скрыта) = 2 ] && echo 1 || echo 0) "меню ушло — ушла и плашка"
 adb shell input tap 700 500; waitc "с меню" 2 12; b=$(adb logcat -d -s KinoChip:V | grep "с меню" | tail -1 | sed 's/.*центр=//; s/,/ /'); adb shell input tap $b; sleep 2; shot 96_skipped; p=$(pos)
 ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "нажали плашку в меню — перемотало на конец заставки ($p мс)"
-adb logcat -c; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 90000; waitc показана 1 60; sleep 14; adb shell input tap 700 500; sleep 2; shot 96b_after; ok $([ $(chip "с меню") = 0 ] && echo 1 || echo 0) "заставка прошла — плашки нет и в меню"
+adb shell am force-stop $PKG; adb logcat -c; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 90000; waitc показана 1 60; sleep 14; adb shell input tap 700 500; sleep 2; shot 96b_after; ok $([ $(chip "с меню") = 0 ] && echo 1 || echo 0) "заставка прошла — плашки нет и в меню"
 # «Пропускать сразу»: перематывает само, без нажатия
 mode auto; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; for i in $(seq 1 14); do sleep 2; p=$(pos); [ "${p:-0}" -ge 99000 ] && break; done; shot 98_auto
 ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "«Пропускать сразу»: перемотало само ($p мс)"
 # музыка внутри сцены: сериал слушаем впервые, соседняя серия — следующая в списке; клуб (110–165) заставкой не считаем
-mode ask; adb shell "run-as $PKG rm -rf files/sound"; adb logcat -c
+mode ask; printf 'sed -i "/ai_mobile/d;s#</map>#\\n<boolean name=\\"ai_mobile\\" value=\\"true\\" />\\n</map>#" shared_prefs/settings.xml\n' > /tmp/am.sh; cat /tmp/am.sh; adb push /tmp/am.sh /data/local/tmp/am.sh >/dev/null; adb shell "run-as $PKG sh /data/local/tmp/am.sh"   # эмулятор бывает на мобильной сети
+ adb shell "run-as $PKG rm -rf files/sound"; adb logcat -c
 adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd4.mp4,http://10.0.2.2:8001/v/snd1.mp4' --esal names 'Клубный сериал · 1 сезон Серия 4,Клубный сериал · 1 сезон Серия 1' --ei index 0" >/dev/null
 for i in $(seq 1 50); do sleep 3; [ $(adb logcat -d -s KinoSound:V | grep -c 's1e4:') -ge 2 ] && break; done; adb logcat -d -s KinoSound:V | grep '«' | sed 's/.*KinoSound: /клуб: /' | tee -a $R
 f=$(found 4); adb shell run-as $PKG ls -la files/sound-school.bin | tee -a $R
 ok $(near "$f" intro 33 73) "соседняя серия прослушана сразу: заставка найдена, клуб ею не считается"
-play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
+adb shell am force-stop $PKG; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 5; shot 97_pip
 adb shell dumpsys activity activities > /tmp/act.txt
 r=$(python3 -c "

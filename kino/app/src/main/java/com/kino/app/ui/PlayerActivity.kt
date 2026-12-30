@@ -181,6 +181,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     /** Узнали форму видео — передаём её окну (и до сворачивания, и когда оно уже открыто). */
+    private var shapeAsked = -5000L
     private fun syncShape() {
         if (Build.VERSION.SDK_INT < 26 || isTv()) return
         svc?.readShape { if (!isFinishing) runCatching { setPictureInPictureParams(pipParams()) } }
@@ -470,6 +471,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 if (duration > 0) seek.progress = (t * 1000 / duration).toInt()
                 if (duration > 0) shortsProgress?.progress = (t * 1000 / duration).toInt()
                 checkIntro(t); checkNextEp(t)
+                // другое видео в том же плеере: события о картинке может не быть, форму спрашиваем сами
+                if (svc?.shape == 0f && t - shapeAsked !in 0..2000) { shapeAsked = t; syncShape() }
                 // под конец серии заранее готовим следующую — переключение будет без паузы
                 if (!prefetchAsked && duration > 0 && t > duration * 0.85) { prefetchAsked = true; epDriver?.prefetchNext() }
             }
@@ -1130,14 +1133,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         // папка, скачанные серии: сосед лежит рядом в списке
         val mine = soundKey(epName(s.current()), uri) ?: return
         val near = listOf(s.index + 1, s.index - 1).mapNotNull { s.items.getOrNull(it) }.firstOrNull { n -> soundKey(epName(n), n.uri)?.let { it.first == mine.first && it.second != mine.second } == true }
-        if (near == null || near.uri.startsWith("http")) if (!com.kino.app.player.IntroFinder.freeNet(this)) return
-        if (near != null) { soundNear = uri; soundOther(epName(near), near.uri, s.referer); return }
+        // мобильный интернет: поток слушаем в лёгком качестве, а целый файл ради сравнения не качаем
+        fun ok(u: String) = !u.startsWith("http") || u.contains(".m3u8") || com.kino.app.player.IntroFinder.freeNet(this)
+        if (near != null) { if (!ok(near.uri)) return; soundNear = uri; soundOther(epName(near), near.uri, s.referer); return }
         val d = epDriver
         // список серий на сайте ещё читается — подождём; занятый браузер сам поставит задание в очередь
         if (d == null || !d.ready) { if (tries < 12 && s.referer.startsWith("http")) handler.postDelayed({ soundNeighbour(uri, tries + 1) }, 10_000); return }
         val e = d.next()?.takeIf { it.index >= 0 } ?: d.prev() ?: return
         soundNear = uri
-        d.peek(e) { url -> if (url != null && !isDestroyed && svc?.current()?.uri == uri) soundAhead(d, e, url) }
+        d.peek(e) { url -> if (url != null && ok(url) && !isDestroyed && svc?.current()?.uri == uri) soundAhead(d, e, url) }
     }
 
     /** Следующая серия уже известна: слушаем её заранее, чтобы кнопка была готова к началу заставки. */
