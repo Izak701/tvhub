@@ -29,14 +29,17 @@ object YtRefused {
                 else "YouTube не разрешил показать его в Kino.") + "\n\nКод: $code" + if (why.isEmpty()) "" else " · $why")
             .setOnCancelListener { close() }
             .setNegativeButton("Закрыть") { _, _ -> close() }
-        if (signed) b.setPositiveButton("Повторить") { _, _ -> retry() }
+        // «не робот» при выполненном входе: повтор не поможет, а сайт YouTube в той же сети ролики играет — он главная кнопка
+        if (bot && signed) b.setPositiveButton("Открыть сайт") { _, _ -> site(a, url); close() }
+        else if (signed) b.setPositiveButton("Повторить") { _, _ -> retry() }
         else b.setPositiveButton("Войти") { _, _ -> login(); a.startActivity(Intent(a, WebPlayerActivity::class.java).putExtra("url", YtAccountSheet.LOGIN)) }
-        val app = if (id.isEmpty()) null else APPS.firstOrNull { p -> runCatching { a.packageManager.getApplicationInfo(p, 0).enabled }.getOrDefault(false) }
+        val app = if (id.isEmpty() || (bot && !signed)) null else APPS.firstOrNull { p -> runCatching { a.packageManager.getApplicationInfo(p, 0).enabled }.getOrDefault(false) }
         if (app != null) b.setNeutralButton("Приложение YouTube") { _, _ ->
             runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$id")).setPackage(app)) }
                 .onFailure { site(a, url) }
             close()
-        } else b.setNeutralButton("Открыть сайт") { _, _ -> site(a, url); close() }
+        } else if (bot && signed) b.setNeutralButton("Повторить") { _, _ -> retry() }
+        else b.setNeutralButton("Открыть сайт") { _, _ -> site(a, url); close() }
         val d = b.show()
         d.getButton(AlertDialog.BUTTON_POSITIVE)?.let { it.requestFocus() || it.requestFocusFromTouch() }
         return d

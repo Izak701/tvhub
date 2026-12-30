@@ -1955,7 +1955,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** ролик, на котором плеер YouTube уже один раз закрылся сам */
     private var goneId: String? = null
 
-    override fun onNeedYtSite(url: String, startMs: Long) = startEmbed(url, startMs / 1000)
+    override fun onNeedYtSite(url: String, startMs: Long) { if (!isFinishing) startEmbed(url, startMs / 1000) }
 
     private fun showEmbed(e: com.kino.app.player.YtPlayer) {
         stopEmbed(); embed = e
@@ -1999,7 +1999,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun startEmbed(url: String, startSec: Long) {
         val id = com.kino.app.player.YouTube.videoId(url) ?: run { onNeedWeb(url, true); return }
-        buffering(false); hideSplash()
+        buffering(true); hideSplash()
         val e = embed as? com.kino.app.player.YtEmbed ?: com.kino.app.player.YtEmbed(this).also { showEmbed(it) }
         e.cb = object : com.kino.app.player.YtEmbed.Callback {
             override fun onTick() = embedTick(e)
