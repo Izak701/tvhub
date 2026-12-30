@@ -189,7 +189,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     override fun onPictureInPictureModeChanged(inPip: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, cfg)
         if (!inPip) stopPipWatch()
-        if (inPip) { setControls(false); skipChip?.visibility = View.GONE; hideNextEp(); startPipWatch() }
+        if (inPip) { setControls(false); chipSeg = null; drawChip(); hideNextEp(); startPipWatch() }
         // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
         else videoLayout.postDelayed({
             // окно развернули (а не закрыли) и это YouTube на телефоне — в экран просмотра, а не в этот плеер
@@ -731,7 +731,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         (card.getChildAt(1) as TextView).text = nx.first
         if (card.visibility != View.VISIBLE) { nextEpSince = android.os.SystemClock.uptimeMillis(); pickNextEp(0) }
         card.visibility = View.VISIBLE
-        skipChip?.visibility = View.GONE
+        chipSeg = null; drawChip()
     }
 
     /** ТВ: какая кнопка плашки выбрана пультом (0 — «Смотреть», 1 — «Скрыть»). */
@@ -1011,7 +1011,6 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** Кнопка «Пропустить …»: показываем, пока идёт отрезок; «Пропускать сразу» — без вопроса (один раз). */
     private fun checkIntro(t: Long) {
-        val chip = skipChip ?: return
         checkChapters(); askSound(t)
         val seg = allSegs().firstOrNull { t >= it.start - 500 && t < it.end - 1500 && segMode(it) in setOf(com.kino.app.player.Segments.ASK, com.kino.app.player.Segments.AUTO) }
         if (seg != null && segMode(seg) == com.kino.app.player.Segments.AUTO && svc?.sponsor.isNullOrEmpty()) {
@@ -1022,17 +1021,46 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (autoTries == 0 || (autoTries in 1..3 && now - autoAt > 2500 && svc?.isPlayingNow() == true)) {
                 autoTries++; autoAt = now; svc?.seekTo(seg.end); info(com.kino.app.player.Segments.skipped(seg.cat))
             }
-            chip.visibility = View.GONE; return
+            chipSeg = null; drawChip(); return
         }
         if (seg == null && autoTries > 0) autoTries = 9   // вышли из отрезка: дальше решает зритель
         val show = seg != null && !nextEpShown() && segMode(seg) == com.kino.app.player.Segments.ASK && seg.start !in skippedAsk
-        if (show && chip.visibility != View.VISIBLE) {
-            chip.text = "⏭  Пропустить: " + (if (seg!!.sure) "" else "похоже, ") + com.kino.app.player.Segments.name(seg.cat).lowercase() +
-                if (isTv(this)) "  (ОК)" else ""
+        val now = if (show) seg else null; val old = chipSeg
+        // новый отрезок (а не уточнённые границы прежнего) — плашка снова на 10 секунд
+        if (now != null && (old == null || now.start >= old.end || old.start >= now.end)) {
+            chipUntil = android.os.SystemClock.uptimeMillis() + CHIP_MS; chipFill.run(CHIP_MS)
         }
-        chip.visibility = if (show) View.VISIBLE else View.GONE
-        chip.tag = seg?.end
-        chip.setTag(R.id.root, seg?.start)
+        if (now != old) { chipSeg = now; drawChip() }
+    }
+
+    /** Отрезок, который сейчас можно пропустить. Сама плашка видна первые 10 секунд, дальше — только вместе с меню плеера. */
+    private var chipSeg: com.kino.app.player.Segments.Seg? = null
+    private var chipUntil = 0L
+    private var chipShown = false
+    private val chipFill by lazy { ChipFill(resources.displayMetrics.density) }
+    private val chipTick = Runnable { drawChip() }
+
+    private fun drawChip() {
+        val chip = skipChip ?: return
+        handler.removeCallbacks(chipTick)
+        val seg = chipSeg; val left = chipUntil - android.os.SystemClock.uptimeMillis()
+        val menu = controlsVisible && controls.visibility == View.VISIBLE
+        val show = seg != null && !locked && (left > 0 || menu)
+        if (seg != null && left > 0) handler.postDelayed(chipTick, left + 20)
+        if (seg != null) {
+            val text = "⏭  Пропустить: " + (if (seg.sure) "" else "похоже, ") + com.kino.app.player.Segments.name(seg.cat).lowercase() + if (isTv(this) && !menu) "  (ОК)" else ""
+            if (chip.text.toString() != text) chip.text = text
+        }
+        // пульт: из меню на плашку — кнопкой ▲ со строки перемотки
+        seek.nextFocusUpId = if (show) chip.id else View.NO_ID
+        if (show == chipShown) return
+        chipShown = show
+        if (!show && chip.isFocused) seek.requestFocus()
+        chip.animate().cancel()
+        if (show) { chip.visibility = View.VISIBLE; chip.animate().alpha(1f).setDuration(200).withEndAction(null).start() }
+        else chip.animate().alpha(0f).setDuration(250).withEndAction { if (!chipShown) chip.visibility = View.GONE }.start()
+        chip.post { val p = IntArray(2); chip.getLocationOnScreen(p)
+            android.util.Log.i("KinoChip", (if (show) (if (menu && left <= 0) "с меню" else "показана") else "скрыта") + " место=${svc?.vlcTime()} центр=${p[0] + chip.width / 2},${p[1] + chip.height / 2}") }
     }
 
     // --- заставки и титры по звуку (нейросеть и сравнение серий)
@@ -1129,8 +1157,13 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun soundMenu() {
         val it = svc?.current() ?: return
         val b = MaterialAlertDialogBuilder(this).setTitle("Заставка и титры")
-            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Потом сравнивает её с соседней: одинаковый звук — это заставка, а музыка из сцены в другой серии не повторится. Пока соседней нет, решает нейросеть, она может ошибиться. Пересказ прошлых серий и анонс следующей ищутся отдельно.")
+            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Потом сравнивает её с соседней: одинаковый звук — это заставка, а музыка из сцены в другой серии не повторится. Пока соседней нет, решает нейросеть, она может ошибиться. Пересказ прошлых серий и анонс следующей ищутся отдельно.\n\n" + com.kino.app.player.IntroFinder.progress())
             .setPositiveButton("Понятно", null)
+        val t = svc?.vlcTime() ?: 0
+        // ошиблась: та, что идёт сейчас, иначе последняя прошедшая
+        soundSegs.filter { g -> g.cat == "intro" && g.start <= t + 1000 }.maxByOrNull { g -> g.start }?.let { g ->
+            b.setNegativeButton("Это не заставка (${fmt(g.start)})") { _, _ -> soundSegs = soundSegs - g; chipSeg = null; drawChip(); drawSegments(); tellSound(g, false); info("Запомнил") }
+        }
         soundKey(epName(it) ?: it.name, it.uri)?.let { (a, e) ->
             if (com.kino.app.player.IntroFinder.on(this)) b.setNeutralButton("Послушать заново") { _, _ -> com.kino.app.player.IntroFinder.forget(this, a, e); soundFor = ""; soundNear = ""; soundSince = -1; soundNote = "Слушаю серию…" }
         }
@@ -1139,12 +1172,18 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** Нажали «Пропустить» (или ОК на пульте, пока кнопка видна). */
     private fun skipNow(): Boolean {
-        val chip = skipChip ?: return false
-        if (chip.visibility != View.VISIBLE) return false
-        (chip.getTag(R.id.root) as? Long)?.let { skippedAsk += it }
-        (chip.tag as? Long)?.let { svc?.seekTo(it) }
-        chip.visibility = View.GONE
+        val seg = chipSeg?.takeIf { chipShown } ?: return false
+        skippedAsk += seg.start
+        svc?.seekTo(seg.end)
+        chipSeg = null; drawChip()
+        // догадка оказалась верной — нейросеть это запомнит
+        if (!seg.sure && seg in soundSegs) tellSound(seg, true)
         return true
+    }
+
+    private fun tellSound(seg: com.kino.app.player.Segments.Seg, yes: Boolean) {
+        val it = svc?.current() ?: return; val (a, e) = soundKey(epName(it) ?: it.name, it.uri) ?: return
+        com.kino.app.player.IntroFinder.told(this, a, e, seg, yes)
     }
 
     /** Главы внутри видео («Opening», «Intro», «Заставка», «Ending», «Титры») — та же кнопка, без ручной отметки. */
@@ -2035,8 +2074,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             val d = resources.displayMetrics.density
             setPadding((18 * d).toInt(), (10 * d).toInt(), (18 * d).toInt(), (10 * d).toInt())
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 24 * d; setColor(android.graphics.Color.WHITE) }
+            background = chipFill; id = View.generateViewId(); nextFocusDownId = R.id.seek; alpha = 0f
             isFocusable = true; isClickable = true; visibility = View.GONE
+            setOnFocusChangeListener { _, on -> chipFill.focused = on; scaleX = if (on) 1.06f else 1f; scaleY = scaleX }
             setOnClickListener { skipNow() }
         }
         findViewById<FrameLayout>(R.id.root).addView(skipChip, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END or android.view.Gravity.BOTTOM).apply {
@@ -2108,6 +2148,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val wasHidden = !controlsVisible || controls.visibility != View.VISIBLE
         controlsVisible = show
         controls.visibility = if (show) View.VISIBLE else View.GONE
+        drawChip()
         if (show) {
             scheduleHide()
             // ТВ: при появлении панели фокус всегда на строке перемотки — «ОК» не нажмёт случайно «Назад»
@@ -2127,7 +2168,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun setLocked(l: Boolean) {
         locked = l
         if (l) {
-            controls.visibility = View.GONE; controlsVisible = false
+            controls.visibility = View.GONE; controlsVisible = false; drawChip()
             unlockBtn.visibility = View.VISIBLE
             handler.postDelayed({ unlockBtn.visibility = View.GONE }, 2500)
             info("Экран заблокирован")
@@ -3244,4 +3285,27 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 .putExtra("titleId", titleId).putExtra("sourceId", sourceId))
         }
     }
+}
+
+private const val CHIP_MS = 10_000L
+
+/** Фон плашки «Пропустить»: за отведённое время плавно заливается слева направо. Время берём по часам: анимации в системе могут быть выключены. */
+private class ChipFill(private val d: Float) : android.graphics.drawable.Drawable() {
+    private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val path = android.graphics.Path(); private val r = android.graphics.RectF()
+    private var from = 0L; private var len = 1L; private var a = 255
+    var focused = false; set(v) { field = v; invalidateSelf() }
+    fun run(ms: Long) { from = android.os.SystemClock.uptimeMillis(); len = ms; invalidateSelf() }
+    override fun draw(c: android.graphics.Canvas) {
+        val q = ((android.os.SystemClock.uptimeMillis() - from).toFloat() / len).coerceIn(0f, 1f)
+        r.set(bounds); val k = 24 * d
+        p.style = android.graphics.Paint.Style.FILL; p.color = 0xFFB4B4B4.toInt(); p.alpha = a; c.drawRoundRect(r, k, k, p)
+        path.reset(); path.addRoundRect(r, k, k, android.graphics.Path.Direction.CW)
+        val n = c.save(); c.clipPath(path); p.color = android.graphics.Color.WHITE; p.alpha = a; c.drawRect(r.left, r.top, r.left + r.width() * q, r.bottom, p); c.restoreToCount(n)
+        if (focused) { p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3 * d; p.color = 0xFFFF6D00.toInt(); r.inset(1.5f * d, 1.5f * d); c.drawRoundRect(r, k, k, p) }
+        if (q < 1f) invalidateSelf()
+    }
+    override fun setAlpha(v: Int) { a = v; invalidateSelf() }
+    override fun setColorFilter(f: android.graphics.ColorFilter?) { p.colorFilter = f }
+    @Deprecated("нужно системе") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }

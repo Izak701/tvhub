@@ -54,6 +54,8 @@ class ThemeNet(weights: ByteBuffer) {
     private val fc = C1(384, D, 1, 1)
     private val tc = listOf(1, 2, 4, 8, 16, 32, 64, 1, 4, 16).map { C1(D, D, 3, it) to C1(D, D, 1, 1) }
     private val out = C1(D + 2, OUT, 1, 1)
+    /** Признаки последнего прогона, sec × (D + 2): по ним учится [SoundSchool]. */
+    var feats = FloatArray(0); private set
 
     /** [db] — спектр в дБ, sec × 25 × 48. Возвращает sec × 4 вероятности: речь, музыка, тема, нарезка. */
     fun run(db: FloatArray, sec: Int, tail: Boolean, stop: () -> Boolean = { false }): FloatArray? {
@@ -78,6 +80,7 @@ class ThemeNet(weights: ByteBuffer) {
             for (k in 0 until D) o[s * (D + 2) + k] = max(0f, y[s * D + k])
             o[s * (D + 2) + D] = if (tail) 1f else 0f; o[s * (D + 2) + D + 1] = (if (tail) sec - s else s) / 480f
         }
+        feats = o
         return out.run(o, sec).also { for (i in it.indices) it[i] = 1f / (1f + exp(-it[i])) }
     }
 
@@ -95,7 +98,7 @@ class ThemeNet(weights: ByteBuffer) {
 }
 
 /** Отпечаток куска серии: по нему узнаём одинаковый звук в разных сериях. [theme], [mont] — что сеть думает о каждой секунде: заставка/титры и нарезка сцен, 0…100. */
-class SoundPrint(val fromMs: Long, val fp: IntArray, val db: ByteArray, val theme: ByteArray, val mont: ByteArray) {
+class SoundPrint(val fromMs: Long, val fp: IntArray, val db: ByteArray, val theme: ByteArray, val mont: ByteArray, val feats: SoundSchool.Feats? = null) {
     val lenMs: Long get() = fp.size * SoundBrain.HOP_MS
 
     fun write(o: java.io.DataOutputStream) {
@@ -132,7 +135,7 @@ object SoundBrain {
     // ---------------- отпечаток ----------------
 
     /** @param stop проверяется время от времени: true — бросить. */
-    fun print(pcm: ShortArray, n: Int, fromMs: Long, tail: Boolean, net: ThemeNet?, stop: () -> Boolean = { false }): SoundPrint? {
+    fun print(pcm: ShortArray, n: Int, fromMs: Long, tail: Boolean, net: ThemeNet?, school: SoundSchool? = null, stop: () -> Boolean = { false }): SoundPrint? {
         val frames = if (n < WIN) 0 else (n - WIN) / HOP + 1
         val hann = FloatArray(WIN) { (0.5 - 0.5 * cos(2 * PI * it / (WIN - 1))).toFloat() }
         val edges = IntArray(34) { (200.0 * (4000.0 / 200).pow(it / 33.0) * WIN / RATE).toInt() }
@@ -154,12 +157,14 @@ object SoundBrain {
             val t = prev; prev = cur; cur = t
         }
         val sec = min(n / RATE, 700)
-        val theme = ByteArray(sec); val mont = ByteArray(sec)
+        val theme = ByteArray(sec); val mont = ByteArray(sec); var feats: SoundSchool.Feats? = null
         if (net != null && sec > 0) {
             val p = net.run(mel(pcm, n, sec), sec, tail, stop) ?: return null
-            for (t in 0 until sec) { theme[t] = (p[t * ThemeNet.OUT + 2] * 100).toInt().toByte(); mont[t] = (p[t * ThemeNet.OUT + 3] * 100).toInt().toByte() }
+            val own = FloatArray(sec) { t -> p[t * ThemeNet.OUT + 2].let { q -> ln((q + 1e-6f) / (1 - q + 1e-6f)) } }
+            feats = SoundSchool.Feats.of(net.feats, own)
+            for (t in 0 until sec) { theme[t] = (100f / (1f + exp(-own[t] - (school?.shift(net.feats, t * SoundSchool.DIM) ?: 0f)))).toInt().toByte(); mont[t] = (p[t * ThemeNet.OUT + 3] * 100).toInt().toByte() }
         }
-        return SoundPrint(fromMs, fp, db, theme, mont)
+        return SoundPrint(fromMs, fp, db, theme, mont, feats)
     }
 
     /** Спектр для сети: 25 кадров в секунду, 48 полос 50…7600 Гц (шкала мел), дБ. */
