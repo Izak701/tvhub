@@ -15,7 +15,7 @@ print(1 if len(m)==1 and abs(int(m[0][0])-a)<3 and abs(int(m[0][1])-b)<3 and not
 pos() { adb shell dumpsys media_session | grep -A25 "$PKG" | grep -oE "position=[0-9]+" | head -1 | cut -d= -f2; }
 
 python3 -c "import numpy" 2>/dev/null || pip install -q numpy
-[ -f /tmp/mockv/snd3.m3u8 ] || python3 tools/mock-site/sound.py
+[ -f /tmp/mockv/snd4.mp4 ] || python3 tools/mock-site/sound.py
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; adb shell wm size 1080x2400; adb shell wm density 420; sleep 2
 echo "настройка заставок до теста: $(adb shell run-as $PKG grep -o 'intro_mode\">[a-z]*' shared_prefs/settings.xml)" | tee -a $R
 mode() { adb shell am force-stop $PKG; printf 'f=shared_prefs/settings.xml\nrm -f $f.bak\nsed -i "s#<string name=\\"intro_mode\\">[a-z]*</string>##" $f\nsed -i "s#</map>#<string name=\\"intro_mode\\">%s</string></map>#" $f\n' "$1" > /tmp/mode.sh; adb push /tmp/mode.sh /data/local/tmp/mode.sh >/dev/null; adb shell "run-as $PKG sh /data/local/tmp/mode.sh"; }
@@ -41,7 +41,12 @@ ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "�
 # «Пропускать сразу»: перематывает само, без нажатия
 mode auto; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; sleep 17; shot 98_auto; p=$(pos)
 ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "«Пропускать сразу»: перемотало само ($p мс)"
-mode ask; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
+# музыка внутри сцены: сериал слушаем впервые, соседняя серия — следующая в списке; клуб (110–165) заставкой не считаем
+mode ask; adb shell "run-as $PKG rm -rf files/sound"; adb logcat -c
+adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd4.mp4,http://10.0.2.2:8001/v/snd1.mp4' --esal names 'Клубный сериал · 1 сезон Серия 4,Клубный сериал · 1 сезон Серия 1' --ei index 0" >/dev/null
+for i in $(seq 1 50); do sleep 3; [ $(adb logcat -d -s KinoSound:V | grep -c 's1e4:') -ge 2 ] && break; done; adb logcat -d -s KinoSound:V | grep '«' | sed 's/.*KinoSound: /клуб: /' | tee -a $R
+f=$(found 4); ok $(near "$f" intro 33 73) "соседняя серия прослушана сразу: заставка найдена, клуб ею не считается"
+play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 5; shot 97_pip
 adb shell dumpsys activity activities > /tmp/act.txt
 r=$(python3 -c "

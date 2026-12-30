@@ -126,8 +126,8 @@ object SoundBrain {
     private const val QUIET = -52      // дБ: тише — тишина, в сравнении не участвует
     private const val SAME = 0.34f     // доля различающихся бит, ниже которой звук считаем тем же (случайный — 0,5)
 
-    /** Найденный отрезок; [sure] — подтверждён другой серией, иначе это догадка нейросети. */
-    data class Span(val start: Long, val end: Long, val sure: Boolean)
+    /** Найденный отрезок; [sure] — подтверждён другой серией, иначе это догадка нейросети; [times] — в скольких сериях нашёлся. */
+    data class Span(val start: Long, val end: Long, val sure: Boolean, val times: Int = 1)
 
     // ---------------- отпечаток ----------------
 
@@ -233,7 +233,7 @@ object SoundBrain {
             if (len < minMs) continue
             if (len < 14_000) {   // короткое совпадение должно быть почти дословным
                 var bits = 0; for (k in s..e) bits += if (okA[k] && okB[k + r.lag]) Integer.bitCount(a.fp[k] xor b.fp[k + r.lag]) else 16
-                if (bits > 0.28f * 32 * (e - s + 1)) continue
+                if (bits > (if (len < 8_000) 0.24f else 0.28f) * 32 * (e - s + 1)) continue
             }
             for (k in s..e) used[k] = true
             out += Span(a.fromMs + s * HOP_MS, a.fromMs + e * HOP_MS + WIN * 1000L / RATE, true)
@@ -250,9 +250,9 @@ object SoundBrain {
             val g = groups.lastOrNull()?.takeIf { g -> min(s.end, g.maxOf { it.end }) - s.start > (s.end - s.start) / 2 }
             if (g != null) g += s else groups += mutableListOf(s)
         }
-        val med = groups.map { g -> Span(g.map { it.start }.sorted()[g.size / 2], g.map { it.end }.sorted()[g.size / 2], true) }
+        val med = groups.map { g -> Span(g.map { it.start }.sorted()[g.size / 2], g.map { it.end }.sorted()[g.size / 2], true, g.size) }
         val out = ArrayList<Span>()
-        for (s in med) { val l = out.lastOrNull(); if (l != null && s.start - l.end < 4000) out[out.size - 1] = Span(l.start, max(l.end, s.end), true) else out += s }
+        for (s in med) { val l = out.lastOrNull(); if (l != null && s.start - l.end < 4000) out[out.size - 1] = Span(l.start, max(l.end, s.end), true, max(l.times, s.times)) else out += s }
         return out.filter { it.end - it.start <= maxMs }
     }
 

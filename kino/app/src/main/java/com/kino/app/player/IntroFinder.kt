@@ -17,6 +17,7 @@ import org.videolan.libvlc.MediaPlayer
  *  • одинаковый звук в двух сериях — точно заставка/титры ([SoundBrain.common]);
  *  • пока серия одна — решает нейросеть [ThemeNet];
  *  • короткие куски из других серий подряд — пересказ «в предыдущих сериях» или анонс следующей ([SoundBrain.clips]).
+ * Музыка внутри сцены (клуб, концерт) по одной серии похожа на заставку, поэтому догадку, которой нет в других сериях, не показываем.
  * Заставка ищется где угодно в первых 8–10 минутах: до неё бывают пересказ и целая сцена.
  * Всё считается на устройстве; хранятся только отпечатки (десятки КБ на серию), сам звук сразу удаляется.
  */
@@ -59,13 +60,17 @@ object IntroFinder {
                 Found(segs, when {
                     segs.isNotEmpty() -> segs.joinToString(", ") { when (it.cat) { "intro" -> "заставка "; "outro" -> "титры "; Segments.RECAP -> "пересказ "; else -> "анонс " } + time(it.start) + "–" + time(it.end) + if (it.sure) "" else " (догадка)" }
                     why.isNotEmpty() -> why
-                    (dir.listFiles { f -> f.name.endsWith(I) }?.size ?: 0) < 2 -> "В этой серии не нашлось. После второй серии сравню"
+                    (dir.listFiles { f -> f.name.endsWith(I) }?.size ?: 0) < 2 -> "В этой серии не нашлось. Сравню с соседней серией"
                     else -> "Общей заставки нет"
                 })
             }.getOrElse { e -> android.util.Log.w("KinoSound", "не вышло", e); Found(emptyList(), "Не получилось послушать серию", true) }
             h.post { done(res) }
         }
     }
+
+    /** Можно ли слушать соседнюю серию прямо сейчас: на мобильном интернете — только если это разрешено. */
+    fun freeNet(c: Context) = prefs(c).getBoolean("ai_mobile", false) ||
+        !(c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
 
     private fun time(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
     private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.lowercase().toByteArray()).take(8).joinToString("") { "%02x".format(it) }
@@ -78,8 +83,8 @@ object IntroFinder {
         val me = hash(r.ep); val out = ArrayList<Segments.Seg>()
         for (ext in listOf(I, O)) {
             val p = load(File(dir, me + ext)) ?: continue
-            val same = SoundBrain.vote(others(dir, me, ext).mapNotNull { (o, far) -> SoundBrain.common(p, o, if (far) 20_000 else 8_000) }, if (ext == I) 240_000 else 300_000)
-            if (ext == I) out += head(dir, me, p, same, false)
+            val (same, heard) = compare(p, others(dir, me, ext), if (ext == I) 240_000 else 300_000)
+            if (ext == I) out += head(dir, me, p, same, false, heard && !loose(r))
             else {
                 val end = p.fromMs + p.lenMs; val last = if (r.durMs > 0) minOf(end, r.durMs) else end
                 fun fin(t: Long) = if (r.durMs > 0 && t > last - 12_000) r.durMs else t
@@ -96,12 +101,22 @@ object IntroFinder {
         return out.filterNot { a -> (a.cat == "intro" || a.cat == Segments.RECAP) && out.any { b -> (b.cat == "outro" || b.cat == Segments.TEASER) && a.end > b.start } }.sortedBy { it.start }
     }
 
-    /** Начало серии: пересказ (если есть) и заставка, где бы она ни стояла. */
-    private fun head(dir: File, me: String, p: SoundPrint, same: List<SoundBrain.Span>, open: Boolean): List<Segments.Seg> {
+    /** Общее с другими сериями и было ли с чем сравнить (хотя бы одна другая серия этого же сериала). */
+    private fun compare(p: SoundPrint, l: List<Pair<SoundPrint, Boolean>>, maxMs: Long): Pair<List<SoundBrain.Span>, Boolean> {
+        var heard = false
+        val all = l.mapNotNull { (o, far) -> SoundBrain.common(p, o, if (far) 20_000 else 5_000)?.also { if (!far) heard = true } }
+        return SoundBrain.vote(all, maxMs) to heard
+    }
+
+    /** Номера серии нет, сериал опознан только по заголовку страницы: под ним могли оказаться разные сериалы. */
+    private fun loose(r: Req) = Regex("\\|\\d+$").containsMatchIn(r.ep)
+
+    /** Начало серии: пересказ (если есть) и заставка, где бы она ни стояла. [heard] — есть другая серия: чего в ней нет, то не заставка. */
+    private fun head(dir: File, me: String, p: SoundPrint, same: List<SoundBrain.Span>, open: Boolean, heard: Boolean): List<Segments.Seg> {
         val cut = SoundBrain.clips(p, prints(dir, me, listOf(I, O)), own(p, same)); val net = SoundBrain.guessMontage(p, open)
         var rec = join(cut, net)?.takeIf { it.start < 90_000 } ?: net?.takeIf { it.start < 45_000 }   // без подтверждения верим только у самого начала
         val edge = if (open) p.fromMs + p.lenMs - 6000 else Long.MAX_VALUE
-        val list = own(p, same).filter { it.end < edge }.sortedByDescending { it.end - it.start }.take(3).ifEmpty { listOfNotNull(SoundBrain.guessIntro(p, open)) }
+        val list = own(p, same).filter { it.end < edge }.sortedByDescending { it.end - it.start }.take(3).ifEmpty { if (heard) emptyList() else listOfNotNull(SoundBrain.guessIntro(p, open)) }
             .mapNotNull { trimBy(it, rec) }
         // одинаковая в каждой серии подложка пересказа — это пересказ, а не заставка
         val (re, intro) = list.partition { SoundBrain.mean(p, p.mont, it) >= 60 && SoundBrain.mean(p, p.theme, it) < 30 }
@@ -118,8 +133,8 @@ object IntroFinder {
         else -> SoundBrain.Span(minOf(cut.start, net.start), maxOf(cut.end, net.end), true)
     }
 
-    /** Совпадения, похожие на заставку: короткое и не музыкальное — скорее повтор сцены из прошлой серии. */
-    private fun own(p: SoundPrint, l: List<SoundBrain.Span>) = l.filter { it.end - it.start >= 20_000 || SoundBrain.mean(p, p.theme, it) >= 25 }
+    /** Совпадения, похожие на заставку: короткое и не музыкальное — скорее повтор сцены из прошлой серии, если оно не повторяется в каждой. */
+    private fun own(p: SoundPrint, l: List<SoundBrain.Span>) = l.filter { it.end - it.start >= 20_000 || SoundBrain.mean(p, p.theme, it) >= 25 || (it.times >= 2 && SoundBrain.mean(p, p.mont, it) < 40) }
 
     /** Отрезок без части, занятой нарезкой; null — ничего не осталось. */
     private fun trimBy(s: SoundBrain.Span, m: SoundBrain.Span?): SoundBrain.Span? {
@@ -147,8 +162,8 @@ object IntroFinder {
 
     /** Готово только самое начало: пересказ и заставка, которые в нём целиком уместились. */
     private fun early(dir: File, r: Req, p: SoundPrint): List<Segments.Seg> {
-        val same = SoundBrain.vote(others(dir, hash(r.ep), I).mapNotNull { (o, far) -> SoundBrain.common(p, o, if (far) 20_000 else 8_000) }, 240_000)
-        return head(dir, hash(r.ep), p, same, true).sortedBy { it.start }
+        val (same, heard) = compare(p, others(dir, hash(r.ep), I), 240_000)
+        return head(dir, hash(r.ep), p, same, true, heard && !loose(r)).sortedBy { it.start }
     }
 
     /** Храним 6 последних серий сериала и 40 сериалов. */

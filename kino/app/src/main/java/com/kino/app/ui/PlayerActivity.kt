@@ -1085,25 +1085,54 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (f.failed && soundTries++ < 2) handler.postDelayed({ if (soundFor == it.uri) soundFor = "" }, 30_000L * soundTries)
             svc?.creditsAt = creditsStart(f.segs.filter { g -> g.sure }) ?: 0
             drawSegments()
+            if (!f.failed && !f.note.startsWith("Слушаю")) soundNeighbour(it.uri, 0)
         }
+    }
+
+    /** Для какого видео соседнюю серию уже слушали. */
+    private var soundNear = ""
+
+    /**
+     * Заставка не подтверждена другой серией — сразу слушаем соседнюю, не дожидаясь конца этой: одинаковый звук есть
+     * только у заставки, а музыка из сцены (клуб, концерт) в другой серии не повторится.
+     */
+    private fun soundNeighbour(uri: String, tries: Int) {
+        val s = svc ?: return
+        if (isDestroyed || soundNear == uri || s.current()?.uri != uri || soundSegs.any { it.cat == "intro" && it.sure }) return
+        // папка, скачанные серии: сосед лежит рядом в списке
+        val mine = soundKey(epName(s.current()), uri) ?: return
+        val near = listOf(s.index + 1, s.index - 1).mapNotNull { s.items.getOrNull(it) }.firstOrNull { n -> soundKey(epName(n), n.uri)?.let { it.first == mine.first && it.second != mine.second } == true }
+        if (near == null || near.uri.startsWith("http")) if (!com.kino.app.player.IntroFinder.freeNet(this)) return
+        if (near != null) { soundNear = uri; soundOther(epName(near), near.uri, s.referer); return }
+        val d = epDriver
+        // список серий на сайте ещё читается — подождём; занятый браузер сам поставит задание в очередь
+        if (d == null || !d.ready) { if (tries < 12 && s.referer.startsWith("http")) handler.postDelayed({ soundNeighbour(uri, tries + 1) }, 10_000); return }
+        val e = d.next()?.takeIf { it.index >= 0 } ?: d.prev() ?: return
+        soundNear = uri
+        d.peek(e) { url -> if (url != null && !isDestroyed && svc?.current()?.uri == uri) soundAhead(d, e, url) }
     }
 
     /** Следующая серия уже известна: слушаем её заранее, чтобы кнопка была готова к началу заставки. */
     private fun soundAhead(d: EpisodeDriver, e: EpisodeDriver.Ep, url: String) {
         if (!com.kino.app.player.IntroFinder.on(this)) return
-        val (series, ep) = soundKey(epFullName(d, e), url) ?: return
-        com.kino.app.player.IntroFinder.want(this, com.kino.app.player.IntroFinder.Req(series, ep, url, com.kino.app.player.StreamHeaders.referer(url, e.href.ifBlank { d.page }), 0)) {
-            if (!isDestroyed && it.segs.isNotEmpty()) soundFor = ""   // теперь есть с чем сравнить и текущую серию: заставка точнее, виден анонс
+        soundOther(epFullName(d, e), url, e.href.ifBlank { d.page })
+    }
+
+    private fun soundOther(name: String, url: String, page: String) {
+        val (series, ep) = soundKey(name, url) ?: return
+        com.kino.app.player.IntroFinder.want(this, com.kino.app.player.IntroFinder.Req(series, ep, url, com.kino.app.player.StreamHeaders.referer(url, page), 0)) {
+            // теперь есть с чем сравнить и текущую серию: заставка точнее, лишняя догадка пропадёт, виден анонс
+            if (!isDestroyed && !it.failed) soundFor = ""
         }
     }
 
     private fun soundMenu() {
         val it = svc?.current() ?: return
         val b = MaterialAlertDialogBuilder(this).setTitle("Заставка и титры")
-            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Со второй серии сериала границы точные: сравнивается звук. По одной серии решает нейросеть, она может ошибиться. Пересказ прошлых серий и анонс следующей ищутся отдельно.")
+            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Потом сравнивает её с соседней: одинаковый звук — это заставка, а музыка из сцены в другой серии не повторится. Пока соседней нет, решает нейросеть, она может ошибиться. Пересказ прошлых серий и анонс следующей ищутся отдельно.")
             .setPositiveButton("Понятно", null)
         soundKey(epName(it) ?: it.name, it.uri)?.let { (a, e) ->
-            if (com.kino.app.player.IntroFinder.on(this)) b.setNeutralButton("Послушать заново") { _, _ -> com.kino.app.player.IntroFinder.forget(this, a, e); soundFor = ""; soundSince = -1; soundNote = "Слушаю серию…" }
+            if (com.kino.app.player.IntroFinder.on(this)) b.setNeutralButton("Послушать заново") { _, _ -> com.kino.app.player.IntroFinder.forget(this, a, e); soundFor = ""; soundNear = ""; soundSince = -1; soundNote = "Слушаю серию…" }
         }
         b.show()
     }
