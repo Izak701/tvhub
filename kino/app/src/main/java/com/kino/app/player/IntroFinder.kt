@@ -211,7 +211,7 @@ object IntroFinder {
             val ext = if (seg.cat == "outro") O else I; val p = load(File(dir, me + ext)) ?: return@runCatching
             val x = feats(File(dir, me + ext + F)) ?: return@runCatching
             val at = listOf(secs(p, seg.start, seg.end, 1))
-            school(c).learn("$me$ext", dir.name, x, if (yes) at else emptyList(), if (yes) emptyList() else at)
+            school(c).learn("$me$ext", dir.name, x, if (yes) at else emptyList(), if (yes) emptyList() else at, full = false)
             log("зритель: ${if (yes) "да" else "нет"} ${seg.start / 1000}–${seg.end / 1000}")
         }.onFailure { android.util.Log.w("KinoSound", "урок не вышел", it) } }
     }

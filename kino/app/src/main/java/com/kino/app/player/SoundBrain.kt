@@ -330,7 +330,7 @@ object SoundBrain {
         Span(p.fromMs + a * 1000L, if (b >= p.theme.size - 6) p.fromMs + p.lenMs else p.fromMs + b * 1000L, false) }
 
     /** Отрезок с наибольшей суммой уверенности; короткие провалы внутри (голос поверх музыки) прощаются. */
-    private fun guess(v: ByteArray, lo: Int, hi: Int, open: Boolean): Pair<Int, Int>? {
+    fun guess(v: ByteArray, lo: Int, hi: Int, open: Boolean): Pair<Int, Int>? {
         val n = v.size
         val s = FloatArray(n) { val q = v[it] / 100f; ln((q + 1e-4f) / (1 - q + 1e-4f)).coerceIn(-3f, 4f) + 0.7f }
         var best = 0f; var a = 0; var b = 0; var c = 0f; var st = 0
