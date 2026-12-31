@@ -31,15 +31,19 @@ state() { adb shell dumpsys media_session | grep -A12 "package=$PKG" | grep -m1 
 front() { adb shell dumpsys activity activities | grep -m1 -oE 'ResumedActivity.*' | grep -oE '[a-z.]+/[A-Za-z.]+'; }
 # мини-плеер: доля изменившихся точек в его окошке за 2 с (видео идёт)
 moves() { adb exec-out screencap -p > /tmp/m1.png; sleep 2; adb exec-out screencap -p > $OUT/$1.png; for i in /tmp/m1.png $OUT/$1.png; do ffmpeg -loglevel error -i $i -vf crop=200:120:60:1960,scale=40:24 -f rawvideo -pix_fmt gray - | md5sum; done | sort -u | wc -l; }
-adb logcat -c
-adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 6; w=$(look 76_pip_to_mini); m=$(moves 76_pip_to_mini)
+# обычный путь: главная → видео → «Домой» → значок Kino
+icon() { adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $PKG/.ui.MainActivity >/dev/null; }
+adb shell am force-stop $PKG; adb logcat -c; icon; sleep 5
+adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/ep9.mp4?tok=pip2' --esal names 'Маленькое окно 2' --ei index 0" >/dev/null; sleep 14
+adb shell input keyevent KEYCODE_HOME; sleep 6; v=$(look 75b_pip_icon); ok $(bright "$v") "главная → видео → «Домой»: окно играет ($v)"
+icon; sleep 6; w=$(look 76_pip_to_mini); m=$(moves 76_pip_to_mini)
 ok $([ "$w" = - ] && echo 1 || echo 0) "открыли Kino: маленькое окно закрылось ($w)"
 ok $([ "$(state)" = 3 ] && [ "$m" = 2 ] && echo 1 || echo 0) "видео идёт в мини-плеере (состояние $(state), кадров $m)"
 # --- «Домой» с мини-плеером: снова маленькое окно, поверх рабочего стола
 adb shell input keyevent KEYCODE_HOME; sleep 7; v=$(look 77_mini_home); F=$(front)
 ok $(bright "$v") "«Домой» с мини-плеером: маленькое окно играет ($v, сверху $F)"
 # --- и другой экран Kino снаружи (уведомление, ярлык)
-adb shell am start -W -n $PKG/.ui.MainActivity >/dev/null; sleep 6
+icon; sleep 6
 adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 9; w=$(look 78_mini_other); m=$(moves 78_mini_other)
 ok $([ "$w" = - ] && [ "$(state)" = 3 ] && [ "$m" = 2 ] && echo 1 || echo 0) "другой экран Kino: одна картинка, видео идёт ($w, $(state), $m)"
 ok $(adb logcat -d | grep -q "frozen picture" && echo 0 || echo 1) "картинка не застывала"
