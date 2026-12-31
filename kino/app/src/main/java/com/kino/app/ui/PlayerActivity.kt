@@ -189,6 +189,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, cfg)
+        pip = if (inPip) java.lang.ref.WeakReference(this) else null
         if (!inPip) stopPipWatch()
         if (inPip) { setControls(false); chipSeg = null; drawChip(); hideNextEp(); startPipWatch() }
         // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
@@ -212,6 +213,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     // ---------- маленькое окно не должно быть чёрным ----------
+
+    /** Открыли Kino, а видео в маленьком окне: дальше его показывает мини-плеер, окно закрываем (звук не прерывается). */
+    fun yieldToMini() {
+        if (isFinishing || embed != null) return
+        toMini = true
+        stopPipWatch()
+        svc?.let { s -> if (s.listener === this) s.listener = null; s.dropPicture() }
+        finish()
+    }
 
     private fun inPip() = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
     private var pipCover: android.widget.FrameLayout? = null
@@ -3264,6 +3274,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     companion object {
+        /** плеер, который сейчас в маленьком окне Android */
+        private var pip: java.lang.ref.WeakReference<PlayerActivity>? = null
+        fun inWindow(): PlayerActivity? = pip?.get()?.takeIf { !it.isFinishing && !it.isDestroyed && it.inPip() }
         const val EXTRA_FROM_SERVICE = "fromService"
         const val EXTRA_PIP = "pipNow"
         /** полный экран из экрана просмотра YouTube: свайп вниз / поворот — назад туда */
