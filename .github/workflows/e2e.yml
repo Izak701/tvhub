@@ -83,6 +83,7 @@ jobs:
           cat e2e-out/pip.txt; if grep -q "^FAIL" e2e-out/pip.txt 2>/dev/null || ! grep -q "^OK" e2e-out/pip.txt 2>/dev/null; then echo "::error::Маленькое окно — см. выше"; fail=1; fi
           cat e2e-out/links.txt; if grep -q "^FAIL" e2e-out/links.txt 2>/dev/null || ! grep -q "^OK" e2e-out/links.txt 2>/dev/null; then echo "::error::Телепрограмма, субтитры, сценарий — см. выше"; fail=1; fi
           cat e2e-out/sound.txt; if grep -q "^FAIL" e2e-out/sound.txt 2>/dev/null || ! grep -q "^OK" e2e-out/sound.txt 2>/dev/null; then echo "::error::Поиск заставок — см. выше"; cat e2e-out/sound_log.txt; fail=1; fi
+          cat e2e-out/tvnext.txt; if grep -q "^FAIL" e2e-out/tvnext.txt 2>/dev/null || ! grep -q "^OK" e2e-out/tvnext.txt 2>/dev/null; then echo "::error::ТВ: плашка следующей серии и перемотка — см. выше"; fail=1; fi
           cat e2e-out/favs.txt; if grep -q "^FAIL" e2e-out/favs.txt 2>/dev/null || ! grep -q "^OK" e2e-out/favs.txt 2>/dev/null; then echo "::error::Избранное — см. выше"; fail=1; fi
           cat e2e-out/season.txt; if grep -q "^FAIL" e2e-out/season.txt 2>/dev/null || ! grep -q "^OK" e2e-out/season.txt 2>/dev/null; then echo "::error::Серии с сайта — см. выше"; cat e2e-out/season_log.txt; fail=1; fi
           if grep -q "^FAIL" e2e-out/safe.txt 2>/dev/null || ! grep -q "^OK" e2e-out/safe.txt 2>/dev/null; then echo "::error::Безопасный режим:"; cat e2e-out/safe.txt; fail=1; fi
