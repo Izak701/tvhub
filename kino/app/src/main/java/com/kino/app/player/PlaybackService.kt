@@ -61,7 +61,7 @@ class PlaybackService : Service() {
         /** ссылка — страница, видео достаётся только через браузер; stay — смотреть на сайте, не возвращаться в плеер */
         fun onNeedWeb(url: String, stay: Boolean = false) {}
         /** ролик YouTube не отдаётся нашему плееру — играть его плеером YouTube (YtEmbed) прямо в экране Kino, с нашими кнопками */
-        fun onNeedYtSite(url: String) { onNeedWeb(url, true) }
+        fun onNeedYtSite(url: String, startMs: Long = 0L) { onNeedWeb(url, true) }
         /** у ролика YouTube только поток HLS — его играет [YtHls] на экране Kino; true — экран взял ролик */
         fun onYtHls(play: (YtHls) -> Unit): Boolean = false
         /** режим «Спрашивать качество»: найдено несколько вариантов */
@@ -200,7 +200,13 @@ class PlaybackService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) { close() }
+    /** Маленькое окно закрыли сами — видео забрал мини-плеер (время этой передачи). */
+    var handedAt = -10_000L
+
+    /** Смахнули Kino из недавних — остановить. Но задача закрытого нами маленького окна тоже «удаляется»: тогда видео идёт дальше. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (android.os.SystemClock.uptimeMillis() - handedAt > 3000) close()
+    }
 
     override fun onDestroy() {
         if (instance === this) instance = null
@@ -312,6 +318,13 @@ class PlaybackService : Service() {
 
     fun current() = items.getOrNull(index)
 
+    /**
+     * Ролик просили включить плеером YouTube (ссылка, место в мс). Отказ приходит быстро и мог достаться экрану, который
+     * уже закрывается (плеер → экран просмотра), — новый экран забирает просьбу отсюда, иначе остался бы чёрным.
+     */
+    var siteAsked: Pair<String, Long>? = null
+        private set
+
     /** @param startAtMs позиция старта (−1 — сохранённая), keepQuality — не сбрасывать выбор качества */
     fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
         val it = current() ?: return
@@ -322,6 +335,7 @@ class PlaybackService : Service() {
         resumeAsk = if (startAtMs < 0 && start > 0) start else 0L
         if (!keepQuality) musicNow = false
         val token = ++loadToken
+        siteAsked = null
         if (!keepQuality) {
             stallStep = 0; swDecode = false
             if (current()?.uri != earlyUri) { earlyUri = current()?.uri; earlyStep = 0; noChunk = false; midEndTries = 0; audioStep = 0 }
@@ -356,8 +370,12 @@ class PlaybackService : Service() {
                             // «This video is not available» — обычно ролик «для детей»: YouTube не отдаёт его сторонним плеерам,
                             // а на сайте он идёт. Сразу открываем сайт YouTube вместо окна с ошибкой.
                             val na = err.javaClass.simpleName.contains("ContentNotAvailable") || (err.message ?: "").contains("UNPLAYABLE")
-                            if (na && listener != null) {
-                                listener?.onNeedYtSite(it.uri); return@post
+                            // «Подтвердите, что вы не робот» — так же: официальный плеер YouTube в этой сети ролики играет
+                            val bot = YouTube.isBotCheck(err)
+                            if ((na || bot) && listener != null) {
+                                com.kino.app.Trail.add("плеер", (if (bot) "YouTube просит «не робот»" else "ролик не отдан") + " — включаю плеер YouTube")
+                                siteAsked = it.uri to start
+                                listener?.onNeedYtSite(it.uri, start); return@post
                             }
                             lastResolveError = YouTube.explain(err)
                             err("YouTube: ${lastResolveError}"); return@post

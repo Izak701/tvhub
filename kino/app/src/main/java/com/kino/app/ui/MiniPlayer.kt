@@ -70,11 +70,37 @@ object MiniPlayer {
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(x: Activity) {
                 android.util.Log.i("KinoMini", "resumed ${x.javaClass.simpleName} active=$active eligible=${eligible(x)}")
+                top = x
+                handler.removeCallbacks(settle)
+                // видео в маленьком окне Android (или как раз туда уходит): две картинки сразу отбирают её друг у друга, и она
+                // застывает. Ждём, останется ли этот экран открытым, и тогда забираем видео в мини-плеер
+                if (leaving() && x is PlayerActivity) sawPlayer = true
+                if (eligible(x) && (leaving() || PlayerActivity.inWindow() != null)) {
+                    if (leaving() && !sawPlayer) returned = true   // вернулись в Kino раньше, чем окно успело открыться
+                    topAt = android.os.SystemClock.uptimeMillis()
+                    handler.postDelayed(settle, 200); return
+                }
+                appear(x)
+            }
+            private fun appear(x: Activity) {
                 // видео играет, а мини-плеера нет (флаг потерялся) — всё равно показать, чтобы к видео можно было вернуться
                 if (!active && eligible(x) && PlaybackService.instance?.let { s -> s.current() != null && s.mp.isPlaying } == true) active = true
                 if (active && eligible(x)) show(x)
             }
-            override fun onActivityPaused(x: Activity) { if (host === x) hide() }
+            private val settle: Runnable = object : Runnable {
+                override fun run() {
+                    val x = top ?: return
+                    val w = PlayerActivity.inWindow()
+                    if (w == null && leaving() && !(sawPlayer && android.os.SystemClock.uptimeMillis() - topAt > 1500)) { handler.postDelayed(this, 200); return }
+                    // нажали «Домой»: окно открылось, а Android вернул на экран и сам Kino — убираем его обратно
+                    val home = w != null && leaving() && sawPlayer && !returned && x.javaClass == leaveFrom
+                    leaveFrom = null
+                    if (home) { x.moveTaskToBack(true); return }
+                    w?.yieldToMini()
+                    appear(x)
+                }
+            }
+            override fun onActivityPaused(x: Activity) { if (top === x) { top = null; handler.removeCallbacks(settle) }; if (host === x) hide() }
             override fun onActivityCreated(x: Activity, b: Bundle?) {}
             override fun onActivityStarted(x: Activity) {}
             override fun onActivityStopped(x: Activity) {}
@@ -90,6 +116,16 @@ object MiniPlayer {
     private var wasPlaying = true
     fun minimize(playing: Boolean = true) { active = true; wasPlaying = playing }
 
+    /** экран Kino, открытый сейчас */
+    private var top: Activity? = null
+    private var topAt = 0L
+    /** экран, с которого ушли в маленькое окно (класс: при повороте Android пересоздаёт сам экран); оно ещё открывается (после «Домой» Android держит запуск до 5 с) */
+    private var leaveFrom: Class<*>? = null
+    private var leaveAt = 0L
+    private var sawPlayer = false
+    private var returned = false
+    private fun leaving() = leaveFrom != null && android.os.SystemClock.uptimeMillis() - leaveAt < 8000
+
     private var internalAt = 0L
     fun noteInternalNav() { internalAt = android.os.SystemClock.uptimeMillis() }
 
@@ -99,7 +135,7 @@ object MiniPlayer {
         if (android.os.SystemClock.uptimeMillis() - internalAt < 1500) return  // открыли другой экран Kino — это не уход
         if (!a.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("pip", true)) return
         if (svc?.mp?.isPlaying != true) return
-        active = false; hide()
+        active = false; hide(); leaveAt = android.os.SystemClock.uptimeMillis(); leaveFrom = a.javaClass; sawPlayer = false; returned = false
         runCatching { a.startActivity(Intent(a, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
             .putExtra(PlayerActivity.EXTRA_PIP, true).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
     }

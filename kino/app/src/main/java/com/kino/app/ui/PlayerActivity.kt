@@ -189,10 +189,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, cfg)
+        pip = if (inPip) java.lang.ref.WeakReference(this) else null
         if (!inPip) stopPipWatch()
         if (inPip) { setControls(false); chipSeg = null; drawChip(); hideNextEp(); startPipWatch() }
         // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
         else videoLayout.postDelayed({
+            if (isFinishing) return@postDelayed   // видео уже забрал мини-плеер — не отнимаем
             // окно развернули (а не закрыли) и это YouTube на телефоне — в экран просмотра, а не в этот плеер
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) && !isFinishing && toWatch()) return@postDelayed
             reattachVideo()
@@ -212,6 +214,16 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     // ---------- маленькое окно не должно быть чёрным ----------
+
+    /** Открыли Kino, а видео в маленьком окне: дальше его показывает мини-плеер, окно закрываем (звук не прерывается). */
+    fun yieldToMini() {
+        if (isFinishing || embed != null) return
+        toMini = true
+        stopPipWatch()
+        com.kino.app.player.PlaybackService.instance?.handedAt = android.os.SystemClock.uptimeMillis()
+        svc?.let { s -> if (s.listener === this) s.listener = null; s.dropPicture() }
+        finish()
+    }
 
     private fun inPip() = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
     private var pipCover: android.widget.FrameLayout? = null
@@ -261,6 +273,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     pipHeals++; pipMiss = 0
                     android.util.Log.i("KinoPlay", "маленькое окно без картинки — возвращаю ($pipHeals)")
                     reattachVideo(); s.showPicture()
+                    s.seekTo(s.vlcTime())   // кадр сразу: иначе VLC ждёт следующего ключевого (до 10 с чёрного окна)
                 }
             }
         }
@@ -344,7 +357,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         super.onResume()
         findViewById<View>(R.id.root)?.post { placeBars() } // настройки регуляторов могли измениться
         if (fromWatch) { armedPortrait = false; watchOrient.enable() }
-        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u, 0) }
+        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u, loginAt) }
     }
 
     override fun onDestroy() {
@@ -1955,7 +1968,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** ролик, на котором плеер YouTube уже один раз закрылся сам */
     private var goneId: String? = null
 
-    override fun onNeedYtSite(url: String) = startEmbed(url, 0)
+    override fun onNeedYtSite(url: String, startMs: Long) { if (!isFinishing) startEmbed(url, startMs / 1000) }
 
     private fun showEmbed(e: com.kino.app.player.YtPlayer) {
         stopEmbed(); embed = e
@@ -1999,7 +2012,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun startEmbed(url: String, startSec: Long) {
         val id = com.kino.app.player.YouTube.videoId(url) ?: run { onNeedWeb(url, true); return }
-        buffering(false); hideSplash()
+        buffering(true); hideSplash()
         val e = embed as? com.kino.app.player.YtEmbed ?: com.kino.app.player.YtEmbed(this).also { showEmbed(it) }
         e.cb = object : com.kino.app.player.YtEmbed.Callback {
             override fun onTick() = embedTick(e)
@@ -2016,7 +2029,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 }
                 // не уходим с экрана сами: говорим причину, дальше решает зритель
                 stopEmbed(); buffering(false)
-                YtRefused.show(this@PlayerActivity, url, code, retry = { startEmbed(url, 0) }, login = { loginFor = url }) { finish() }
+                YtRefused.show(this@PlayerActivity, url, code, retry = { startEmbed(url, startSec) }, login = { loginFor = url; loginAt = startSec }) { finish() }
             }
         }
         e.load(id, startSec); svc?.rate?.let { if (it != 1f) e.setRate(it) }
@@ -2026,6 +2039,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** ушли входить в YouTube ради этого ролика */
     private var loginFor: String? = null
+    private var loginAt = 0L
 
     private fun stopEmbed() { embed?.release(); embed = null }
     /** «Качество», когда играет не VLC: у HLS выбор есть, у плеера сайта YouTube — нет. */
@@ -3263,6 +3277,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     companion object {
+        /** плеер, который сейчас в маленьком окне Android */
+        private var pip: java.lang.ref.WeakReference<PlayerActivity>? = null
+        fun inWindow(): PlayerActivity? = pip?.get()?.takeIf { !it.isFinishing && !it.isDestroyed && it.inPip() }
         const val EXTRA_FROM_SERVICE = "fromService"
         const val EXTRA_PIP = "pipNow"
         /** полный экран из экрана просмотра YouTube: свайп вниз / поворот — назад туда */

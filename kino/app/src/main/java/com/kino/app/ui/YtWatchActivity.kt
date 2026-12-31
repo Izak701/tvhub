@@ -231,7 +231,7 @@ class YtWatchActivity : AppCompatActivity() {
             startActivity(Intent(this@YtWatchActivity, WebPlayerActivity::class.java).putExtra("url", url).putExtra("stay", stay))
             finish()
         }
-        override fun onNeedYtSite(url: String) { startEmbed(url) }
+        override fun onNeedYtSite(url: String, startMs: Long) { startEmbed(url, startMs / 1000) }
         override fun onYtHls(play: (com.kino.app.player.YtHls) -> Unit): Boolean { startHls(play); return true }
         override fun onClosed() { finish() }
         override fun onYoutubeEnded() { ended() }
@@ -249,6 +249,7 @@ class YtWatchActivity : AppCompatActivity() {
             healVideo(700); healVideo(2000)
             applyPending(s)
             if (s.items.isEmpty()) { finish(); return }
+            s.siteAsked?.let { (u, at) -> if (embed == null && s.current()?.uri == u) startEmbed(u, at / 1000) }
             paintPlay(); tick(); refreshIfChanged()
             if (intent?.getBooleanExtra("cast", false) == true) { intent.removeExtra("cast"); cast() }
         }
@@ -375,7 +376,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u) }
+        loginFor?.let { u -> loginFor = null; YtAccountSheet.consume(); startEmbed(u, loginAt) }
     }
 
     override fun onDestroy() { stopEmbed(); super.onDestroy() }
@@ -627,10 +628,10 @@ class YtWatchActivity : AppCompatActivity() {
 
     private fun startEmbed(url: String, startSec: Long = 0) {
         val id = YouTube.videoId(url) ?: run { listener.onNeedWeb(url, true); return }
-        spinner.visibility = View.GONE; hideError(); hideEnd()
+        spinner.visibility = View.VISIBLE; hideError(); hideEnd()
         val e = embed as? com.kino.app.player.YtEmbed ?: com.kino.app.player.YtEmbed(this).also { showEmbed(it) }
         e.cb = object : com.kino.app.player.YtEmbed.Callback {
-            override fun onTick() { paintPlay(); tick() }
+            override fun onTick() { spinner.visibility = if (e.state == 3 || e.state == -1) View.VISIBLE else View.GONE; paintPlay(); tick() }
             override fun onEnded() = embedEnded()
             override fun onFailed(code: Int) {
                 if (code == com.kino.app.player.YtEmbed.GONE) {
@@ -643,7 +644,7 @@ class YtWatchActivity : AppCompatActivity() {
                 }
                 // не уходим с экрана сами: говорим причину, дальше решает зритель
                 stopEmbed(); spinner.visibility = View.GONE
-                YtRefused.show(this@YtWatchActivity, url, code, retry = { startEmbed(url) }, login = { loginFor = url }) {
+                YtRefused.show(this@YtWatchActivity, url, code, retry = { startEmbed(url, startSec) }, login = { loginFor = url; loginAt = startSec }) {
                     showError("YouTube не включил этот ролик") }
             }
         }
@@ -676,6 +677,7 @@ class YtWatchActivity : AppCompatActivity() {
 
     /** ушли входить в YouTube ради этого ролика */
     private var loginFor: String? = null
+    private var loginAt = 0L
 
     private fun stopEmbed() { embed?.release(); embed = null }
     /** «Качество», когда играет не VLC: у HLS выбор есть, у плеера сайта YouTube — нет. */

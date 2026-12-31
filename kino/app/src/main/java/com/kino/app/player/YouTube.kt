@@ -45,14 +45,17 @@ object YouTube {
             // «Подтвердите, что вы не робот» — с вашим входом в YouTube (куки браузера Kino) обычно пускает
             // «Видео недоступно» (UNPLAYABLE) — часть роликов YouTube отдаёт только вошедшему: официальное приложение их играет
             val n = e.javaClass.simpleName; val m = e.message ?: ""
-            val bot = n.contains("SignInConfirmNotBot") || m.contains("not a bot", true)
+            val bot = isBotCheck(e)
             val na = n.contains("ContentNotAvailable") || m.contains("UNPLAYABLE") || m.contains("LOGIN_REQUIRED")
+            // причину — в окно отказа: если и встроенный плеер YouTube не включит ролик, там предложат войти
+            if (bot) videoId(key)?.let { refusals[it] = "LOGIN_REQUIRED: YouTube просит подтвердить, что вы не робот" }
             if (!(bot || na) || !YtAccount.signedIn()) throw e
             android.util.Log.w("KinoYT", "$n — retry with account cookies")
             withAccount.set(true)
             try { StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key) } finally { withAccount.set(false) }
         }
         synchronized(cache) { cache[key] = Cached(System.currentTimeMillis(), i) }
+        videoId(key)?.let { refusals.remove(it) }
         return i
     }
 
@@ -272,12 +275,15 @@ object YouTube {
         }.getOrElse { e -> e.javaClass.simpleName + (e.message?.let { ": " + it.take(80) } ?: "") }
     }
 
+    /** «Подтвердите, что вы не робот»: YouTube не отдаёт потоки этой сети — ролик включает его собственный плеер. */
+    fun isBotCheck(e: Throwable) = e.javaClass.simpleName.contains("SignInConfirmNotBot") || (e.message ?: "").contains("not a bot", true)
+
     /** Понятное объяснение ошибки разбора YouTube. */
     fun explain(e: Throwable): String {
         val n = e.javaClass.simpleName
         val m = (e.message ?: "").take(160)
         return when {
-            n.contains("SignInConfirmNotBot") || m.contains("not a bot", true) ->
+            isBotCheck(e) ->
                 "YouTube просит подтвердить, что вы не робот (так бывает с некоторых сетей/VPN). Откройте youtube.com в браузере Kino, войдите в аккаунт и попробуйте снова, или смените сеть. [$n]"
             n.contains("ReCaptcha") -> "YouTube показал капчу. Откройте youtube.com в браузере Kino и пройдите проверку. [$n]"
             n.contains("AgeRestricted") -> "Ролик 18+ — без входа YouTube его не отдаёт. [$n]"
