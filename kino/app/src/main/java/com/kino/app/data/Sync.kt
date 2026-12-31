@@ -507,7 +507,8 @@ object Sync {
         }.getOrNull()
         val sendUris = uris.mapIndexed { i, u ->
             when {
-                FileServer.isLocal(u) && myIp != null -> FileServer.share(app, u, names.getOrNull(i) ?: "video", myIp)
+                // облако: ссылка живёт только здесь, поэтому запасной путь — через это устройство
+                (FileServer.isLocal(u) || HomeCloud.mine(u)) && myIp != null -> FileServer.share(app, u, names.getOrNull(i) ?: "video", myIp)
                 // для текущего видео — уже полученная прямая ссылка (сайт мог отдать её только после разбора)
                 i == index && stream != null && stream.startsWith("http") && !u.startsWith("http") -> stream
                 else -> u
@@ -518,6 +519,8 @@ object Sync {
             .put("uris", JSONArray(sendUris)).put("names", JSONArray(names))
             .put("page", page).put("ua", com.kino.app.ui.Play.currentUa)
             .put("index", index).put("referer", referer).put("pos", posMs)
+        // второе устройство со своим облаком откроет фильм само, напрямую
+        if (uris.any(HomeCloud::mine)) play.put("cloud", JSONArray(uris))
         titleId?.let { play.put("titleId", it) }
         sourceId?.let { play.put("sourceId", it) }
         com.kino.app.Trail.add("передача", "на «${d.name}»: " + com.kino.app.Trail.link(sendUris.getOrNull(index)) + " · страница " + com.kino.app.Trail.link(page) + " · откуда " + com.kino.app.Trail.link(referer))
@@ -657,8 +660,9 @@ object Sync {
     private var pending: Pair<Intent, Long>? = null
 
     private fun receivePlay(p: JSONObject, from: String) {
-        val uris = (0 until (p.optJSONArray("uris")?.length() ?: 0)).map { p.getJSONArray("uris").getString(it) }
-        if (uris.isEmpty()) return
+        val sent = (0 until (p.optJSONArray("uris")?.length() ?: 0)).map { p.getJSONArray("uris").getString(it) }
+        if (sent.isEmpty()) return
+        val uris = p.optJSONArray("cloud")?.let { a -> HomeCloud.local(app, (0 until a.length()).map { a.getString(it) }) }?.takeIf { it.size == sent.size } ?: sent
         val names = (0 until (p.optJSONArray("names")?.length() ?: 0)).map { p.getJSONArray("names").getString(it) }
         val index = p.optInt("index").coerceIn(0, uris.lastIndex)
         val pos = p.optLong("pos")
@@ -763,6 +767,7 @@ object FileServer {
         val uri = shared[id]
         val out = java.io.BufferedOutputStream(c.getOutputStream(), 256 * 1024)
         if (uri == null) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray()); out.flush(); return }
+        if (uri.startsWith("http:")) { relay(uri, method, lines.firstOrNull { l -> l.startsWith("Range:", true) }?.substringAfter(':')?.trim(), out); return }
         val pfd = if (uri.startsWith("content:")) ctx.contentResolver.openFileDescriptor(android.net.Uri.parse(uri), "r")
             else android.os.ParcelFileDescriptor.open(java.io.File(uri.removePrefix("file://")), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
         pfd ?: return
@@ -796,5 +801,23 @@ object FileServer {
             }
             out.flush()
         }
+    }
+
+    /** Фильм из облака этого устройства — дальше, на второе. */
+    private fun relay(uri: String, method: String, range: String?, out: java.io.OutputStream) {
+        val c = (java.net.URL(uri).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = if (method == "HEAD") "HEAD" else "GET"
+            connectTimeout = 5000
+            setRequestProperty("Accept-Encoding", "identity")
+            range?.let { setRequestProperty("Range", it) }
+        }
+        try {
+            val code = c.responseCode
+            val h = StringBuilder("HTTP/1.1 $code OK\r\nAccept-Ranges: bytes\r\nConnection: close\r\n")
+            for (n in listOf("Content-Type", "Content-Length", "Content-Range")) c.getHeaderField(n)?.let { h.append("$n: $it\r\n") }
+            out.write(h.append("\r\n").toString().toByteArray())
+            if (method != "HEAD" && code < 400) c.inputStream.use { it.copyTo(out, 256 * 1024) }
+            out.flush()
+        } finally { c.disconnect() }
     }
 }
