@@ -767,6 +767,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** ТВ: плашка на экране — ◀/▶ выбирают кнопку, ОК нажимает её; видео не перематывается. */
     private fun nextEpKey(e: KeyEvent): Boolean {
         if (!isTv() || !nextEpShown() || controlsVisible || locked) return false
+        // «Уже посмотрели» висит посреди серии: стрелка туда, где кнопок больше нет, — это перемотка, плашка уходит.
+        // У плашки под конец серии стрелки по-прежнему только выбирают
+        val edge = if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) 0 else 1
+        if (seenOnOpen.isNotEmpty() && seenOnOpen == svc?.current()?.uri && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 &&
+            (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) && nextEpSel == edge) {
+            seenOnOpen = ""; hideNextEp()   // не closeNextEp(): под конец серии плашка ещё нужна
+            android.util.Log.i("KinoNext", "плашка убрана — перемотка")
+            return false
+        }
         when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT ->
                 if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) { pickNextEp(if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) 0 else 1); android.util.Log.i("KinoNext", "выбрано $nextEpSel, место ${svc?.vlcTime()}") }
