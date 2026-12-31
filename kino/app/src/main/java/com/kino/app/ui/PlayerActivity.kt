@@ -194,6 +194,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (inPip) { setControls(false); chipSeg = null; drawChip(); hideNextEp(); startPipWatch() }
         // вернулись из маленького окна — картинка оставалась маленькой в углу: заново привязываем к экрану
         else videoLayout.postDelayed({
+            if (isFinishing) return@postDelayed   // видео уже забрал мини-плеер — не отнимаем
             // окно развернули (а не закрыли) и это YouTube на телефоне — в экран просмотра, а не в этот плеер
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) && !isFinishing && toWatch()) return@postDelayed
             reattachVideo()
@@ -271,6 +272,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                     pipHeals++; pipMiss = 0
                     android.util.Log.i("KinoPlay", "маленькое окно без картинки — возвращаю ($pipHeals)")
                     reattachVideo(); s.showPicture()
+                    s.seekTo(s.vlcTime())   // кадр сразу: иначе VLC ждёт следующего ключевого (до 10 с чёрного окна)
                 }
             }
         }

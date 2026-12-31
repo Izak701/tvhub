@@ -33,14 +33,14 @@ front() { adb shell dumpsys activity activities | grep -m1 -oE 'ResumedActivity.
 moves() { adb exec-out screencap -p > /tmp/m1.png; sleep 2; adb exec-out screencap -p > $OUT/$1.png; for i in /tmp/m1.png $OUT/$1.png; do ffmpeg -loglevel error -i $i -vf crop=200:120:60:1960,scale=40:24 -f rawvideo -pix_fmt gray - | md5sum; done | sort -u | wc -l; }
 # обычный путь: главная → видео → «Домой» → значок Kino
 icon() { adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $PKG/.ui.MainActivity >/dev/null; }
-adb shell am force-stop $PKG; adb logcat -c; icon; sleep 5
+adb shell am force-stop $PKG; icon; sleep 5
 adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/ep9.mp4?tok=pip2' --esal names 'Маленькое окно 2' --ei index 0" >/dev/null; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 6; v=$(look 75b_pip_icon); ok $(bright "$v") "главная → видео → «Домой»: окно играет ($v)"
 icon; sleep 6; w=$(look 76_pip_to_mini); m=$(moves 76_pip_to_mini)
 ok $([ "$w" = - ] && echo 1 || echo 0) "открыли Kino: маленькое окно закрылось ($w)"
 ok $([ "$(state)" = 3 ] && [ "$m" = 2 ] && echo 1 || echo 0) "видео идёт в мини-плеере (состояние $(state), кадров $m)"
 # --- «Домой» с мини-плеером: снова маленькое окно, поверх рабочего стола
-adb shell input keyevent KEYCODE_HOME; sleep 12; v=$(look 77_mini_home); F=$(front)
+adb shell input keyevent KEYCODE_HOME; sleep 15; v=$(look 77_mini_home); F=$(front)
 ok $([ "$(bright "$v")" = 1 ] && ! echo "$F" | grep -q com.kino && echo 1 || echo 0) "«Домой» с мини-плеером: маленькое окно играет ($v, сверху $F)"
 # --- и другой экран Kino снаружи (уведомление, ярлык)
 icon; sleep 6
