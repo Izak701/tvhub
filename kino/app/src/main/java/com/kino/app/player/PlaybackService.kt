@@ -771,7 +771,7 @@ class PlaybackService : Service() {
         seekTarget = ms.coerceIn(0, durationMs - 500); seekAt = System.currentTimeMillis()
         loopFar = seekTarget; loopBacks = 0; loopLast = -1L   // перемотали сами — это не цикл
         val to = seekTarget; vlcDo { mp.setTime(to) }
-        updateSession()
+        updateSession(to)
     }
 
     /** Несколько нажатий подряд складываются: пока поток догружается, vlcTime() ещё старый. */
@@ -1478,7 +1478,8 @@ class PlaybackService : Service() {
         qualities.getOrNull(qualityIdx)?.takeIf { qualityIdx > 0 }?.let { if (isNotEmpty()) append(" · "); append(it.label.substringBefore(" ·")) }
     }
 
-    private fun updateSession() {
+    /** @param at место, куда только что перемотали: VLC ещё говорит старое время, и шторка показывала бы его */
+    private fun updateSession(at: Long = -1L) {
         val it = current() ?: return
         val playing = isPlayingNow()
         session.setMetadata(MediaMetadataCompat.Builder()
@@ -1495,7 +1496,7 @@ class PlaybackService : Service() {
         session.setPlaybackState(PlaybackStateCompat.Builder()
             .setActions(actions)
             .setState(if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
-                posNow().coerceAtLeast(0), if (playing) rate else 0f)
+                (if (at >= 0) at else posNow()).coerceAtLeast(0), if (playing) rate else 0f)
             .build())
         showNotification(playing)
     }
