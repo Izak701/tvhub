@@ -18,7 +18,7 @@ bright() { [ "$1" != - ] && [ "${1:-0}" -gt 30 ] && echo 1 || echo 0; }
 nap() { adb shell input keyevent KEYCODE_SLEEP; sleep 8; adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep "$1"; }
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; adb shell wm size 1080x2400; adb shell wm density 420; sleep 2
 adb logcat -b crash -c; adb logcat -c
-ffmpeg -loglevel error -y -f lavfi -i testsrc=s=640x360:r=25:d=300 -f lavfi -i sine=d=300 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart /tmp/mockv/ep9.mp4   # остальные ep — сплошной цвет: не видно, идёт ли видео; со звуком: без него VLC считает ролик законченным, когда картинку отвязали
+ffmpeg -loglevel error -y -f lavfi -i testsrc=s=640x360:r=25:d=300 -f lavfi -i sine=d=300 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart /tmp/mockv/ep9.mp4   # остальные ep — сплошной цвет: не видно, идёт ли видео
 adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/ep9.mp4?tok=pip' --esal names 'Маленькое окно' --ei index 0" >/dev/null; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 6; v=$(look 70_pip_play); ok $(bright "$v") "окно играет ($v)"
 nap 9; v=$(look 71_pip_play_sleep); ok $(bright "$v") "экран гас во время игры: картинка вернулась ($v)"

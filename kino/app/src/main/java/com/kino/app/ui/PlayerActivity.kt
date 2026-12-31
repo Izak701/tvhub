@@ -220,6 +220,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (isFinishing || embed != null) return
         toMini = true
         stopPipWatch()
+        com.kino.app.player.PlaybackService.instance?.handedAt = android.os.SystemClock.uptimeMillis()
         svc?.let { s -> if (s.listener === this) s.listener = null; s.dropPicture() }
         finish()
     }

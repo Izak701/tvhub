@@ -200,7 +200,13 @@ class PlaybackService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) { close() }
+    /** Маленькое окно закрыли сами — видео забрал мини-плеер (время этой передачи). */
+    var handedAt = -10_000L
+
+    /** Смахнули Kino из недавних — остановить. Но задача закрытого нами маленького окна тоже «удаляется»: тогда видео идёт дальше. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (android.os.SystemClock.uptimeMillis() - handedAt > 3000) close()
+    }
 
     override fun onDestroy() {
         if (instance === this) instance = null
