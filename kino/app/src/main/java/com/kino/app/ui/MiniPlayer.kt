@@ -93,7 +93,7 @@ object MiniPlayer {
                     val w = PlayerActivity.inWindow()
                     if (w == null && leaving() && !(sawPlayer && android.os.SystemClock.uptimeMillis() - topAt > 1500)) { handler.postDelayed(this, 200); return }
                     // нажали «Домой»: окно открылось, а Android вернул на экран и сам Kino — убираем его обратно
-                    val home = w != null && leaving() && sawPlayer && !returned && x === leaveFrom
+                    val home = w != null && leaving() && sawPlayer && !returned && x.javaClass == leaveFrom
                     leaveFrom = null
                     if (home) { x.moveTaskToBack(true); return }
                     w?.yieldToMini()
@@ -105,7 +105,7 @@ object MiniPlayer {
             override fun onActivityStarted(x: Activity) {}
             override fun onActivityStopped(x: Activity) {}
             override fun onActivitySaveInstanceState(x: Activity, b: Bundle) {}
-            override fun onActivityDestroyed(x: Activity) { if (leaveFrom === x) leaveFrom = null }
+            override fun onActivityDestroyed(x: Activity) {}
         })
     }
 
@@ -119,8 +119,8 @@ object MiniPlayer {
     /** экран Kino, открытый сейчас */
     private var top: Activity? = null
     private var topAt = 0L
-    /** экран, с которого ушли в маленькое окно; оно ещё открывается (после «Домой» Android держит запуск до 5 с) */
-    private var leaveFrom: Activity? = null
+    /** экран, с которого ушли в маленькое окно (класс: при повороте Android пересоздаёт сам экран); оно ещё открывается (после «Домой» Android держит запуск до 5 с) */
+    private var leaveFrom: Class<*>? = null
     private var leaveAt = 0L
     private var sawPlayer = false
     private var returned = false
@@ -135,7 +135,7 @@ object MiniPlayer {
         if (android.os.SystemClock.uptimeMillis() - internalAt < 1500) return  // открыли другой экран Kino — это не уход
         if (!a.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("pip", true)) return
         if (svc?.mp?.isPlaying != true) return
-        active = false; hide(); leaveAt = android.os.SystemClock.uptimeMillis(); leaveFrom = a; sawPlayer = false; returned = false
+        active = false; hide(); leaveAt = android.os.SystemClock.uptimeMillis(); leaveFrom = a.javaClass; sawPlayer = false; returned = false
         runCatching { a.startActivity(Intent(a, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
             .putExtra(PlayerActivity.EXTRA_PIP, true).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
     }
