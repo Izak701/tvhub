@@ -40,8 +40,8 @@ icon; sleep 6; w=$(look 76_pip_to_mini); m=$(moves 76_pip_to_mini)
 ok $([ "$w" = - ] && echo 1 || echo 0) "открыли Kino: маленькое окно закрылось ($w)"
 ok $([ "$(state)" = 3 ] && [ "$m" = 2 ] && echo 1 || echo 0) "видео идёт в мини-плеере (состояние $(state), кадров $m)"
 # --- «Домой» с мини-плеером: снова маленькое окно, поверх рабочего стола
-adb shell input keyevent KEYCODE_HOME; sleep 7; v=$(look 77_mini_home); F=$(front)
-ok $(bright "$v") "«Домой» с мини-плеером: маленькое окно играет ($v, сверху $F)"
+adb shell input keyevent KEYCODE_HOME; sleep 12; v=$(look 77_mini_home); F=$(front)
+ok $([ "$(bright "$v")" = 1 ] && ! echo "$F" | grep -q com.kino && echo 1 || echo 0) "«Домой» с мини-плеером: маленькое окно играет ($v, сверху $F)"
 # --- и другой экран Kino снаружи (уведомление, ярлык)
 icon; sleep 6
 adb shell am start -W -n $PKG/.ui.YouTubeActivity >/dev/null; sleep 9; w=$(look 78_mini_other); m=$(moves 78_mini_other)

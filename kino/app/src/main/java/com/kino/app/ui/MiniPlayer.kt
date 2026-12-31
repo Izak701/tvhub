@@ -74,7 +74,12 @@ object MiniPlayer {
                 handler.removeCallbacks(settle)
                 // видео в маленьком окне Android (или как раз туда уходит): две картинки сразу отбирают её друг у друга, и она
                 // застывает. Ждём, останется ли этот экран открытым, и тогда забираем видео в мини-плеер
-                if (eligible(x) && (leaving() || PlayerActivity.inWindow() != null)) { handler.postDelayed(settle, 700); return }
+                if (leaving() && x is PlayerActivity) sawPlayer = true
+                if (eligible(x) && (leaving() || PlayerActivity.inWindow() != null)) {
+                    if (leaving() && !sawPlayer) returned = true   // вернулись в Kino раньше, чем окно успело открыться
+                    topAt = android.os.SystemClock.uptimeMillis()
+                    handler.postDelayed(settle, 200); return
+                }
                 appear(x)
             }
             private fun appear(x: Activity) {
@@ -86,7 +91,11 @@ object MiniPlayer {
                 override fun run() {
                     val x = top ?: return
                     val w = PlayerActivity.inWindow()
-                    if (w == null && leaving()) { handler.postDelayed(this, 300); return }
+                    if (w == null && leaving() && !(sawPlayer && android.os.SystemClock.uptimeMillis() - topAt > 1500)) { handler.postDelayed(this, 200); return }
+                    // нажали «Домой»: окно открылось, а Android вернул на экран и сам Kino — убираем его обратно
+                    val home = w != null && leaving() && sawPlayer && !returned && x === leaveFrom
+                    leaveFrom = null
+                    if (home) { x.moveTaskToBack(true); return }
                     w?.yieldToMini()
                     appear(x)
                 }
@@ -96,7 +105,7 @@ object MiniPlayer {
             override fun onActivityStarted(x: Activity) {}
             override fun onActivityStopped(x: Activity) {}
             override fun onActivitySaveInstanceState(x: Activity, b: Bundle) {}
-            override fun onActivityDestroyed(x: Activity) {}
+            override fun onActivityDestroyed(x: Activity) { if (leaveFrom === x) leaveFrom = null }
         })
     }
 
@@ -109,9 +118,13 @@ object MiniPlayer {
 
     /** экран Kino, открытый сейчас */
     private var top: Activity? = null
-    private var leaveAt = -10_000L
-    /** только что ушли в маленькое окно, оно ещё открывается */
-    private fun leaving() = android.os.SystemClock.uptimeMillis() - leaveAt < 2500
+    private var topAt = 0L
+    /** экран, с которого ушли в маленькое окно; оно ещё открывается (после «Домой» Android держит запуск до 5 с) */
+    private var leaveFrom: Activity? = null
+    private var leaveAt = 0L
+    private var sawPlayer = false
+    private var returned = false
+    private fun leaving() = leaveFrom != null && android.os.SystemClock.uptimeMillis() - leaveAt < 8000
 
     private var internalAt = 0L
     fun noteInternalNav() { internalAt = android.os.SystemClock.uptimeMillis() }
@@ -122,7 +135,7 @@ object MiniPlayer {
         if (android.os.SystemClock.uptimeMillis() - internalAt < 1500) return  // открыли другой экран Kino — это не уход
         if (!a.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("pip", true)) return
         if (svc?.mp?.isPlaying != true) return
-        active = false; hide(); leaveAt = android.os.SystemClock.uptimeMillis()
+        active = false; hide(); leaveAt = android.os.SystemClock.uptimeMillis(); leaveFrom = a; sawPlayer = false; returned = false
         runCatching { a.startActivity(Intent(a, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_SERVICE, true)
             .putExtra(PlayerActivity.EXTRA_PIP, true).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
     }
