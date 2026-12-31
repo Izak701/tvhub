@@ -25,13 +25,17 @@ key DPAD_RIGHT DPAD_CENTER; sleep 1; shot 72_tv_hidden
 sw=$(adb logcat -d -s KinoEp:V | grep -c 'job#[0-9]* user')   # «bg» — это тихая подготовка следующей, не переключение
 ok $([ $(n 'ОК на 1') = 1 ] && [ $sw = 0 ] && echo 1 || echo 0) "ОК на «Скрыть»: серия та же"
 # третья серия досмотрена раньше — при открытии посреди неё предлагают следующую
-adb shell am force-stop $PKG; play 3 100000; sleep 18; adb shell am force-stop $PKG; play 3 40000; sleep 14; shot 72b_tv_seen; k=$(n 'выбрано'); key DPAD_RIGHT DPAD_LEFT; c=$(pos); key DPAD_LEFT; d=$(pos)
-ok $([ $(($(n 'выбрано') - k)) = 2 ] && [ $(n 'плашка убрана') = 1 ] && echo 1 || echo 0) "«уже посмотрели»: ▶ и ◀ выбирают, ◀ у края убирает плашку"
+# «snd…» заглушка отдаёт с поддержкой перемотки (Range), как настоящие серверы; «ep…» — без неё, там назад не перемотать
+cp /tmp/mockv/ep3.mp4 /tmp/mockv/sndep3.mp4
+play3() { adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/sndep3.mp4?tok=n$RANDOM' --esal names 'Второй сериал · 1 сезон Серия 3' --ei index 0 --es referer 'http://10.0.2.2:8000/range.html' --el startAt $1" >/dev/null; }
+adb shell am force-stop $PKG; play3 100000; sleep 18; adb shell am force-stop $PKG; play3 40000; sleep 14; shot 72b_tv_seen; was=$(n 'выбрано'); key DPAD_RIGHT DPAD_LEFT; c=$(pos); key DPAD_LEFT; d=$(pos)
+ok $([ $(($(n 'выбрано') - was)) = 2 ] && [ $(n 'плашка убрана') = 1 ] && echo 1 || echo 0) "«уже посмотрели»: ▶ и ◀ выбирают, ◀ у края убирает плашку"
 ok $([ "$d" -lt $((c - 3000)) ] && echo 1 || echo 0) "и сразу перематывает назад ($c → $d)"
-sleep 2; c=$(pos); key DPAD_LEFT; d=$(pos); shot 72c_tv_back; ok $([ "$d" -lt $((c - 3000)) ] && echo 1 || echo 0) "плашки нет — ◀ перематывает назад ($c → $d)"
+sleep 3; c=$(pos); key DPAD_LEFT; d=$(pos); shot 72c_tv_back; ok $([ "$d" -lt $((c - 3000)) ] && echo 1 || echo 0) "плашки нет — ◀ перематывает назад ($c → $d)"
 c=$(pos); key DPAD_RIGHT; d=$(pos); ok $([ "$d" -gt $((c + 8000)) ] && echo 1 || echo 0) "и ▶ вперёд ($c → $d)"
 adb shell am force-stop $PKG; play 1 88000; sleep 15; key DPAD_CENTER; sleep 14; shot 73_tv_second
 ok $([ $(n 'ОК на 0') = 1 ] && [ "$(last)" = ep2 ] && echo 1 || echo 0) "ОК на «Смотреть»: включилась вторая ($(last))"
+ok $(adb logcat -d | grep -q 'mid end\|early end' && echo 0 || echo 1) "перемотка не открывала видео заново"
 ok $(adb logcat -d -b crash | grep -q "Process: $PKG" && echo 0 || echo 1) "без вылетов"
 adb logcat -d | grep -E "KinoNext|KinoEp" | tail -60 > $OUT/tvnext_log.txt; adb logcat -d -b crash > $OUT/tvnext_crash.txt
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; adb shell wm size reset; adb shell wm density reset
