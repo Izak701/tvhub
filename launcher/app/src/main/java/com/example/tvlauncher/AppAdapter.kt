@@ -52,7 +52,7 @@ object IconStore {
         return d
     }
 
-    fun clear() = cache.evictAll()
+    fun clear() { cache.evictAll(); AppsPanel.clear() }
 }
 
 class AppAdapter(
@@ -105,7 +105,7 @@ class AppAdapter(
             }
         }
         frame.clipToOutline = true
-        if (android.os.Build.VERSION.SDK_INT >= 26) v.revealOnFocusHint = false
+        if (android.os.Build.VERSION.SDK_INT >= 26) { v.revealOnFocusHint = false; v.defaultFocusHighlightEnabled = false }
         val dens = parent.resources.displayMetrics.density
         val lbl = v.findViewById<TextView>(R.id.label)
         v.setOnFocusChangeListener { view, focused ->
