@@ -3105,6 +3105,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val bg = prefs().getBoolean("bg", true)
         val sections = ArrayList<Pair<String, List<MItem>>>()
         sections += "Видео" to buildList {
+            if (soundReq() != null) add(MItem(R.drawable.ic_edit, "Отметить отрезок", if (markFrom >= 0) "с ${fmt(markFrom)}" else "реклама, заставка") { markPart() })
             if (s.referer.startsWith("http")) add(MItem(R.drawable.ic_globe, "Открыть страницу на сайте", Uri.parse(epDriver?.page ?: s.referer).host.orEmpty().removePrefix("www.")) { openSitePage() })
             if (embed != null) add(MItem(R.drawable.ic_layers, "Качество", embedQualityLabel()) { embedQuality() })
             if (embed == null && s.qualities.size > 1) add(MItem(R.drawable.ic_layers, "Качество", s.qualities[s.qualityIdx].label.substringBefore(" ·")) { qualityMenu() })
@@ -3140,7 +3141,6 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 YtSheet.choice(this@PlayerActivity, "Плейлист", s.items.map { x -> x.name }, s.index) { w -> s.playIndex(w) }
             })
             add(MItem(R.drawable.ic_skip_next, "Заставка, титры, реклама", if (soundSegs.isNotEmpty()) "найдены" else if (soundNote.startsWith("Слушаю")) "слушаю…" else "") { soundMenu() })
-            add(MItem(R.drawable.ic_edit, "Отметить отрезок", if (markFrom >= 0) "с ${fmt(markFrom)}" else "реклама, заставка") { markPart() })
             add(MItem(R.drawable.ic_skip_next, "Отметить конец заставки здесь") { markIntro() })
         }
         sections += "Поделиться и устройства" to buildList {

@@ -71,7 +71,7 @@ adb shell am force-stop $PKG; adb logcat -c
 ad() { adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd$1.mp4' --esal names '$2 · 1 сезон Серия $1' --ei index 0 --el startAt $3" >/dev/null; }
 ad 7 "Первый сериал" 207000; sleep 9; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
 tapx 'id/moreBtn' || { adb shell input tap 700 500; sleep 1; tapx 'id/moreBtn'; }; sleep 2
-for k in 1 2 3 4 5 6; do tapx 'Отметить отрезок' && break; adb shell input swipe 700 1700 700 900 400; sleep 1; done; sleep 2; shot 99_mark1
+for k in 1 2 3 4 5 6; do tapx 'Отметить отрезок' && break; adb shell input swipe 1900 900 1900 400 400; sleep 1; done; sleep 2; shot 99_mark1
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
 tapx 'Конец отрезка' || { adb shell input tap 700 500; sleep 1; tapx 'Конец отрезка'; }; sleep 2; shot 99_mark2; tapx 'text="Реклама"'
 for i in $(seq 1 40); do sleep 3; adb logcat -d -s KinoSound:V | grep -q 'отметка ad' && break; done; m=$(adb logcat -d -s KinoSound:V | grep 'отметка ad' | tail -1 | sed 's/.*KinoSound: //'); echo "$m" | tee -a $R
