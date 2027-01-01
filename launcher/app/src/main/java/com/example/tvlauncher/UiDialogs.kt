@@ -394,7 +394,7 @@ object UiDialogs {
         fun select(g: Int) {
             if (g == sel) return
             sel = g
-            lefts.forEachIndexed { i, tv -> tv.setTextColor(if (i == g) ACCENT else Color.WHITE) }
+            lefts.forEachIndexed { i, tv -> tv.setTextColor(if (i == g) ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(Color.WHITE, ACCENT)) else ColorStateList.valueOf(Color.WHITE)) }
             right.removeAllViews()
             entries[g].forEachIndexed { ei, e ->
                 val tv = item(act, "")

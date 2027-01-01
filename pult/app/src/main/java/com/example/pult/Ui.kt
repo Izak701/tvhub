@@ -200,10 +200,13 @@ object Ui {
 
     fun toast(ctx: Context, t: String) = Toast.makeText(ctx, t, Toast.LENGTH_LONG).show()
 
-    fun pick(ctx: Context, title: String, names: List<String>, onPick: (Int) -> Unit) {
+    fun pick(ctx: Context, title: String, names: List<String>, marked: Int = -1, onPick: (Int) -> Unit) {
         AlertDialog.Builder(ctx, R.style.FamilyDialog)
             .setTitle(title)
-            .setItems(names.toTypedArray()) { _, i -> onPick(i) }
+            .apply {
+                if (marked < 0) setItems(names.toTypedArray()) { _, i -> onPick(i) }
+                else setSingleChoiceItems(names.toTypedArray(), marked) { d, i -> d.dismiss(); onPick(i) }
+            }
             .show()
     }
 
