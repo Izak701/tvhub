@@ -282,7 +282,8 @@ class MainActivity : Activity(), TransferUi {
         root.addView(button("Язык / Language / Тіл: " + L.label()) {
             AlertDialog.Builder(this, R.style.FamilyDialog)
                 .setTitle("Язык / Language / Тіл")
-                .setItems(L.labels().toTypedArray()) { _, i ->
+                .setSingleChoiceItems(L.labels().toTypedArray(), L.index()) { d, i ->
+                    d.dismiss()
                     L.set(this, L.CODES[i])
                     recreate()
                 }.show()
@@ -401,6 +402,7 @@ class MainActivity : Activity(), TransferUi {
         b.stateListAnimator = android.animation.AnimatorInflater.loadStateListAnimator(this, R.animator.family_focus)
         (icon ?: Look.tile(this, text))?.let {
             b.textSize = 16f
+            b.text = text.removePrefix("↻").trim()
             b.setCompoundDrawablesRelativeWithIntrinsicBounds(it, null, null, null)
             b.compoundDrawablePadding = dp(14f)
             b.setPadding(dp(14f), dp(13f), dp(16f), dp(13f))
@@ -429,7 +431,7 @@ class MainActivity : Activity(), TransferUi {
     private fun section(parent: LinearLayout, text: String) {
         val l = label(text, 12f, Color.parseColor("#8CFFFFFF"), true)
         l.letterSpacing = 0.08f
-        l.setPadding(dp(8f), dp(24f), 0, dp(2f))
+        l.setPadding(0, dp(24f), 0, dp(4f))
         parent.addView(l)
     }
 

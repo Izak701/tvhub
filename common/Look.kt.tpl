@@ -47,6 +47,7 @@ object Look {
         r(R.drawable.lk_info, GRAY, "версия", "сведения", "состояние", "безопасный режим"),
         r(R.drawable.lk_lock, PINK, "замок", "pin", "какие приложения закрыть", "безопасност"),
         r(R.drawable.lk_people, VIOLET, "каким приложениям"),
+        r(R.drawable.lk_link, ORANGE, "кабел"),
         r(R.drawable.lk_mic, PINK, "микрофон", "голос"),
         r(R.drawable.lk_bluetooth, BLUE, "bluetooth"),
         r(R.drawable.lk_gamepad, GREEN, "игра", "игры", "игре"),
