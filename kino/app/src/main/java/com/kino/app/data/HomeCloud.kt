@@ -47,11 +47,21 @@ object HomeCloud {
         if (mine(uri)) io.execute { runCatching { k.call("seen", uri, Bundle().apply { putLong("ms", pos); putLong("all", duration) }) } }
     }
 
+    /** У этих файлов нет ни длины, ни указателя мест: по ссылке VLC показывает «LIVE» и не перематывает, а открытый как файл — умеет. */
+    fun asFile(uri: String) = mine(uri) && uri.substringAfterLast('.').lowercase() in setOf("ts", "m2ts", "mts")
+
+    /** Фильм облака как обычный файл; null — облако старое или Android ниже 8. */
+    fun file(c: Context, uri: String): android.os.ParcelFileDescriptor? = if (Build.VERSION.SDK_INT < 26) null else
+        runCatching { c.contentResolver.openFileDescriptor(Uri.parse("content://$AUTHORITY/" + uri.substringAfter("http://127.0.0.1:").substringAfter('/')), "r") }.getOrNull()
+
+    /** Файл больше не нужен: иначе VLC при остановке ждал бы недокачанный кусок. */
+    @Synchronized fun cut() { client?.let { runCatching { it.call("cut", null, null) } } }
+
     @Synchronized fun release() {
         val k = client ?: return
         client = null
         // в той же очереди: последнее место успеет уйти
-        io.execute { close(k) }
+        io.execute { runCatching { k.call("cut", null, null) }; close(k) }
     }
 
     private fun close(k: ContentProviderClient) {
