@@ -4,6 +4,7 @@
     <style name="Kino.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <item name="alertDialogStyle">@style/Kino.Dialog.Panel</item>
         <item name="colorSurface">#1B1D24</item>
+        <item name="colorSurfaceContainerHigh">#1B1D24</item>
         <item name="elevationOverlayEnabled">false</item>
         <item name="android:listViewStyle">@style/FamilyDialog.List</item>
         <item name="materialAlertDialogTitleTextStyle">@style/Kino.Dialog.Title</item>
@@ -15,6 +16,7 @@
     </style>
     <style name="Kino.Dialog.Panel" parent="MaterialAlertDialog.Material3">
         <item name="shapeAppearance">@style/Kino.Dialog.Shape</item>
+        <item name="listLayout">@layout/dlg_list</item>
         <item name="listItemLayout">@layout/dlg_item</item>
         <item name="singleChoiceItemLayout">@layout/dlg_single</item>
         <item name="multiChoiceItemLayout">@layout/dlg_multi</item>
