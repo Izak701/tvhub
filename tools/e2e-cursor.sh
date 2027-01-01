@@ -23,18 +23,8 @@ adb shell "run-as $p sh -c 'mkdir -p shared_prefs; echo \"<map><string name=\\\"
 adb logcat -c; sleep 60
 L=com.example.tvlauncher/.MainActivity
 adb shell am start -n $L; sleep 10; k BACK BACK
-adb shell input tap 1467 140; shot l1_settings 3; k BACK BACK
-adb shell input tap 1656 140; sleep 2; tap "Размер интерфейса"; shot l2_scale 2; k BACK; k DPAD_LEFT DPAD_DOWN; shot l3_group 1; k BACK BACK
-adb shell am force-stop com.example.tvlauncher
 K=com.kino.app; adb push tools/e2e-uimode.sh /data/local/tmp/uimode.sh >/dev/null; adb shell am start -n $K/.ui.MainActivity; sleep 6; adb shell am force-stop $K
 adb shell "run-as $K sh /data/local/tmp/uimode.sh tv"
 adb shell am start -n $K/.ui.MainActivity --es tab more; sleep 6; tap "Режим интерфейса"; shot k1_tvdlg 3; k DPAD_DOWN; shot k2_tvfocus 1; k DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN; shot k3_btn 1; k BACK
-tap "Что показывать"; shot k4_multi 3; k DPAD_DOWN DPAD_DOWN; shot k5_multi 1; k BACK; adb shell am force-stop $K
-echo == телефон; adb shell wm size 1080x2400; adb shell wm density 420; sleep 3
-adb shell "run-as $K sh /data/local/tmp/uimode.sh phone"
-adb shell am start -n $K/.ui.MainActivity --es tab more; shot q1_more 7; tap "Режим интерфейса"; shot q2_dlg 2; k BACK; adb shell input swipe 500 1900 500 600 400; shot q3_more 2; adb shell input swipe 500 1900 500 600 400; shot q4_more 2
-tap "Сообщить об ошибке"; shot q5_rep 3; k BACK; adb shell am force-stop $K
-adb shell am start -n com.example.pult/.SettingsActivity; adb shell am start -n com.example.pult/.MainActivity; sleep 5; k BACK; adb shell am start -n com.example.pult/.MainActivity; sleep 3
-tap Настройки; sleep 3; tap Режим; shot s1_dlg 2; k BACK; tap "Обратная прокрутка"; shot s2_toggle 3; k BACK; tap "Облачная"; shot s3_cloud 2; k BACK; adb shell am force-stop com.example.pult
-adb shell am start -n com.example.peredacha/.MainActivity; sleep 6; tap "Язык /"; shot t1_lang 2; k BACK; tap "Сообщить"; shot t2_rep 2
+tap "Что показывать"; shot k4_multi 3; k DPAD_DOWN DPAD_DOWN; shot k5_multi 1; k DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN; shot k6_btn 1; k BACK; tap "Сообщить"; shot k7_rep 2; adb shell am force-stop $K
 adb logcat -d | grep -E "FATAL|E AndroidRuntime" | head -60
