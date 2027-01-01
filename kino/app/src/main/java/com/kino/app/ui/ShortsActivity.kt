@@ -646,18 +646,37 @@ class ShortsActivity : AppCompatActivity() {
         }.start()
     }
 
+    // гарнитура: 1 нажатие — пауза, 2 — следующий ролик, 3 — предыдущий
+    private fun playing(on: Boolean) { if ((cur.mp?.isPlaying == true) != on) togglePause() }
+    private val keys = com.kino.app.player.MediaKeys({ togglePause() }, { playing(true) }, { playing(false) }, { go(1) }, { go(-1) }, { ms -> cur.mp?.let { it.time = (it.time + ms).coerceAtLeast(0) } })
+    private val session by lazy {
+        android.support.v4.media.session.MediaSessionCompat(this, "KinoShorts").apply {
+            setCallback(object : android.support.v4.media.session.MediaSessionCompat.Callback() {
+                override fun onMediaButtonEvent(i: Intent): Boolean =
+                    androidx.core.content.IntentCompat.getParcelableExtra(i, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)?.let(keys::handle) == true || super.onMediaButtonEvent(i)
+                override fun onPlay() = playing(true)
+                override fun onPause() = playing(false)
+                override fun onSkipToNext() = go(1)
+                override fun onSkipToPrevious() = go(-1)
+            })
+            setPlaybackState(android.support.v4.media.session.PlaybackStateCompat.Builder().setActions(
+                android.support.v4.media.session.PlaybackStateCompat.ACTION_PLAY_PAUSE or android.support.v4.media.session.PlaybackStateCompat.ACTION_PLAY or android.support.v4.media.session.PlaybackStateCompat.ACTION_PAUSE or
+                    android.support.v4.media.session.PlaybackStateCompat.ACTION_SKIP_TO_NEXT or android.support.v4.media.session.PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS)
+                .setState(android.support.v4.media.session.PlaybackStateCompat.STATE_PLAYING, -1, 1f).build())
+        }
+    }
+
     // ТВ: вверх/вниз — листать, «ОК» — пауза, вправо — к кнопкам, влево — обратно к видео
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (com.kino.app.player.MediaKeys.isMedia(e.keyCode)) return keys.handle(e)
         if (e.action == KeyEvent.ACTION_DOWN) {
             val onButtons = currentFocus?.parent === column
             when (e.keyCode) {
                 KeyEvent.KEYCODE_DPAD_DOWN -> if (!onButtons) { go(1); return true }
                 KeyEvent.KEYCODE_DPAD_UP -> if (!onButtons) { go(-1); return true }
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (!onButtons) { togglePause(); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (!onButtons) { togglePause(); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (!onButtons) { column.getChildAt(0)?.requestFocus(); return true }
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (onButtons) { currentFocus?.clearFocus(); return true }
-                KeyEvent.KEYCODE_MEDIA_NEXT -> { go(1); return true }
-                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { go(-1); return true }
             }
         }
         return super.dispatchKeyEvent(e)
@@ -670,14 +689,17 @@ class ShortsActivity : AppCompatActivity() {
         super.onStop()
         wasPlaying = cur.mp?.isPlaying == true
         cur.mp?.pause()
+        session.isActive = false
     }
 
     override fun onStart() {
         super.onStart()
+        session.isActive = true
         if (wasPlaying && !userPaused) cur.mp?.play()
     }
 
     override fun onDestroy() {
+        session.release()
         if (::cur.isInitialized) { cur.release(); spare.release() }
         // вернулись из Shorts — продолжить видео, которое играло до них
         if (pausedOther) { pausedOther = false; ui.postDelayed({ runCatching { PlaybackService.instance?.let { if (it.current() != null && !it.isPlayingNow()) it.play() } } }, 350) }

@@ -16,6 +16,8 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceView
@@ -1244,6 +1246,15 @@ class IptvPanel(
         }
     }
 
+    private var session: MediaSession? = null
+    private val headset = Headset({ on -> if (on == null) togglePause() else playing(on) }, { zap(it) }, { seekBy(it) })
+    private fun playing(on: Boolean) { if (player?.playWhenReady != on) togglePause() }
+    private fun tellSession() {
+        session?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+            .setState(if (player?.playWhenReady == true) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f).build())
+    }
+
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
         val b = prefs.getInt("iptv_buf", 1).coerceIn(0, 2)
@@ -1317,6 +1328,7 @@ class IptvPanel(
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                tellSession()
                 updatePauseUi()
             }
 
@@ -1345,6 +1357,19 @@ class IptvPanel(
         })
         applyQuality(p)
         player = p
+        // гарнитура: 1 нажатие — пауза, 2 — следующий канал, 3 — предыдущий
+        session = MediaSession(act, "TvHubIptv").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onMediaButtonEvent(i: android.content.Intent): Boolean =
+                    @Suppress("DEPRECATION") (i.getParcelableExtra<KeyEvent>(android.content.Intent.EXTRA_KEY_EVENT))?.let(headset::handle) == true || super.onMediaButtonEvent(i)
+                override fun onPlay() = playing(true)
+                override fun onPause() = playing(false)
+                override fun onSkipToNext() = zap(1)
+                override fun onSkipToPrevious() = zap(-1)
+            })
+            isActive = true
+        }
+        tellSession()
         return p
     }
 
@@ -1664,6 +1689,9 @@ class IptvPanel(
         ui.removeCallbacks(hideInfo)
         player?.release()
         player = null
+        headset.stop()
+        session?.release()
+        session = null
         retries = 0
         welcome.visibility = View.VISIBLE
         info.visibility = View.GONE
@@ -2076,6 +2104,7 @@ class IptvPanel(
             if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) togglePause()
             return true
         }
+        if (e.keyCode == KeyEvent.KEYCODE_HEADSETHOOK || e.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT || e.keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) return headset.handle(e)
         if (fullscreen && (e.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || e.keyCode == KeyEvent.KEYCODE_ENTER)) {
             if (e.action == KeyEvent.ACTION_DOWN) {
                 if (e.repeatCount == 0) {
