@@ -42,7 +42,7 @@ object LinkResolver {
 
     fun resolve(url: String, referer: String): List<PlaybackService.Quality> {
         if (isMulti(url)) return multi(url)
-        if (YouTube.isYoutube(url)) return YouTube.qualities(url)
+        if (YouTube.isYoutube(url)) return YouTube.checked(url)
         if (VkVideo.isVk(url)) return VkVideo.qualities(url)
         val l = url.lowercase()
         if (l.contains(".mpd")) return dashCaps()

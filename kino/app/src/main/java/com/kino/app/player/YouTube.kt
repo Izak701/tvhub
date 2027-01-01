@@ -137,6 +137,27 @@ object YouTube {
         return sorted
     }
 
+    /** YouTube отказал в этой ссылке. Нет связи или сервер занят — это не отказ. */
+    private fun denied(url: String) = check(url).let { it == "HTTP 403" || it == "HTTP 404" || it == "HTTP 410" }
+
+    /**
+     * То же, что [qualities], но звук проверен: видео и звук — разные ссылки, и звук YouTube иногда не отдаёт (403), хотя видео идёт.
+     * Раньше ролик начинался немым. Отказано — другая дорожка, нет рабочих — свежие ссылки.
+     */
+    fun checked(url: String): List<PlaybackService.Quality> {
+        var l = qualities(url)
+        for (fresh in 0..1) {
+            val q = l.firstOrNull { it.audio != null } ?: return l
+            if (!denied(q.audio!!)) return l
+            val alt = q.audioAlts.firstOrNull { !denied(it) }
+            android.util.Log.i("KinoYT", "звук отказан (403): " + if (alt != null) "беру другую дорожку" else "беру свежие ссылки")
+            if (alt != null) return l.map { if (it.audio == null) it else it.copy(audio = alt, audioAlts = it.audioAlts.filter { a -> a != alt }) }
+            if (fresh == 1) return l
+            forget(url); l = qualities(url)
+        }
+        return l
+    }
+
     /**
      * Потоки для ExoPlayer (Shorts): на каждое качество — кодек, который умеет почти любое устройство (H.264, затем VP9, AV1).
      * height здесь — короткая сторона кадра: у вертикального 1080p YouTube пишет высоту 1920. Поток HLS, если есть, — последним, с высотой 0.

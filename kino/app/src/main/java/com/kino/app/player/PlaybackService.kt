@@ -440,9 +440,9 @@ class PlaybackService : Service() {
         media.addOption(":adaptive-logic=highest")   // держать качество, не снижать при слабой сети
         media.addOption(":adaptive-maxheight=${q?.maxHeight?.takeIf { h -> h > 0 } ?: deviceMaxHeight()}")
         audioNow = q?.audio?.let { a0 ->
-            // запасной звук: 1 — та же дорожка напрямую (без посредника), дальше — другие дорожки
+            // запасной звук: 1 — свежая ссылка, дальше — другие дорожки
             val a = if (audioStep >= 2) q.audioAlts.getOrNull(audioStep - 2) ?: a0 else a0
-            media.addOption(":input-slave=" + if (audioStep == 0 && ytChunk(a)) StreamProxy.wrapYoutube(a) else a); a
+            media.addOption(":input-slave=" + if (ytChunk(a)) StreamProxy.wrapYoutube(a) else a); a
         }
         handler.removeCallbacks(audioCheck)
         audioPolls = 0; audioPoked = false; audioFrom = -1L
@@ -952,8 +952,21 @@ class PlaybackService : Service() {
             tooManyRestarts() -> handler.removeCallbacks(audioCheck)
             q != null && audioStep < 1 + q.audioAlts.size -> {
                 audioStep++
-                android.util.Log.w("KinoYT", "нет звука — запасной вариант $audioStep/${1 + q.audioAlts.size}")
-                playCurrent(vlcTime().coerceAtLeast(0L), keepQuality = true)
+                android.util.Log.i("KinoYT", "нет звука — запасной вариант $audioStep/${1 + q.audioAlts.size}")
+                val at = vlcTime().coerceAtLeast(0L); val u = current()?.uri
+                if (audioStep != 1 || u == null || !YouTube.isYoutube(u)) { playCurrent(at, keepQuality = true); return }
+                // прежняя ссылка на звук устарела или отказана: берём свежие, качество оставляем
+                handler.removeCallbacks(audioCheck)
+                val token = loadToken
+                Thread {
+                    YouTube.forget(u)
+                    val l = runCatching { YouTube.checked(u) }.getOrNull()
+                    handler.post {
+                        if (token != loadToken || current()?.uri != u) return@post
+                        l?.indexOfFirst { it.height == q.height }?.takeIf { it >= 0 }?.let { i -> qualities = l; qualityIdx = i }
+                        playCurrent(at, keepQuality = true)
+                    }
+                }.start()
             }
             else -> {
                 handler.removeCallbacks(audioCheck)
