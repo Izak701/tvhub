@@ -212,6 +212,7 @@ class PlaybackService : Service() {
         if (instance === this) instance = null
         handler.removeCallbacksAndMessages(null)
         savePos()
+        com.kino.app.data.HomeCloud.release()
         runCatching { unregisterReceiver(noisy) }
         AudioManagerCompat.abandonAudioFocusRequest(am, focusRequest)
         session.isActive = false; session.release()

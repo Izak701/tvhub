@@ -459,6 +459,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             items += PlaybackService.Item(u.toString(), displayName(u))
         }
         if (items.isEmpty()) return
+        // фильм из облака: берём ссылку у облака этого устройства (и будим его)
+        if (items.any { com.kino.app.data.HomeCloud.mine(it.uri) })
+            com.kino.app.data.HomeCloud.local(this, items.map { it.uri })?.let { l -> l.forEachIndexed { k, u -> items[k] = PlaybackService.Item(u, items[k].name) } }
+        else com.kino.app.data.HomeCloud.release()
         s.setPlaylist(items, index, i.getStringExtra("referer").orEmpty(), i.getStringExtra("titleId"), i.getStringExtra("sourceId"),
             i.getLongExtra("startAt", -1L))
     }
