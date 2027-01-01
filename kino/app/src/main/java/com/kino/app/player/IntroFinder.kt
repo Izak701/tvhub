@@ -467,7 +467,7 @@ object IntroFinder {
     private fun brain(c: Context) = net ?: c.assets.open("theme.bin").use { it.readBytes() }.let { b ->
         // уроки привязаны к сети: с новой сетью в обновлении признаки другие, учимся заново
         school = SoundSchool(File(c.filesDir, "sound-school.bin"), java.util.zip.CRC32().apply { update(b) }.value)
-        adSchool = SoundSchool(File(c.filesDir, "sound-school-ad.bin"), java.util.zip.CRC32().apply { update(b) }.value, ad = true)
+        adSchool = SoundSchool(File(c.filesDir, "sound-school-ad.bin"), java.util.zip.CRC32().apply { update(b) }.value, forAds = true)
         ThemeNet(ByteBuffer.wrap(b)).also { net = it } }
 
     /** Второй, немой VLC пишет звук отрезка в файл (16 кГц, один канал) — быстрее, чем он звучит, и любой формат, который играет Kino. */

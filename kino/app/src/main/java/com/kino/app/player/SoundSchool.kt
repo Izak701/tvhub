@@ -12,8 +12,8 @@ import kotlin.math.sqrt
  * Плюс нажатия зрителя: «Пропустить» и «Это не заставка».
  * Поправка включается, только если на сериалах, которых она не видела, с ней находится больше заставок; сильно сдвинуть ответ не может.
  */
-class SoundSchool(private val file: File, private val net: Long, /** учимся узнавать рекламу, а не заставки */ private val ad: Boolean = false) {
-    private val Feats.own get() = if (ad) this.ad else base
+class SoundSchool(private val file: File, private val net: Long, /** учимся узнавать рекламу, а не заставки */ private val forAds: Boolean = false) {
+    private val Feats.own get() = if (forAds) ad else base
     /** Урок одной серии: признаки всех секунд и ответы [y]: 1 — заставка, 0 — нет, 2 — неизвестно. [full] — известно про всю запись. */
     private class Lesson(val key: String, val series: String, val f: Feats, val y: ByteArray, val full: Boolean) { val x by lazy { Array(f.sec) { f.row(it) } } }
     private val book = ArrayList<Lesson>()
@@ -74,7 +74,7 @@ class SoundSchool(private val file: File, private val net: Long, /** учимс�
     /** Насколько найденный отрезок совпал с настоящим, 0…1; заставки нет — 1, если ничего и не нашлось. */
     private fun score(l: Lesson, f: FloatArray?): Double {
         val v = ByteArray(l.f.sec) { (100f / (1f + exp(-l.f.own[it] - if (f == null) 0f else dot(f, l.x[it], 0)))).toInt().toByte() }
-        val g = SoundBrain.guess(v, if (ad) 6 else 12, if (ad) 180 else 280, false); val has = l.y.any { it == 1.toByte() }
+        val g = SoundBrain.guess(v, if (forAds) 6 else 12, if (forAds) 180 else 280, false); val has = l.y.any { it == 1.toByte() }
         if (g == null) return if (has) 0.0 else 1.0
         if (!has) return 0.0
         val a = l.y.indexOfFirst { it == 1.toByte() }; val b = l.y.indexOfLast { it == 1.toByte() } + 1
