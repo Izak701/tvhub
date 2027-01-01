@@ -20,9 +20,11 @@ k KEYCODE_DPAD_CENTER KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_DOWN KE
 k KEYCODE_DPAD_CENTER; shot p1 2; adb logcat -d -b events | grep -E "tvlauncher|wm_|am_" | tail -25; shot p1b 3
 if ! adb shell dumpsys window | grep -q "PopupWindow\|tvlauncher/.*MainActivity.*DIALOG"; then adb shell dumpsys window windows | grep -E "Window #" | head; fi
 k KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_DOWN; shot p2 1
-adb emu event send EV_KEY:KEY_ENTER:1 EV_SYN:SYN_REPORT:0; sleep 1.2; adb emu event send EV_KEY:KEY_ENTER:0 EV_SYN:SYN_REPORT:0; shot p3_menu 2
-k KEYCODE_BACK; shot p4_back 2
-k KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; adb shell input text "ca"; shot p5_search 2
-k KEYCODE_BACK; shot p6 2
-k KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER; adb shell dumpsys window | grep mCurrentFocus; shot p7 2
+k KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; shot p3_up 1
+adb shell input text "ca"; shot p4_search 2
+k KEYCODE_DEL KEYCODE_DEL; adb shell input text "zzz"; shot p5_none 1
+k KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DPAD_DOWN; shot p6_down 1
+adb shell input swipe 957 545 957 545 1500; shot p7_menu 2
+k KEYCODE_BACK; shot p8_back 2
+k KEYCODE_BACK; shot p9_home 2
 adb logcat -d | grep -E "AppsPanel|FATAL|E AndroidRuntime" | head -60
