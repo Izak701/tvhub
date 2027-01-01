@@ -1414,7 +1414,6 @@ class YtWatchActivity : AppCompatActivity() {
         val c = s.current() ?: return
         val hq = s.qualities.getOrNull(s.qualityIdx)?.height?.takeIf { it > 0 } ?: 1080
         com.kino.app.player.DownloadService.start(this, c.uri, info?.name ?: c.name, "", ytHeight = minOf(hq, 1080))
-        toast("Скачивание началось — смотрите в «Загрузках»")
     }
 
     private fun rate(kind: String, ok: String) {

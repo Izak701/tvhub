@@ -21,6 +21,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kino.app.R
+import com.kino.app.data.CloudStore
 import com.kino.app.player.Downloads
 import com.kino.app.player.Downloads.Item
 import com.kino.app.player.Downloads.St
@@ -34,6 +35,12 @@ class DownloadsFragment : Fragment(), Refreshable {
     private var empty: TextView? = null
     private var many: TextView? = null
     private var all: TextView? = null
+    private var toAll: TextView? = null
+    private var where: TextView? = null
+    private val cloud by lazy { CloudStore.installed(requireContext()) }
+    /** Скачанное, которое можно перенести на домашний сервер. */
+    private fun movable(i: Item) = i.state == St.DONE && !i.away && (i.cloud == Downloads.Cl.NO || i.cloud == Downloads.Cl.ERROR)
+    private fun toCloud(i: Item) = CloudStore.move(requireActivity(), i.name) { Downloads.toCloud(listOf(i), it); refresh() }
     private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun col(id: Int) = ContextCompat.getColor(requireContext(), id)
 
@@ -54,7 +61,16 @@ class DownloadsFragment : Fragment(), Refreshable {
                 .setSingleChoiceItems(arrayOf("По одному, друг за другом", "Два сразу", "Три сразу"), Downloads.parallel - 1) { d, w -> Downloads.parallel = w + 1; d.dismiss(); refresh() }.show()
         }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
         chip(c, "📁 Папка") { (activity as? MainActivity)?.openFolder(FilesFragment.kinoDir()) }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
-        root.addView(bar)
+        // ряд кнопок шире экрана телефона — листается
+        root.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(bar) })
+        if (CloudStore.installed(c)) {
+            val m = LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }
+            toAll = chip(c, "🏠 Всё скачанное на сервер") {
+                val l = Downloads.items.filter { movable(it) }
+                CloudStore.move(requireActivity(), "На домашний сервер: ${l.size}") { Downloads.toCloud(l, it); refresh() }
+            }.also { bar.addView(it, m) }
+            where = chip(c, CloudStore.about(c)) { CloudStore.settings(requireActivity()) { where?.text = CloudStore.about(c) } }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
+        }
         val box = android.widget.FrameLayout(c)
         list = RecyclerView(c).apply { layoutManager = LinearLayoutManager(c); adapter = ad; itemAnimator = null; clipToPadding = false; setPadding(px(8), 0, px(8), px(16)) }
             .also { box.addView(it, -1, -1) }
@@ -65,7 +81,7 @@ class DownloadsFragment : Fragment(), Refreshable {
         return root
     }
 
-    override fun onDestroyView() { list = null; sub = null; empty = null; many = null; all = null; super.onDestroyView() }
+    override fun onDestroyView() { list = null; sub = null; empty = null; many = null; all = null; toAll = null; where = null; super.onDestroyView() }
     override fun onResume() { super.onResume(); if (!isHidden) start() }
     override fun onPause() { ui.removeCallbacks(tick); super.onPause() }
     override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); if (hidden) ui.removeCallbacks(tick) else if (isResumed) start() }
@@ -88,6 +104,7 @@ class DownloadsFragment : Fragment(), Refreshable {
         many?.text = Downloads.parallel.let { if (it == 1) "По очереди" else "Сразу $it" }
         all?.text = if (run + wait > 0) "Пауза всем" else "Продолжить все"
         all?.visibility = if (run + wait + halt > 0) View.VISIBLE else View.GONE
+        toAll?.visibility = if (now.any(::movable)) View.VISIBLE else View.GONE
         empty?.visibility = if (now.isEmpty()) View.VISIBLE else View.GONE
         if (now == rows) {
             // те же строки: обновляем цифры на месте, чтобы фокус пульта не прыгал
@@ -122,12 +139,14 @@ class DownloadsFragment : Fragment(), Refreshable {
             setOnClickListener { item?.let(click) }
         }
         private val go = btn(c) { act(it) }
+        private val up = btn(c) { toCloud(it) }.apply { setImageResource(R.drawable.ic_upload); contentDescription = "На домашний сервер" }
         private val more = btn(c) { menu(it) }.apply { setImageResource(R.drawable.ic_more_vert); contentDescription = "Действия" }
 
         init {
             box.gravity = Gravity.CENTER_VERTICAL; box.layoutParams = RecyclerView.LayoutParams(-1, -2).apply { setMargins(px(4), px(4), px(4), px(4)) }
             box.addView(main, LinearLayout.LayoutParams(0, -2, 1f))
             box.addView(go, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(8) })
+            box.addView(up, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(6) })
             box.addView(more, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(6) })
         }
 
@@ -135,10 +154,12 @@ class DownloadsFragment : Fragment(), Refreshable {
             item = i
             if (name.text.toString() != i.name) name.text = i.name
             val t = i.line(); if (info.text.toString() != t) info.text = t
-            info.setTextColor(if (i.state == St.ERROR) 0xFFFF8A80.toInt() else col(R.color.text2))
-            val p = i.percent()
-            bar.visibility = if (i.state == St.DONE) View.GONE else View.VISIBLE
-            bar.isIndeterminate = (i.state == St.RUNNING && p < 0) || (i.state == St.PREP && i.note.isNotEmpty())
+            info.setTextColor(if (i.state == St.ERROR || i.cloud == Downloads.Cl.ERROR) 0xFFFF8A80.toInt() else col(R.color.text2))
+            val sending = i.state == St.DONE && i.cloud == Downloads.Cl.SEND
+            val p = if (sending) i.cloudPct else i.percent()
+            bar.visibility = if (i.state == St.DONE && !sending) View.GONE else View.VISIBLE
+            up.visibility = if (cloud && movable(i)) View.VISIBLE else View.GONE
+            bar.isIndeterminate = (sending && p < 0) || (i.state == St.RUNNING && p < 0) || (i.state == St.PREP && i.note.isNotEmpty())
             bar.progress = p.coerceAtLeast(0)
             val busy = i.state == St.RUNNING || i.state == St.QUEUED || i.state == St.PREP
             go.setImageResource(if (busy) R.drawable.ic_pause else if (i.state == St.DONE) R.drawable.ic_play else R.drawable.ic_download)
@@ -157,7 +178,7 @@ class DownloadsFragment : Fragment(), Refreshable {
 
     private fun play(i: Item) {
         val c = requireContext()
-        val there = runCatching { c.contentResolver.openFileDescriptor(Uri.parse(i.uri), "r")?.use { true } }.getOrNull() == true
+        val there = i.away || runCatching { c.contentResolver.openFileDescriptor(Uri.parse(i.uri), "r")?.use { true } }.getOrNull() == true
         if (!there) { Toast.makeText(c, "Файла больше нет на устройстве", Toast.LENGTH_LONG).show(); menu(i); return }
         // готовые видео — плейлистом: «Дальше» включит следующее
         val ready = rows.filter { it.state == St.DONE }
@@ -174,9 +195,12 @@ class DownloadsFragment : Fragment(), Refreshable {
             else -> { o += "Продолжить" to { Downloads.resume(i) }; o += "Качать следующим" to { Downloads.first(i) } }
         }
         if (i.referer.startsWith("http")) o += "Открыть страницу сайта" to { startActivity(android.content.Intent(c, WebPlayerActivity::class.java).putExtra("url", i.referer)) }
-        if (i.state == St.DONE) o += "Убрать из списка (файл останется)" to { Downloads.remove(i, false) }
-        o += (if (i.state == St.DONE) "Удалить файл" else "Отменить и удалить") to {
-            MaterialAlertDialogBuilder(c).setTitle("Удалить «${i.name}»?").setMessage(if (i.state == St.DONE) "Файл будет удалён с устройства." else "Скачанная часть будет удалена.")
+        if (cloud && movable(i)) o += (if (i.cloud == Downloads.Cl.ERROR) "Отправить на сервер ещё раз" else "Перенести на домашний сервер") to { toCloud(i) }
+        if (i.cloud == Downloads.Cl.WAIT || i.cloud == Downloads.Cl.SEND) o += (if (i.state == St.DONE) "Не отправлять на сервер" else "Оставить на устройстве, на сервер не отправлять") to { Downloads.stopCloud(i) }
+        if (i.away) o += "Убрать из списка (файл останется на сервере)" to { Downloads.remove(i, false) }
+        else if (i.state == St.DONE) o += "Убрать из списка (файл останется)" to { Downloads.remove(i, false) }
+        if (!i.away) o += (if (i.state == St.DONE) "Удалить файл" else "Отменить и удалить") to {
+            MaterialAlertDialogBuilder(c).setTitle("Удалить «${i.name}»?").setMessage(if (i.state == St.DONE) if (i.cloud == Downloads.Cl.DONE) "Файл будет удалён с устройства. На сервере он останется." else "Файл будет удалён с устройства." else "Скачанная часть будет удалена.")
                 .setNegativeButton("Нет", null).setPositiveButton("Удалить") { _, _ -> Downloads.remove(i, true); refresh() }.show()
             Unit
         }

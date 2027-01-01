@@ -198,8 +198,10 @@ class YtPlaylistActivity : AppCompatActivity() {
         androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Скачать плейлист?")
             .setMessage("$n видео (до 720p) — по очереди, прогресс в уведомлениях. Это займёт место в памяти.")
             .setPositiveButton("Скачать") { _, _ ->
-                vids.forEach { v -> com.kino.app.player.DownloadService.start(this, v.url, v.title, "", ytHeight = 720) }
-                Toast.makeText(this, "Поставлено в очередь: $n", Toast.LENGTH_SHORT).show()
+                com.kino.app.data.CloudStore.ask(this) { to ->
+                    vids.forEach { v -> com.kino.app.player.DownloadService.start(this, v.url, v.title, "", 720, to) }
+                    Toast.makeText(this, "Поставлено в очередь: $n", Toast.LENGTH_SHORT).show()
+                }
             }.setNegativeButton("Отмена", null).show()
     }
 

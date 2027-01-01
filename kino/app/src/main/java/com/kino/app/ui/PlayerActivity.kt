@@ -932,8 +932,10 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val list = eps.map { e ->
             dlName(d, e) to org.json.JSONObject().put("page", page).put("label", e.label).put("season", d.seasonLabel(e)).put("href", if (e.frame.isEmpty()) e.href else "")
         }
-        val n = com.kino.app.player.Downloads.addSeason(list, { it.optString("href").ifBlank { page } }, Play.currentUa)
-        info(if (n == 0) "Эти серии уже качаются" else "Серий в загрузках: $n. Ход виден в «Файлы» → «Загрузки», из плеера можно выйти")
+        com.kino.app.data.CloudStore.ask(this) { to ->
+            val n = com.kino.app.player.Downloads.addSeason(list, { it.optString("href").ifBlank { page } }, Play.currentUa, to)
+            info(if (n == 0) "Эти серии уже качаются" else "Серий в загрузках: $n. Ход виден в «Файлы» → «Загрузки», из плеера можно выйти")
+        }
     }
 
     // ---------------- таймер сна ----------------

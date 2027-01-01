@@ -44,6 +44,7 @@ class DownloadService : Service() {
     private var lastStart = 0
     private var ending = false
     private var workers = 0   // только главный поток
+    private var sending = false   // отправка на домашний сервер: по одному файлу
     private var cpu: android.os.PowerManager.WakeLock? = null
     private var wifi: android.net.wifi.WifiManager.WifiLock? = null
 
@@ -88,7 +89,11 @@ class DownloadService : Service() {
             Thread({ work(j); ui.post { workers--; Downloads.changed(); pump() } }, "kino-dl").start()
         }
         if (com.kino.app.ui.SeasonPrep.busy()) com.kino.app.ui.SeasonPrep.kick()   // место в очереди освободилось — ссылка для следующей серии
-        if (workers > 0 || com.kino.app.ui.SeasonPrep.busy()) return
+        if (!sending) Downloads.items.filter { it.state == St.DONE && it.cloud == Downloads.Cl.WAIT }.minByOrNull { it.time }?.let { j ->
+            sending = true; j.cloud = Downloads.Cl.SEND; j.cloudPct = -1; j.cloudNote = ""
+            Thread({ toCloud(j); ui.post { sending = false; Downloads.changed(); pump() } }, "kino-cloud").start()
+        }
+        if (workers > 0 || sending || com.kino.app.ui.SeasonPrep.busy()) return
         ending = true
         ui.removeCallbacks(tick)
         // полоску загрузки убираем совсем (с DETACH она оставалась висеть бесконечно рядом с «Скачано»)
@@ -139,6 +144,29 @@ class DownloadService : Service() {
                 // уведомления бывают выключены — сообщаем и всплывающим окном
                 toast("Не скачалось «${j.name}»: ${j.error}")
             }
+        }
+    }
+
+    /** Проверить файл, отправить на домашний сервер, дождаться сверки — и только тогда, если просили, удалить здесь. */
+    private fun toCloud(j: Item) {
+        try {
+            val link = com.kino.app.data.CloudStore.send(this, j, { openFd(j.uri, "r") }, { j.cloud == Downloads.Cl.SEND }) { n, p -> j.cloudNote = n; j.cloudPct = p }
+            if (j.cloud != Downloads.Cl.SEND) return
+            val old = j.uri
+            synchronized(j) { j.cloud = Downloads.Cl.DONE; j.cloudErr = ""; if (!j.cloudKeep && link.isNotEmpty()) j.uri = link }
+            Downloads.changed()
+            if (j.uri != old) Downloads.forget(old)
+            android.util.Log.i("KinoDL", "cloud ok ${j.file} ${j.got} keep=${j.cloudKeep}")
+            done(j, if (j.uri != old) "На домашнем сервере, проверено. Здесь удалено" else "На домашнем сервере, проверено")
+            toast("На домашнем сервере: ${j.file}")
+        } catch (e: Exception) {
+            if (j.cloud != Downloads.Cl.SEND) return   // отправку отменили
+            android.util.Log.e("KinoDL", "cloud failed", e)
+            j.cloudErr = if (e is com.kino.app.data.CloudStore.Fail) e.message.orEmpty() else if (e is java.io.FileNotFoundException) "файла больше нет на устройстве" else "«Домашнее облако» не ответило"
+            j.cloudLater = (e as? com.kino.app.data.CloudStore.Fail)?.later ?: (e !is java.io.FileNotFoundException)
+            j.cloud = Downloads.Cl.ERROR
+            done(j, "На сервер не отправлено: ${j.cloudErr}. Файл остался на устройстве")
+            toast("Не отправлено на сервер: ${j.cloudErr}")
         }
     }
 
@@ -597,6 +625,7 @@ class DownloadService : Service() {
     private fun notif(): Notification {
         val run = Downloads.items.filter { it.state == St.RUNNING }
         val wait = Downloads.items.count { it.state == St.QUEUED }
+        val up = Downloads.items.firstOrNull { it.cloud == Downloads.Cl.SEND }
         val later = wait + Downloads.items.count { it.state == St.PREP && it.note.isEmpty() }
         val one = run.singleOrNull()
         val speed = run.sumOf { it.speed }.toLong()
@@ -604,6 +633,8 @@ class DownloadService : Service() {
             one != null -> base(android.R.drawable.stat_sys_download, one.head(), one.tail())
                 .setStyle(NotificationCompat.BigTextStyle().bigText(one.tail()))
                 .setProgress(100, one.percent().coerceAtLeast(0), one.percent() < 0)
+            run.isEmpty() && wait == 0 && up != null -> base(android.R.drawable.stat_sys_upload, "${up.cloudNote.ifEmpty { "На домашний сервер" }}${if (up.cloudPct >= 0) " ${up.cloudPct} %" else ""}", up.name)
+                .setProgress(100, up.cloudPct.coerceAtLeast(0), up.cloudPct < 0)
             run.isEmpty() && wait == 0 -> base(android.R.drawable.stat_sys_download, Downloads.items.firstOrNull { it.state == St.PREP && it.note.isNotEmpty() }?.name ?: "Загрузка серий", "Получаю ссылку с сайта…").setProgress(100, 0, true)
             run.isEmpty() -> base(android.R.drawable.stat_sys_download, "Загрузка", "В очереди").setProgress(100, 0, true)
             else -> base(android.R.drawable.stat_sys_download, "Качается ${run.size} видео · ${Downloads.mb(speed)}/с", run.joinToString(" | ") { it.head() })
@@ -658,7 +689,11 @@ class DownloadService : Service() {
         const val ACTION_RESUME = "com.kino.app.download.RESUME"
 
         /** Поставить в очередь. Если ссылка — страница с несколькими качествами «[1080p]…», берётся первая. */
-        fun start(ctx: Context, url: String, name: String, referer: String, ytHeight: Int = 0) {
+        fun start(ctx: Context, url: String, name: String, referer: String, ytHeight: Int = 0) =
+            com.kino.app.data.CloudStore.ask(ctx) { start(ctx, url, name, referer, ytHeight, it) }
+
+        /** [to] — папка на домашнем сервере; null — на это устройство. */
+        fun start(ctx: Context, url: String, name: String, referer: String, ytHeight: Int, to: com.kino.app.data.CloudStore.To?) {
             val u = if (url.trimStart().startsWith("[")) url.substringAfter(']').substringBefore(',').substringBefore(" or ").trim() else url
             if (u.startsWith("content:") || u.startsWith("/") || u.startsWith("file:")) {
                 android.widget.Toast.makeText(ctx, "Это уже файл на устройстве", android.widget.Toast.LENGTH_SHORT).show(); return
@@ -667,9 +702,9 @@ class DownloadService : Service() {
             if (!u.startsWith("http") && !YouTube.isYoutube(u)) {
                 android.widget.Toast.makeText(ctx, "Этот поток скачать нельзя", android.widget.Toast.LENGTH_SHORT).show(); return
             }
-            val fresh = Downloads.add(u, name, referer, Play.currentUa, ytHeight)
+            val fresh = Downloads.add(u, name, referer, Play.currentUa, ytHeight, to)
             val n = Downloads.active()
-            android.widget.Toast.makeText(ctx, if (!fresh) "Уже в загрузках" else if (n > 1) "Добавлено в очередь загрузок ($n)" else "Скачивание началось — смотрите «Загрузки»", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(ctx, if (!fresh) "Уже в загрузках" else if (n > 1) "Добавлено в очередь загрузок ($n)" else if (to != null) "Скачаю и отправлю на сервер в «${com.kino.app.data.CloudStore.title(to.dir)}»" else "Скачивание началось — смотрите «Загрузки»", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }
