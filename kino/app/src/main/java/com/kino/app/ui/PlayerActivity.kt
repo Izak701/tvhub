@@ -1084,9 +1084,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         handler.removeCallbacks(chipTick)
         val seg = chipSeg; val left = chipUntil - android.os.SystemClock.uptimeMillis()
         val menu = controlsVisible && controls.visibility == View.VISIBLE
-        val show = seg != null && !locked && (left > 0 || menu)
+        // идёт отметка отрезка: та же кнопка ставит его конец
+        val marking = markFrom >= 0
+        val show = !locked && (if (marking) menu else seg != null && (left > 0 || menu))
         if (seg != null && left > 0) handler.postDelayed(chipTick, left + 20)
-        if (seg != null) {
+        if (marking) { val text = "⏹  Конец отрезка (с ${fmt(markFrom)})"; if (chip.text.toString() != text) chip.text = text }
+        else if (seg != null) {
             val text = "⏭  Пропустить: " + (if (seg.sure) "" else "похоже, ") + com.kino.app.player.Segments.name(seg.cat).lowercase() + if (isTv(this) && !menu) "  (ОК)" else ""
             if (chip.text.toString() != text) chip.text = text
         }
@@ -1252,6 +1255,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** Нажали «Пропустить» (или ОК на пульте, пока кнопка видна). */
     private fun skipNow(): Boolean {
+        if (markFrom >= 0 && chipShown) { markPart(); return true }
         val seg = chipSeg?.takeIf { chipShown } ?: return false
         skippedAsk += seg.start
         svc?.seekTo(seg.end)
@@ -1273,12 +1277,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val t = svc?.vlcTime() ?: return
         if (soundReq() == null) { info("Для этого видео отметки не работают"); return }
         val from = markFrom
-        if (from < 0) { markFrom = t; info("Начало отрезка: ${fmt(t)}.\nДойдите до его конца и снова выберите «Отметить отрезок»"); return }
+        if (from < 0) { markFrom = t; info("Начало отрезка: ${fmt(t)}.\nКогда он закончится, коснитесь экрана и нажмите «Конец отрезка»"); drawChip(); return }
         val a = minOf(from, t); val b = maxOf(from, t)
-        if (b - a < 3_000) { markFrom = -1; info("Слишком короткий отрезок. Отметка сброшена"); return }
+        if (b - a < 3_000) { markFrom = -1; drawChip(); info("Слишком короткий отрезок. Отметка сброшена"); return }
         val kinds = listOf(com.kino.app.player.Segments.AD, "intro", "outro", com.kino.app.player.Segments.RECAP, com.kino.app.player.Segments.TEASER)
         YtSheet.choice(this, "Что это: ${fmt(a)}–${fmt(b)}?", kinds.map { com.kino.app.player.Segments.name(it) } + "Отменить отметку", -1) { w ->
-            markFrom = -1
+            markFrom = -1; drawChip()
             val cat = kinds.getOrNull(w) ?: run { info("Отметка сброшена"); return@choice }
             val r = soundReq() ?: return@choice; val uri = svc?.current()?.uri
             info("Запоминаю звук…")

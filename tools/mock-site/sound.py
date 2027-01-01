@@ -33,3 +33,9 @@ for n, at in [(5, 400), (6, 800)]:
     x = scene(2160, 200 + n); x[at * R:(at + 40) * R] = op * .8; x[2130 * R:] = ed
     w = wave.open("/tmp/s.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(R); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes()); w.close()
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=480x200:r=5:d=2160", "-i", "/tmp/s.wav", "-ar", "44100", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "35", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-g", "10", "-movflags", "+faststart", f"{OUT}/snd{n}.mp4"], check=True)
+# 7 и 8 — одна и та же «реклама» (45 с) в середине двух разных сериалов
+ad = tune(45, 9)
+for n, at in [(7, 205), (8, 212)]:
+    x = scene(400, 300 + n); x[at * R:(at + 45) * R] = ad * .9
+    w = wave.open("/tmp/s.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(R); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes()); w.close()
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=480x200:r=10:d=400", "-i", "/tmp/s.wav", "-ar", "44100", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "35", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", ["96k", "64k"][n - 7], "-g", "10", "-movflags", "+faststart", f"{OUT}/snd{n}.mp4"], check=True)

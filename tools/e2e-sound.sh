@@ -15,7 +15,7 @@ print(1 if len(m)==1 and abs(int(m[0][0])-a)<3 and abs(int(m[0][1])-b)<3 and not
 pos() { adb shell dumpsys media_session | grep -A25 "$PKG" | grep -oE "position=[0-9]+" | head -1 | cut -d= -f2; }
 
 python3 -c "import numpy" 2>/dev/null || pip install -q numpy
-[ -f /tmp/mockv/snd6.mp4 ] || python3 tools/mock-site/sound.py
+[ -f /tmp/mockv/snd8.mp4 ] || python3 tools/mock-site/sound.py
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; adb shell wm size 1080x2400; adb shell wm density 420; sleep 2
 echo "настройка заставок до теста: $(adb shell run-as $PKG grep -o 'intro_mode\">[a-z]*' shared_prefs/settings.xml)" | tee -a $R
 mode() { adb shell am force-stop $PKG; printf 'f=shared_prefs/settings.xml\nrm -f $f.bak\nsed -i "s#<string name=\\"intro_mode\\">[a-z]*</string>##" $f\nsed -i "s#</map>#<string name=\\"intro_mode\\">%s</string></map>#" $f\n' "$1" > /tmp/mode.sh; adb push /tmp/mode.sh /data/local/tmp/mode.sh >/dev/null; adb shell "run-as $PKG sh /data/local/tmp/mode.sh"; }
@@ -58,6 +58,33 @@ adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001
 for i in $(seq 1 80); do sleep 3; adb logcat -d -s KinoSound:V | grep -q 's1e5: .*intro' && break; done; adb logcat -d -s KinoSound:V | grep -E '«|дальше' | sed 's/.*KinoSound: /длинные: /' | tee -a $R
 ok $(near "$(found 5)" intro 400 440) "длинная серия: заставка на 7-й минуте найдена"
 ok $(near "$(found 6)" intro 800 840) "соседняя: заставка на 14-й минуте найдена"
+# отметка рекламы: отмечаем кусок в одном сериале — в другом она находится по звуку и пропускается сама
+tapx() { ui > /tmp/u.xml; b=$(python3 - "$1" <<'P'
+import re,sys
+for m in re.finditer(r'<node[^>]*>',open('/tmp/u.xml',encoding='utf-8').read()):
+    n=m.group(0)
+    if sys.argv[1] in n:
+        a=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n).group(1)))); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
+P
+); [ -n "$b" ] && adb shell input tap $b && return 0; return 1; }
+adb shell am force-stop $PKG; adb logcat -c
+ad() { adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd$1.mp4' --esal names '$2 · 1 сезон Серия $1' --ei index 0 --el startAt $3" >/dev/null; }
+ad 7 "Первый сериал" 207000; sleep 9; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
+tapx 'id/moreBtn' || { adb shell input tap 700 500; sleep 1; tapx 'id/moreBtn'; }; sleep 2
+for k in 1 2 3 4 5 6; do tapx 'Отметить отрезок' && break; adb shell input swipe 700 1700 700 900 400; sleep 1; done; sleep 2; shot 99_mark1
+adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
+tapx 'Конец отрезка' || { adb shell input tap 700 500; sleep 1; tapx 'Конец отрезка'; }; sleep 2; shot 99_mark2; tapx 'text="Реклама"'
+for i in $(seq 1 40); do sleep 3; adb logcat -d -s KinoSound:V | grep -q 'отметка ad' && break; done; m=$(adb logcat -d -s KinoSound:V | grep 'отметка ad' | tail -1 | sed 's/.*KinoSound: //'); echo "$m" | tee -a $R
+ok $(echo "$m" | grep -qE 'отметка ad [0-9]+–[0-9]+: [0-9]+' && echo 1 || echo 0) "реклама отмечена, отпечаток звука есть"
+adb shell am force-stop $PKG; adb logcat -c; ad 8 "Второй сериал" 100000
+for i in $(seq 1 60); do sleep 3; adb logcat -d -s KinoSound:V | grep -q 'ad [0-9–]*\*' && break; done; f=$(found 8); echo "8: $f" | tee -a $R
+ok $(python3 -c "
+import re,sys
+a=re.search(r'ad (\d+)–(\d+)\*',sys.argv[1]); b=re.search(r'ad (\d+)–(\d+)',sys.argv[2])
+print(1 if a and b and abs(int(a[1])-int(b[1])-7)<=1 and abs(int(a[2])-int(b[2])-7)<=1 else 0)" "$f" "$m") "та же реклама найдена в другом сериале"
+adb shell am force-stop $PKG; e=$(echo "$f" | grep -oE 'ad [0-9]+–[0-9]+' | grep -oE '[0-9]+$'); ad 8 "Второй сериал" 205000
+p=0; for i in $(seq 1 20); do sleep 1.5; q=$(pos); [ "${q:-0}" -ge $((${e:-999} * 1000 - 1000)) ] && { p=$q; break; }; done; shot 99_adskip
+ok $([ $p -gt 0 ] && [ $i -le 14 ] && echo 1 || echo 0) "реклама пропущена сама ($p мс, попытка $i)"
 adb shell am force-stop $PKG; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 5; shot 97_pip
 adb shell dumpsys activity activities > /tmp/act.txt
