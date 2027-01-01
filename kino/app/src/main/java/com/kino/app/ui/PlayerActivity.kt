@@ -1084,9 +1084,9 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         handler.removeCallbacks(chipTick)
         val seg = chipSeg; val left = chipUntil - android.os.SystemClock.uptimeMillis()
         val menu = controlsVisible && controls.visibility == View.VISIBLE
-        // идёт отметка отрезка: та же кнопка ставит его конец
+        // идёт отметка отрезка: та же кнопка ставит его конец и видна всё время — момент нужно поймать точно
         val marking = markFrom >= 0
-        val show = !locked && (if (marking) menu else seg != null && (left > 0 || menu))
+        val show = !locked && (marking || seg != null && (left > 0 || menu))
         if (seg != null && left > 0) handler.postDelayed(chipTick, left + 20)
         if (marking) { val text = "⏹  Конец отрезка (с ${fmt(markFrom)})"; if (chip.text.toString() != text) chip.text = text }
         else if (seg != null) {
@@ -1277,7 +1277,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val t = svc?.vlcTime() ?: return
         if (soundReq() == null) { info("Для этого видео отметки не работают"); return }
         val from = markFrom
-        if (from < 0) { markFrom = t; info("Начало отрезка: ${fmt(t)}.\nКогда он закончится, коснитесь экрана и нажмите «Конец отрезка»"); drawChip(); return }
+        if (from < 0) { markFrom = t; info("Начало отрезка: ${fmt(t)}.\nКогда он закончится, нажмите «Конец отрезка»"); drawChip(); return }
         val a = minOf(from, t); val b = maxOf(from, t)
         if (b - a < 3_000) { markFrom = -1; drawChip(); info("Слишком короткий отрезок. Отметка сброшена"); return }
         val kinds = listOf(com.kino.app.player.Segments.AD, "intro", "outro", com.kino.app.player.Segments.RECAP, com.kino.app.player.Segments.TEASER)
