@@ -41,7 +41,13 @@ object AppsPanel {
 
     private val pool = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private val tints = ConcurrentHashMap<String, Int>()
+
+    /** Иконка, уже нарисованная в картинку, и её главный цвет. Своя копия: общий рисунок плиток главного экрана из фона не трогаем. */
+    private class Icon(val bmp: Bitmap, val tint: Int)
+    private val icons = ConcurrentHashMap<String, Icon>()
+
+    /** Приложения установили/обновили или просят память. */
+    fun clear() = icons.clear()
 
     /** На каком приложении открыли меню: вернулись «Назад» — выбрано оно же. */
     private var resumePkg: String? = null
@@ -196,18 +202,16 @@ object AppsPanel {
     }
 
     private const val PAD = 20f
-    private const val TILE_H = 76f
+    private const val TILE_H = 72f
 
     private fun text(c: Context, s: String, size: Float, color: Int) = TextView(c).apply { text = s; textSize = size; setTextColor(color) }
 
     private fun round(color: Int, r: Float) = GradientDrawable().apply { cornerRadius = r; setColor(color) }
 
     /** Главный цвет иконки: среднее по насыщенным точкам; у серых иконок — нейтральный. */
-    private fun tintOf(d: Drawable): Int {
+    private fun tintOf(src: Bitmap): Int {
         val n = 24
-        val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
-        d.setBounds(0, 0, n, n)
-        d.draw(Canvas(b))
+        val b = Bitmap.createScaledBitmap(src, n, n, true)
         val px = IntArray(n * n)
         b.getPixels(px, 0, n, 0, 0, n, n)
         val hsv = FloatArray(3)
@@ -223,6 +227,18 @@ object AppsPanel {
         hsv[1] = hsv[1].coerceAtMost(0.8f)
         hsv[2] = hsv[2].coerceAtLeast(0.7f)
         return Color.HSVToColor(hsv)
+    }
+
+    private fun load(ctx: Context, a: AppInfo, size: Int): Icon? = try {
+        val pm = ctx.packageManager
+        val d = a.launch.component?.let { pm.getActivityIcon(it) } ?: pm.getApplicationIcon(a.pkg)
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, size, size)
+        d.draw(Canvas(b))
+        Icon(b, tintOf(b))
+    } catch (e: Throwable) {
+        android.util.Log.w("AppsPanel", "иконка ${a.pkg}", e)
+        null
     }
 
     private fun cardBg(tint: Int, r: Float): Drawable {
@@ -299,24 +315,24 @@ object AppsPanel {
             h.label.text = a.label
             h.icon.tag = a.pkg
             h.icon.animate().cancel()
-            val t = tints[a.pkg]
+            val t = icons[a.pkg]
             if (t != null) {
                 h.icon.alpha = 1f
-                h.icon.setImageDrawable(IconStore.get(ctx, a, false))
-                h.frame.background = cardBg(t, 18f * dens)
+                h.icon.setImageBitmap(t.bmp)
+                h.frame.background = cardBg(t.tint, 18f * dens)
                 return
             }
             // иконки читаются с диска в фоне: панель открывается сразу даже на слабой приставке
             h.icon.setImageDrawable(null)
             h.frame.background = cardBg(0xFF8A93A6.toInt(), 18f * dens)
             pool.execute {
-                val d = IconStore.get(ctx, a, false) ?: return@execute
-                val c = try { tintOf(d) } catch (e: Throwable) { 0xFF8A93A6.toInt() }
-                tints[a.pkg] = c
+                val c = icons[a.pkg] ?: load(ctx, a, dp(48f))
+                if (c != null) icons[a.pkg] = c
                 main.post {
                     if (h.icon.tag != a.pkg) return@post
-                    h.icon.setImageDrawable(d)
-                    h.frame.background = cardBg(c, 18f * dens)
+                    if (c == null) { h.icon.setImageDrawable(IconStore.get(ctx, a, false)); return@post }
+                    h.icon.setImageBitmap(c.bmp)
+                    h.frame.background = cardBg(c.tint, 18f * dens)
                     if (Anim.enabled) { h.icon.alpha = 0f; h.icon.animate().alpha(1f).setDuration(Anim.dur(180)).start() }
                 }
             }
