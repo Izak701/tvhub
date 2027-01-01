@@ -250,6 +250,7 @@ class YtWatchActivity : AppCompatActivity() {
             applyPending(s)
             if (s.items.isEmpty()) { finish(); return }
             s.siteAsked?.let { (u, at) -> if (embed == null && s.current()?.uri == u) startEmbed(u, at / 1000) }
+            s.adoptHls()
             paintPlay(); tick(); refreshIfChanged()
             if (intent?.getBooleanExtra("cast", false) == true) { intent.removeExtra("cast"); cast() }
         }

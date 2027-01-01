@@ -330,6 +330,7 @@ class PlaybackService : Service() {
     fun playCurrent(startAtMs: Long = -1L, keepQuality: Boolean = false) {
         val it = current() ?: return
         handler.removeCallbacks(reopen); parked = -1L
+        dropSolo()
         ext?.pause()   // следующий ролик пробует наш плеер; плеер YouTube (если был) — на паузу
         val fresh = freshItem; freshItem = false
         var start = if (startAtMs >= 0) startAtMs else resumePos(it)
@@ -493,13 +494,39 @@ class PlaybackService : Service() {
                 youtubeExtras(it)
                 val play = { e: YtHls -> e.load(id, hls, startMs, cap, rate, subs) }
                 listener?.onStateChanged()
-                // экран свёрнут — следующий ролик берёт тот же плеер, если он уже был
-                if (listener?.onYtHls(play) != true) (ext as? YtHls)?.let(play)
-                    ?: err("Этот ролик играет только на экране просмотра — откройте его ещё раз.")
+                // экран свёрнут — следующий ролик берёт тот же плеер, если он уже был, а если не было — свой, только звук
+                if (listener?.onYtHls(play) != true) (ext as? YtHls)?.let(play) ?: alone(it, play)
                 updateSession()
             }
         }.start()
     }
+
+    /** HLS без экрана (свёрнуто, погас экран, мини-плеер): звук идёт, картинка появится, когда экран откроют. */
+    private var solo: YtHls? = null
+
+    private fun alone(it: Item, play: (YtHls) -> Unit) {
+        com.kino.app.Trail.add("плеер", "экрана нет — HLS играет звуком")
+        val e = YtHls(this); solo = e
+        e.cb = object : YtEmbed.Callback {
+            override fun onEnded() {
+                if (sleepAtEnd) { setSleep(null, false, null); sleptAtEnd = true; pause() }
+                else if (index < items.lastIndex && (prefs().getBoolean("yt_autoplay", true) || hasQueued())) playIndex(index + 1)
+            }
+            override fun onFailed(code: Int) {
+                // на экране включится плеер сайта YouTube, с этого же места
+                val at = e.timeMs; dropSolo(); siteAsked = it.uri to at
+                com.kino.app.Trail.add("плеер", "HLS в фоне не пошёл ($code)"); updateSession()
+            }
+        }
+        play(e)
+        attachExt(e)
+    }
+
+    /** Место уже сохранено теми, кто зовёт: сначала отвязываем, иначе оно записалось бы следующему ролику. */
+    private fun dropSolo() { val e = solo ?: return; solo = null; e.cb = null; if (ext === e) attachExt(null); e.release() }
+
+    /** Экран открыли, пока HLS играл звуком: продолжить на нём с того же места. */
+    fun adoptHls() { val e = solo ?: return; playCurrent(e.timeMs, keepQuality = true) }
 
     /** Качество для HLS по тем же правилам, что и у обычных роликов. */
     private fun hlsCap(): Int {
@@ -1202,6 +1229,7 @@ class PlaybackService : Service() {
         handler.removeCallbacks(stallCheck); handler.removeCallbacks(loopCheck); handler.removeCallbacks(audioCheck); handler.removeCallbacks(frozenCheck)
         handler.removeCallbacks(sponsorCheck); handler.removeCallbacks(markWatched)
         savePos()
+        dropSolo()
         handler.removeCallbacks(saver)
         // после остановки плеер говорит «позиция 0» — дальше ничего не сохраняем, иначе место просмотра затрётся
         durationMs = 0L
