@@ -29,7 +29,15 @@ object CloudStore {
     private fun old(c: Context) = runCatching { @Suppress("DEPRECATION") c.packageManager.getPackageInfo(PKG, 0).versionCode < 7 }.getOrDefault(false)
     private fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private fun dirNow(c: Context) = prefs(c).getString("cloud_dir", "")!!
-    fun title(dir: String) = dir.substringAfterLast('/').ifEmpty { "Мой диск" }
+    fun title(dir: String) = if (dir == HIDDEN) "Скрытая папка" else dir.substringAfterLast('/').ifEmpty { "Мой диск" }
+    /** Скрытая папка облака: положить в неё можно без пароля, открыть — только в самом облаке с паролем. Облако умеет её с версии 4.0 (код 8). */
+    const val HIDDEN = ".hchidden"
+    private fun noHidden(c: Context) = runCatching { @Suppress("DEPRECATION") c.packageManager.getPackageInfo(PKG, 0).versionCode < 8 }.getOrDefault(true)
+    private fun hidden(a: Activity, go: () -> Unit) {
+        if (!noHidden(a)) return go()
+        MaterialAlertDialogBuilder(a).setTitle("Обновите «Домашнее облако»").setMessage("Скрытая папка появилась в версии 4.0: она нужна и на этом устройстве, и на сервере.\n\nВ облаке: Ещё → Обновления → «Обновить всё».")
+            .setPositiveButton("Открыть облако") { _, _ -> runCatching { a.startActivity(a.packageManager.getLaunchIntentForPackage(PKG)!!) } }.setNegativeButton("Закрыть", null).show()
+    }
     /** 0 — спрашивать, 1 — на устройство, 2 — на сервер и здесь удалить, 3 — на сервер и здесь оставить. */
     fun mode(c: Context) = if (installed(c)) prefs(c).getInt("cloud_mode", 0) else 1
 
@@ -55,6 +63,7 @@ object CloudStore {
 
     /** Передать и дождаться сверки. Возвращает ссылку на файл в облаке. [go] — продолжать ли. */
     fun send(c: Context, i: Downloads.Item, open: () -> ParcelFileDescriptor, go: () -> Boolean, tell: (String, Int) -> Unit): String {
+        if (i.cloudDir == HIDDEN && noHidden(c)) throw Fail("для скрытой папки нужно «Домашнее облако» 4.0. Откройте его → Ещё → Обновления → «Обновить всё»", true)
         val size = open().use { it.statSize }
         if (size <= 0) throw Fail("файла больше нет на устройстве")
         // файл, который скачался, и файл, который лежит сейчас, — одного размера?
@@ -75,7 +84,7 @@ object CloudStore {
                 }
                 when (s.getString("st")) {
                     "" -> start()
-                    "send" -> tell(s.getString("note").orEmpty().ifEmpty { "На домашний сервер" }, s.getInt("percent"))
+                    "send" -> tell(s.getString("note").orEmpty().ifEmpty { "На домашний сервер" + s.getLong("speed").let { if (it > 0) ", %.1f Мбит/с".format(it * 8 / 1e6) else "" } }, s.getInt("percent"))
                     "check" -> tell("Сервер сверяет файл", s.getInt("percent"))
                     "error" -> throw Fail(s.getString("why").orEmpty().ifEmpty { "не получилось" }, s.getBoolean("later"))
                     "done" -> {
@@ -116,6 +125,9 @@ object CloudStore {
         if (here) o += "На это устройство" to { then(null) }
         o += "На домашний сервер, «$n».\nЗдесь удалить после проверки" to { then(To(dir, false)) }
         o += "На домашний сервер, «$n».\nЗдесь тоже оставить" to { then(To(dir, true)) }
+        if (dir != HIDDEN) o += "🔒 В скрытую папку на сервере.\nПароль не нужен" to { hidden(a) {
+            MaterialAlertDialogBuilder(a).setTitle("🔒 В скрытую папку").setItems(arrayOf("Здесь удалить после проверки", "Здесь тоже оставить")) { _, w -> then(To(HIDDEN, w == 1)) }.show()
+        } }
         o += "Другая папка на сервере…" to { pick(a, dir) { choose(a, title, here, then) } }
         MaterialAlertDialogBuilder(a).setTitle(title).setItems(o.map { it.first }.toTypedArray()) { _, w -> o[w].second() }.show()
     }
@@ -142,12 +154,14 @@ object CloudStore {
         }.start()
     }
 
-    private fun pick(a: Activity, dir: String, done: () -> Unit) {
+    private fun pick(a: Activity, from: String, done: () -> Unit) {
+        val dir = if (from == HIDDEN) "" else from   // что внутри скрытой, без пароля не узнать
         bg(a, { k -> dir to try { k.ask("dirs", dir).getStringArrayList("dirs").orEmpty() } catch (e: Fail) { if (dir.isEmpty()) throw e; null } }) { (d, dirs) ->
             if (dirs == null) { pick(a, "", done); return@bg }   // выбранную раньше папку могли удалить
             val o = ArrayList<Pair<String, () -> Unit>>()
             o += "✓ Выбрать «${title(d)}»" to { prefs(a).edit().putString("cloud_dir", d).apply(); done() }
             if (d.isNotEmpty()) o += "↑ На уровень выше" to { pick(a, d.substringBeforeLast('/', ""), done) }
+            if (d.isEmpty()) o += "🔒 Скрытая папка" to { hidden(a) { prefs(a).edit().putString("cloud_dir", HIDDEN).apply(); done() } }
             o += "+ Новая папка" to { create(a, d, done) }
             dirs.forEach { n -> o += "📁 $n" to { pick(a, if (d.isEmpty()) n else "$d/$n", done) } }
             MaterialAlertDialogBuilder(a).setTitle(if (d.isEmpty()) "Мой диск" else d).setItems(o.map { it.first }.toTypedArray()) { _, w -> o[w].second() }.show()

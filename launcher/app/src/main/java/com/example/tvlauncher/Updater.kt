@@ -241,47 +241,6 @@ object Updater {
         step(a, sorted, 0)
     }
 
-    /** Скачивание с ручной обработкой переадресаций (GitHub отдаёт файл с другого адреса) и понятными ошибками. */
-    private fun download(a: Context, url0: String, f: File, progress: ((Long, Long) -> Unit)? = null) {
-        var url = url0
-        var hops = 0
-        while (true) {
-            val cn = URL(url).openConnection() as HttpURLConnection
-            cn.instanceFollowRedirects = false
-            cn.connectTimeout = 15000
-            cn.readTimeout = 60000
-            cn.setRequestProperty("User-Agent", "TvHub-Updater")
-            cn.setRequestProperty("Accept-Encoding", "identity")
-            val code = cn.responseCode
-            if (code in 300..399) {
-                val loc = cn.getHeaderField("Location") ?: throw java.io.IOException("HTTP $code без адреса")
-                url = URL(URL(url), loc).toString()
-                cn.disconnect()
-                if (++hops > 6) throw java.io.IOException("слишком много переадресаций")
-                continue
-            }
-            if (code != 200) {
-                cn.disconnect()
-                throw java.io.IOException(if (code == 404) "файл не найден (HTTP 404): $url0 — проверьте, что APK приложен к последнему релизу" else "HTTP $code")
-            }
-            val need = if (Build.VERSION.SDK_INT >= 24) cn.contentLengthLong else cn.contentLength.toLong()
-            val free = f.parentFile?.usableSpace ?: Long.MAX_VALUE
-            if (need > 0 && free < need + 8_000_000) throw java.io.IOException("мало места на устройстве: свободно ${free / 1048576} МБ, нужно ${need / 1048576 + 8} МБ")
-            cn.inputStream.use { inp -> f.outputStream().use { o ->
-                val b = ByteArray(65536); var got = 0L; var last = 0L
-                while (true) {
-                    val n = inp.read(b); if (n < 0) break
-                    o.write(b, 0, n); got += n
-                    val now = System.currentTimeMillis()
-                    if (now - last > 200) { last = now; progress?.invoke(got, need) }
-                }
-                progress?.invoke(got, need)
-            } }
-            if (need > 0 && f.length() != need) throw java.io.IOException("файл скачался не полностью (${f.length()} из $need байт)")
-            return
-        }
-    }
-
     private fun sha(f: File): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         f.inputStream().use { inp -> val b = ByteArray(65536); while (true) { val n = inp.read(b); if (n < 0) break; md.update(b, 0, n) } }
@@ -294,7 +253,7 @@ object Updater {
         val f = File(dir, u.pkg + ".apk"); val want = u.sha256.trim()
         if (want.isNotEmpty() && f.exists() && sha(f).equals(want, true)) return f
         val part = File(dir, u.pkg + ".part")   // недокачанное не путается с готовым
-        download(c, u.url, part, progress)
+        FastDownload.run(u.url, part, "TvHub-Updater") { got, total -> progress(got, total) }
         if (want.isNotEmpty() && !sha(part).equals(want, true)) { part.delete(); throw java.io.IOException(L.t("файл повреждён или подменён (контрольная сумма не совпала) — установка отменена")) }
         f.delete()
         if (!part.renameTo(f)) throw java.io.IOException("rename")

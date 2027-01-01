@@ -37,7 +37,18 @@ object YouTube {
     /** Сведения о видео (5 минут храним: название нужно раньше, чем плеер начнёт играть). */
     fun info(url: String): StreamInfo {
         val key = url.trim()
-        synchronized(cache) { cache[key]?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000L }?.let { return it.info } }
+        fun known() = synchronized(cache) { cache[key]?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000L }?.info }
+        known()?.let { return it }
+        // тот же ролик уже разбирают (плеер и подписи просят его одновременно) — ждём, а не разбираем второй раз
+        return synchronized(busy.getOrPut(key) { Any() }) { try { known() ?: load(key) } finally { busy.remove(key) } }
+    }
+
+    private val busy = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    /** Ссылки ролика не пошли — в следующий раз взять свежие. */
+    fun forget(url: String) { synchronized(cache) { cache.remove(url.trim()) } }
+
+    private fun load(key: String): StreamInfo {
         init()
         val i = try {
             StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key)
@@ -124,6 +135,28 @@ object YouTube {
             " audio=" + i.audioStreams.joinToString { "${runCatching { it.itag }.getOrDefault(0)}:${runCatching { it.codec }.getOrNull()}" })
         if (sorted.isEmpty()) throw LinkResolver.NoVideo()
         return sorted
+    }
+
+    /**
+     * Потоки для ExoPlayer (Shorts): на каждое качество — кодек, который умеет почти любое устройство (H.264, затем VP9, AV1).
+     * height здесь — короткая сторона кадра: у вертикального 1080p YouTube пишет высоту 1920. Поток HLS, если есть, — последним, с высотой 0.
+     */
+    fun shortStreams(url: String): List<PlaybackService.Quality> {
+        val i = info(url)
+        fun side(v: org.schabi.newpipe.extractor.stream.VideoStream) = if (v.width > 0 && v.height > 0) minOf(v.width, v.height) else v.height
+        fun rank(v: org.schabi.newpipe.extractor.stream.VideoStream) = runCatching { v.codec }.getOrNull().orEmpty().let { if (it.startsWith("avc")) 0 else if (it.startsWith("vp")) 1 else if (it.startsWith("av01")) 3 else 2 }
+        val audio = i.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && plainAudio(it) }
+            .sortedWith(compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> { runCatching { it.audioTrackType?.name == "ORIGINAL" }.getOrDefault(false) }
+                .thenByDescending { it.format?.suffix == "m4a" }.thenByDescending { it.averageBitrate }).firstOrNull()?.content
+        val out = ArrayList<PlaybackService.Quality>()
+        if (audio != null) i.videoOnlyStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && side(it) > 0 }
+            .groupBy { side(it) }.forEach { (h, l) -> l.minByOrNull { rank(it) }!!.let { out += PlaybackService.Quality("${h}p", it.content, h, audio = audio) } }
+        i.videoStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && side(it) > 0 }
+            .forEach { v -> if (out.none { it.height == side(v) }) out += PlaybackService.Quality("${side(v)}p", v.content, side(v)) }
+        out.sortByDescending { it.height }
+        if (!i.hlsUrl.isNullOrBlank()) out += PlaybackService.Quality("Авто", i.hlsUrl)
+        if (out.isEmpty()) throw LinkResolver.NoVideo()
+        return out
     }
 
     /**
