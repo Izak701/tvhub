@@ -79,7 +79,7 @@ class SettingsActivity : Activity() {
         }.toTypedArray()
         val set = MicAccess.allowedSet(this)
         val checked = BooleanArray(pkgs.size) { i -> if (i == 0) MicAccess.allowAll(this) else pkgs[i] in set }
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(L.t("Кто может слышать телефон"))
             .setMultiChoiceItems(labels, checked) { _, i, c -> checked[i] = c }
             .setNegativeButton(L.t("Отмена"), null)
@@ -129,7 +129,7 @@ class SettingsActivity : Activity() {
         Ui.add(r, toggle(L.t("Курсор на управляемом Android"), "show_cursor", true, L.t("Показывать круглый курсор поверх экрана управляемого Android-устройства.")), 8f)
         Ui.section(r, L.t("ВНЕШНИЙ ВИД"))
         Ui.add(r, Ui.row(this, "Язык / Language / Тіл", L.label(), "") {
-            android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            android.app.AlertDialog.Builder(this, R.style.FamilyDialog)
                 .setTitle("Язык / Language / Тіл")
                 .setItems(L.labels().toTypedArray()) { _, i ->
                     L.set(this, L.CODES[i])

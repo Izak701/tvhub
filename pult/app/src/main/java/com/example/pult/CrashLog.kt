@@ -103,7 +103,7 @@ object CrashLog {
         if (onOffer?.invoke(a, freeze, text) == true) return
         val title = if (freeze) "Зависание: " + (text.lineSequence().firstOrNull { it.contains("at ") && !it.contains("android.") && !it.contains("java.") }?.trim()?.removePrefix("at ")?.take(80) ?: "экран не отвечал")
             else text.lineSequence().drop(3).firstOrNull { it.isNotBlank() }?.take(90) ?: "Падение"
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle(if (freeze) "Приложение зависало" else "Приложение закрылось с ошибкой")
             .setMessage("Отправьте её автору — так ошибку исправят быстрее.\n\n" + text.take(600))
             .sendButtons(a, title, text)
@@ -125,7 +125,7 @@ object CrashLog {
             val p = (20 * a.resources.displayMetrics.density).toInt()
             setPadding(p, p / 2, p, 0); addView(input)
         }
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle("Сообщить об ошибке")
             .setMessage("К описанию приложится: версия, устройство, память, последняя ошибка и журнал приложения за последние минуты. Личных данных там нет.")
             .setView(box)
@@ -164,7 +164,7 @@ object CrashLog {
 
     private fun send(a: Activity, title: String, text: String) {
         if (a.isFinishing || a.isDestroyed) return
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle("Отчёт готов")
             .setMessage(text.take(700) + if (text.length > 700) "\n…" else "")
             .sendButtons(a, title, text)
@@ -192,7 +192,7 @@ object CrashLog {
             a.runOnUiThread {
                 if (a.isFinishing || a.isDestroyed) return@runOnUiThread
                 if (e != null) { otherWays(a, title, text, "Не отправилось: ${e.message ?: "нет связи"}"); return@runOnUiThread }
-                runCatching { AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("Отправлено ✓")
+                runCatching { AlertDialog.Builder(a, R.style.FamilyDialog).setTitle("Отправлено ✓")
                     .setMessage("Отчёт лежит в вашем облаке GitHub (gist).").setPositiveButton("ОК", null).show() }
             }
         }.start()
@@ -200,7 +200,7 @@ object CrashLog {
 
     private fun otherWays(a: Activity, title: String, text: String, why: String?) {
         runCatching {
-            AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(why ?: "Как отправить")
+            AlertDialog.Builder(a, R.style.FamilyDialog).setTitle(why ?: "Как отправить")
                 .setItems(arrayOf("На GitHub (откроется браузер)", "Поделиться", "Скопировать")) { _, w ->
                     when (w) { 0 -> github(a, title, text); 1 -> share(a, title, text); else -> copy(a, text) }
                 }.setNegativeButton("Отмена", null).show()
@@ -222,7 +222,7 @@ object CrashLog {
     /** Раньше окно просто закрывалось — казалось, что приложение «вылетело». */
     private fun noApp(a: Activity, what: String) {
         runCatching {
-            AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("Отчёт не отправлен")
+            AlertDialog.Builder(a, R.style.FamilyDialog).setTitle("Отчёт не отправлен")
                 .setMessage("На этом устройстве нет $what. Текст отчёта скопирован.").setPositiveButton("ОК", null).show()
         }
     }

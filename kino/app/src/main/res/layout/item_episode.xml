@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:layout_marginTop="6dp" android:background="@drawable/bg_card"
+    android:layout_marginTop="6dp" android:background="@drawable/bg_card" android:stateListAnimator="@animator/family_press"
     android:clickable="true" android:focusable="true"
     android:gravity="center_vertical" android:orientation="horizontal"
     android:padding="10dp">

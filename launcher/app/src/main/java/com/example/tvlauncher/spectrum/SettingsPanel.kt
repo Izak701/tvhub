@@ -1,5 +1,6 @@
 package com.example.tvlauncher.spectrum
 
+import com.example.tvlauncher.R
 import com.example.tvlauncher.Theme
 import android.app.Activity
 import android.app.AlertDialog
@@ -77,7 +78,7 @@ class SettingsPanel(
         else info { "Настройте эффект как нравится и сохраните — он появится здесь." }
         box.addView(button("＋  Сохранить текущий вид как стиль") { saveStyleDialog() }, full())
         if (styles.isNotEmpty()) box.addView(button("Удалить стиль…") {
-            AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Удалить стиль")
+            AlertDialog.Builder(act, R.style.FamilyDialog).setTitle("Удалить стиль")
                 .setItems(styles.map { it.name }.toTypedArray()) { _, w -> cfg.deleteStyle(styles[w].name); build() }
                 .setNegativeButton("Отмена", null).show()
         }, full())
@@ -148,7 +149,7 @@ class SettingsPanel(
         toggle("Показывать FPS", { cfg.showFps }) { cfg.showFps = it }
 
         box.addView(button("Сбросить все настройки") {
-            AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Сбросить настройки?")
+            AlertDialog.Builder(act, R.style.FamilyDialog).setTitle("Сбросить настройки?")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Сбросить") { _, _ -> cfg.reset(); onAudioChange(); extra.applyOrientation(); build() }.show()
         }, full())
@@ -245,7 +246,7 @@ class SettingsPanel(
         }
         row.addView(value)
         row.setOnClickListener {
-            AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(label)
+            AlertDialog.Builder(act, R.style.FamilyDialog).setTitle(label)
                 .setSingleChoiceItems(options.toTypedArray(), get()) { dlg, w ->
                     set(w); cfg.save(); value.text = options[w]; dlg.dismiss()
                     if (restart) { onAudioChange(); build() }
@@ -276,7 +277,7 @@ class SettingsPanel(
             val all = MicAccess.allowAll(act)
             val set = MicAccess.allowedSet(act).toMutableSet()
             val checked = BooleanArray(pkgs.size) { i -> if (i == 0) all else pkgs[i] in set }
-            AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Кто может слышать телефон")
+            AlertDialog.Builder(act, R.style.FamilyDialog).setTitle("Кто может слышать телефон")
                 .setMultiChoiceItems(labels, checked) { _, i, c -> checked[i] = c }
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Готово") { _, _ ->
@@ -294,7 +295,7 @@ class SettingsPanel(
             setText("${Modes.NAMES[cfg.mode]} ${cfg.userStyles().size + 1}"); isSingleLine = true; selectAll()
         }
         val wrap = LinearLayout(act).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e, LinearLayout.LayoutParams(-1, -2)) }
-        AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Название стиля").setView(wrap)
+        AlertDialog.Builder(act, R.style.FamilyDialog).setTitle("Название стиля").setView(wrap)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить") { _, _ ->
                 val name = e.text.toString().trim().ifBlank { Modes.NAMES[cfg.mode] }
@@ -317,7 +318,7 @@ class SettingsPanel(
                 addView(TextView(act).apply { text = help; textSize = 13f })
                 addView(e)
             }
-            AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(label).setView(wrap)
+            AlertDialog.Builder(act, R.style.FamilyDialog).setTitle(label).setView(wrap)
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Готово") { _, _ -> set(e.text.toString().trim()); cfg.save() }.show()
         }

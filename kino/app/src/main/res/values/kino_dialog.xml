@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Все окна Kino (MaterialAlertDialogBuilder): тот же вид, что у FamilyDialog -->
+    <style name="Kino.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="alertDialogStyle">@style/Kino.Dialog.Panel</item>
+        <item name="colorSurface">#1B1D24</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="android:listViewStyle">@style/FamilyDialog.List</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/Kino.Dialog.Title</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/Kino.Dialog.Body</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Kino.Dialog.Button</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Kino.Dialog.Button</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Kino.Dialog.Button</item>
+        <item name="android:windowAnimationStyle">@style/FamilyDialog.Anim</item>
+    </style>
+    <style name="Kino.Dialog.Panel" parent="MaterialAlertDialog.Material3">
+        <item name="shapeAppearance">@style/Kino.Dialog.Shape</item>
+        <item name="listItemLayout">@layout/dlg_item</item>
+        <item name="singleChoiceItemLayout">@layout/dlg_single</item>
+        <item name="multiChoiceItemLayout">@layout/dlg_multi</item>
+    </style>
+    <style name="Kino.Dialog.Shape" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
+    </style>
+    <style name="Kino.Dialog.Title" parent="MaterialAlertDialog.Material3.Title.Text">
+        <item name="android:textSize">20sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="Kino.Dialog.Body" parent="MaterialAlertDialog.Material3.Body.Text">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">#C9C9D2</item>
+    </style>
+    <style name="Kino.Dialog.Button" parent="Widget.Material3.Button.TextButton.Dialog">
+        <item name="backgroundTint">@color/dlg_btn</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="strokeColor">@color/dlg_btn_stroke</item>
+        <item name="strokeWidth">2dp</item>
+        <item name="android:paddingLeft">18dp</item>
+        <item name="android:paddingRight">18dp</item>
+    </style>
+</resources>

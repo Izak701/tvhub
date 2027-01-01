@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Общее для всех приложений: править в common/res, потом tools/sync-common.sh -->
+<resources>
+    <!-- Окна и меню: тёмное стекло, крупные скругления, красная рамка выбранного (видно с пульта) -->
+    <style name="FamilyDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/family_dialog</item>
+        <item name="android:colorAccent">#FFFF1744</item>
+        <item name="android:windowTitleStyle">@style/FamilyDialog.Title</item>
+        <item name="android:textColorAlertDialogListItem">#FFFFFFFF</item>
+        <item name="android:listChoiceIndicatorSingle">@drawable/family_radio</item>
+        <item name="android:listChoiceIndicatorMultiple">@drawable/family_check</item>
+        <item name="android:listViewStyle">@style/FamilyDialog.List</item>
+        <item name="android:buttonBarButtonStyle">@style/FamilyDialog.Button</item>
+        <item name="android:windowAnimationStyle">@style/FamilyDialog.Anim</item>
+    </style>
+    <style name="FamilyDialog.Title" parent="">
+        <item name="android:maxLines">2</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textAppearance">@style/FamilyDialog.TitleText</item>
+    </style>
+    <style name="FamilyDialog.TitleText" parent="@android:style/TextAppearance.Material.Title">
+        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="FamilyDialog.List" parent="@android:style/Widget.Material.ListView">
+        <item name="android:listSelector">@drawable/family_select</item>
+        <item name="android:divider">@null</item>
+        <item name="android:dividerHeight">0dp</item>
+    </style>
+    <style name="FamilyDialog.Button" parent="@android:style/Widget.Material.Button.Borderless.Colored">
+        <item name="android:background">@drawable/family_btn</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingLeft">20dp</item>
+        <item name="android:paddingRight">20dp</item>
+    </style>
+    <style name="FamilyDialog.Anim" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/family_in</item>
+        <item name="android:windowExitAnimation">@anim/family_out</item>
+    </style>
+</resources>

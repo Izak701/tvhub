@@ -157,17 +157,15 @@ object UiDialogs {
         val card = LinearLayout(act)
         card.orientation = LinearLayout.VERTICAL
         card.setPadding(dp(act, 20f), dp(act, 18f), dp(act, 20f), dp(act, 14f))
-        val bg = GradientDrawable()
-        bg.shape = GradientDrawable.RECTANGLE
-        bg.cornerRadius = dp(act, 24f).toFloat()
-        bg.setColor(0xF2181A20.toInt())
-        bg.setStroke(dp(act, 1f), (ACCENT and 0x00FFFFFF) or 0x66000000)
+        val bg = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xF522252D.toInt(), 0xF5121419.toInt()))
+        bg.cornerRadius = dp(act, 28f).toFloat()
+        bg.setStroke(dp(act, 1f), 0x24FFFFFF)
         card.background = bg
 
         val t = TextView(act)
         t.text = title
         t.setTextColor(Color.WHITE)
-        t.textSize = 18f
+        t.textSize = 20f
         t.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         t.setPadding(dp(act, 8f), 0, dp(act, 8f), dp(act, 12f))
         card.addView(t)
@@ -180,7 +178,7 @@ object UiDialogs {
         sv.addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         card.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val width = minOf(dp(act, if (wide) 640f else 420f), (dm.widthPixels * (if (wide) 0.94f else 0.9f)).toInt())
+        val width = minOf(dp(act, if (wide) 720f else 440f), (dm.widthPixels * (if (wide) 0.94f else 0.9f)).toInt())
         d.setContentView(card, ViewGroup.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT))
         d.window?.let {
             it.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -209,10 +207,9 @@ object UiDialogs {
 
     private fun focusBg(act: Activity, radiusDp: Float, normal: Int): StateListDrawable {
         val r = dp(act, radiusDp).toFloat()
-        val f = GradientDrawable()
-        f.shape = GradientDrawable.RECTANGLE
+        val rgb = ACCENT and 0x00FFFFFF
+        val f = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(rgb or 0x66000000, rgb or 0x2E000000))
         f.cornerRadius = r
-        f.setColor(0x33FFFFFF)
         f.setStroke(dp(act, 2f), ACCENT)
         val n = GradientDrawable()
         n.shape = GradientDrawable.RECTANGLE
@@ -231,14 +228,34 @@ object UiDialogs {
         tv.textSize = 16f
         tv.gravity = Gravity.CENTER_VERTICAL
         tv.setPadding(dp(act, 16f), dp(act, 10f), dp(act, 16f), dp(act, 10f))
-        tv.minimumHeight = dp(act, 48f)
+        tv.minimumHeight = dp(act, 50f)
         tv.isFocusable = true
         tv.isClickable = true
-        tv.background = focusBg(act, 14f, 0x0DFFFFFF)
+        tv.background = focusBg(act, 16f, 0x0FFFFFFF)
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.bottomMargin = dp(act, 4f)
         tv.layoutParams = lp
         return tv
+    }
+
+    /** Кружок выбора или галочка в цвете акцента. */
+    private fun mark(act: Activity, on: Boolean, check: Boolean): Drawable {
+        val id = if (check) (if (on) R.drawable.family_check_on else R.drawable.family_check_off) else (if (on) R.drawable.family_radio_on else R.drawable.family_radio_off)
+        val d = act.resources.getDrawable(id, null).mutate()
+        // у галочки красим только фон: белая птичка на белом акценте не видна — там оставляем фирменный красный
+        if (on && !check) d.setTint(ACCENT)
+        return d
+    }
+
+    /** Цветной значок слева, если для большинства пунктов он нашёлся (иначе список остаётся чистым). */
+    private fun addIcons(act: Activity, labels: List<String>, views: List<TextView>) {
+        val tiles = labels.map { Look.tile(act, it, 32f) }
+        if (tiles.count { it != null } * 2 <= labels.size) return
+        views.forEachIndexed { i, tv ->
+            tv.setCompoundDrawablesRelativeWithIntrinsicBounds(tiles[i] ?: Look.tileOr(act, labels[i], 32f), null, null, null)
+            tv.compoundDrawablePadding = dp(act, 14f)
+            tv.setPadding(dp(act, 12f), dp(act, 9f), dp(act, 16f), dp(act, 9f))
+        }
     }
 
     private fun dot(act: Activity, filled: Boolean, size: Float): GradientDrawable {
@@ -346,6 +363,7 @@ object UiDialogs {
             }
             p.list.addView(tv)
         }
+        if (swatches == null && marked < 0) addIcons(act, labels, (0 until p.list.childCount).map { p.list.getChildAt(it) as TextView })
         p.dialog.show()
         p.list.post { p.list.getChildAt(if (marked >= 0) marked else 0)?.requestFocus() }
     }
@@ -365,7 +383,7 @@ object UiDialogs {
         left.orientation = LinearLayout.VERTICAL
         val right = LinearLayout(act)
         right.orientation = LinearLayout.VERTICAL
-        row.addView(left, LinearLayout.LayoutParams(dp(act, 150f), ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.addView(left, LinearLayout.LayoutParams(dp(act, if (act.resources.configuration.screenWidthDp >= 600) 180f else 130f), ViewGroup.LayoutParams.WRAP_CONTENT))
         val rlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         rlp.marginStart = dp(act, 12f)
         row.addView(right, rlp)
@@ -392,6 +410,9 @@ object UiDialogs {
                     sb.setSpan(ForegroundColorSpan(0x99FFFFFF.toInt()), st, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 tv.text = sb
+                tv.setCompoundDrawablesRelativeWithIntrinsicBounds(Look.tileOr(act, e.text), null, null, null)
+                tv.compoundDrawablePadding = dp(act, 14f)
+                tv.setPadding(dp(act, 12f), dp(act, 9f), dp(act, 16f), dp(act, 9f))
                 tv.setOnClickListener {
                     nav(act, p.dialog) { onPick(g, ei) }
                 }
@@ -417,6 +438,8 @@ object UiDialogs {
     /** Красивое меню: разделы-заголовки, вторая строка с текущим значением, красные «опасные» пункты. */
     fun menuEx(act: Activity, title: String, entries: List<MenuEntry>, onPick: (Int) -> Unit) {
         val p = base(act, title)
+        val plain = entries.filter { !it.header }
+        val icons = plain.count { Look.tile(act, it.text) != null } * 2 > plain.size
         var first: View? = null
         entries.forEachIndexed { i, e ->
             if (e.header) {
@@ -441,6 +464,11 @@ object UiDialogs {
                     sb.setSpan(ForegroundColorSpan(0x99FFFFFF.toInt()), st, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 tv.text = sb
+                if (e.icon == null && icons) {
+                    tv.setCompoundDrawablesRelativeWithIntrinsicBounds(Look.tileOr(act, e.text), null, null, null)
+                    tv.compoundDrawablePadding = dp(act, 14f)
+                    tv.setPadding(dp(act, 12f), dp(act, 10f), dp(act, 16f), dp(act, 10f))
+                }
                 if (e.icon != null) {
                     tv.setCompoundDrawablesRelativeWithIntrinsicBounds(EmojiIcon(e.icon, e.iconColor, dp(act, 36f)), null, null, null)
                     tv.compoundDrawablePadding = dp(act, 14f)
@@ -528,13 +556,14 @@ object UiDialogs {
         names.forEachIndexed { i, n ->
             val tv = item(act, n)
             tv.compoundDrawablePadding = dp(act, 12f)
-            tv.setCompoundDrawablesRelativeWithIntrinsicBounds(dot(act, i == marked, 20f), null, null, null)
+            if (marked >= 0) tv.setCompoundDrawablesRelativeWithIntrinsicBounds(mark(act, i == marked, false), null, null, null)
             tv.setOnClickListener {
                 nav(act, p.dialog) { onPick(i) }
             }
             p.list.addView(tv)
             views.add(tv)
         }
+        if (marked < 0) addIcons(act, names, views)
         if (names.size > 20) attachSearch(act, p, names, views)
         p.dialog.show()
         p.list.post { (if (marked >= 0) views.getOrNull(marked) else views.firstOrNull())?.requestFocus() }
@@ -547,6 +576,7 @@ object UiDialogs {
         names: List<String>,
         checked: BooleanArray,
         onToggle: (() -> Unit)? = null,
+        apps: List<AppInfo>? = null,
         onDone: () -> Unit
     ) {
         val p = base(act, title)
@@ -555,7 +585,12 @@ object UiDialogs {
             val tv = item(act, n)
             tv.compoundDrawablePadding = dp(act, 12f)
             fun refresh() {
-                tv.setCompoundDrawablesRelativeWithIntrinsicBounds(dot(act, checked[i], 20f), null, null, null)
+                val m = mark(act, checked[i], true)
+                if (apps == null) tv.setCompoundDrawablesRelativeWithIntrinsicBounds(m, null, null, null)
+                else {
+                    m.setBounds(0, 0, m.intrinsicWidth, m.intrinsicHeight)
+                    tv.setCompoundDrawablesRelative(tv.compoundDrawablesRelative[0] ?: AppsPanel.blank(act), null, m, null)
+                }
             }
             refresh()
             tv.setOnClickListener {
@@ -566,6 +601,7 @@ object UiDialogs {
             p.list.addView(tv)
             views.add(tv)
         }
+        apps?.let { AppsPanel.iconsFor(act, it, views) }
         if (names.size > 20) attachSearch(act, p, names, views)
         addButtons(act, p,
             L.t("Отмена") to { p.dialog.cancel() },

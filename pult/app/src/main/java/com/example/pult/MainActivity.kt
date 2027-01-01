@@ -68,7 +68,7 @@ class MainActivity : Activity() {
         val rep = Ui.card(this, L.t("Анализ этого устройства"), L.t("Считаю…"))
         Ui.add(root, rep, 14f)
         Ui.add(root, Ui.row(this, L.t("Выключить Пульт"), "→", L.t("Остановить приём и показ экрана, закрыть соединения и выйти. Можно и принудительно остановить через настройки Android.")) {
-            android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            android.app.AlertDialog.Builder(this, R.style.FamilyDialog)
                 .setTitle(L.t("Выключить Пульт"))
                 .setItems(arrayOf(
                     L.t("Остановить и выйти"),

@@ -761,7 +761,7 @@ class MainActivity : Activity() {
                 if (!Parental.hasPin(this)) { Toast.makeText(this, L.t("Сначала задайте PIN"), Toast.LENGTH_SHORT).show(); return@menuEx }
                 val cur = Parental.locked(this)
                 val checked = BooleanArray(fullApps.size) { fullApps[it].pkg in cur }
-                UiDialogs.multi(this, L.t("Открывать только по PIN"), fullApps.map { it.label }, checked) {
+                UiDialogs.multi(this, L.t("Открывать только по PIN"), fullApps.map { it.label }, checked, apps = fullApps) {
                     Parental.setLocked(this, fullApps.filterIndexed { k, _ -> checked[k] }.map { it.pkg }.toSet())
                 }
             }
@@ -1063,7 +1063,7 @@ class MainActivity : Activity() {
     private fun showAppPicker(data: RowData) {
         val names = allApps.map { it.label }
         val checked = BooleanArray(allApps.size) { data.pkgs.contains(allApps[it].pkg) }
-        UiDialogs.multi(this, L.f("Приложения: {}", data.name), names, checked) {
+        UiDialogs.multi(this, L.f("Приложения: {}", data.name), names, checked, apps = allApps) {
             val installed = allApps.map { it.pkg }.toSet()
             val selected = allApps.filterIndexed { i, _ -> checked[i] }.map { it.pkg }
             data.pkgs.removeAll { it in installed && it !in selected }
@@ -2259,7 +2259,7 @@ class MainActivity : Activity() {
             allApps = fullApps.filter { it.pkg !in nh }
             fillRows()
         }
-        UiDialogs.multi(this, L.t("Скрытые приложения (отмечены — скрыты)"), names, checked, { apply() }) {
+        UiDialogs.multi(this, L.t("Скрытые приложения (отмечены — скрыты)"), names, checked, { apply() }, apps = fullApps) {
             apply()
             refocusIfLost()
         }
