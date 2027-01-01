@@ -414,8 +414,11 @@ class PlaybackService : Service() {
         // YouTube: файл целиком отдаётся медленно — берём кусками через посредника (полная скорость)
         fun ytChunk(u: String) = u.contains("googlevideo.com/videoplayback") && !noChunk && prefs().getBoolean("yt_chunks", true)
         val url = if (viaProxy) StreamProxy.wrap(raw, ref) else if (ytChunk(raw)) StreamProxy.wrapYoutube(raw) else raw
+        cloudFile = false
+        val file = if (asFile == raw || com.kino.app.data.HomeCloud.asFile(raw)) com.kino.app.data.HomeCloud.file(this, raw) else null
         val media = runCatching {
             when {
+                file != null -> { pfd = file; cloudFile = true; Media(libVlc, file.fileDescriptor) }
                 url.startsWith("content://") -> {
                     pfd = contentResolver.openFileDescriptor(Uri.parse(url), "r")
                     Media(libVlc, pfd!!.fileDescriptor)
@@ -432,6 +435,7 @@ class PlaybackService : Service() {
         // данные опоздали больше предела (у VLC 5 с) — он сбрасывает часы, и видео прыгает назад. С пределом больше — просто догружает.
         // network-caching на HLS не действует: запас там у VLC всегда 1 с
         if (url.startsWith("http")) media.addOption(":clock-jitter=20000")
+        if (file != null) media.addOption(":file-caching=3000")
         StreamProxy.trouble = 0; bufPct = 0f; rebufAt = 0L; lastPos = startMs.coerceAtLeast(0)
         media.addOption(":adaptive-logic=highest")   // держать качество, не снижать при слабой сети
         media.addOption(":adaptive-maxheight=${q?.maxHeight?.takeIf { h -> h > 0 } ?: deviceMaxHeight()}")
@@ -1113,12 +1117,20 @@ class PlaybackService : Service() {
             handler.postDelayed(this, 2000)
             val t = vlcTime()
             val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+            // фильм из облака играет, а длины нет («LIVE») — открываем его как файл, тогда есть и длина, и перемотка
+            current()?.uri?.let { u ->
+                if (ext == null && playing && durationMs <= 0 && t > 1000 && asFile != u && Build.VERSION.SDK_INT >= 26 && com.kino.app.data.HomeCloud.mine(u)) {
+                    asFile = u
+                    playCurrent(if (pendingStart > 0) pendingStart else t, keepQuality = true)
+                    return
+                }
+            }
             if (!playing || t != lastTime) { lastTime = t; stallSince = 0L; stallTold = false; if (t > 5000) stallStep = 0; return }
             val now = System.currentTimeMillis()
             if (stallSince == 0L) { stallSince = now; return }
             if (now - stallSince < 15_000) return
             // данные ещё идут из сети — дело не в декодере: ждём до 45 с, потом открываем ту же ссылку заново
-            if (netWaiting() && current()?.uri?.let { u -> YouTube.isYoutube(u) } != true) {
+            if ((netWaiting() || cloudFile) && current()?.uri?.let { u -> YouTube.isYoutube(u) } != true) {
                 if (!stallTold) {
                     stallTold = true
                     prefs().edit().putLong("net_slow_at", now).apply()
@@ -1378,6 +1390,7 @@ class PlaybackService : Service() {
             pr.watched = Repo.seen(pos, durationMs) || (creditsAt > 0 && pos >= creditsAt)
         }
         Repo.saveProgress()
+        com.kino.app.data.HomeCloud.seen(it.uri, pos, durationMs)
     }
 
     private fun markWatched(i: Int) {
@@ -1534,7 +1547,12 @@ class PlaybackService : Service() {
         } else runCatching { NotificationManagerCompat.from(this).notify(NOTIF_ID, n) }
     }
 
-    private fun closePfd() { runCatching { pfd?.close() }; pfd = null }
+    /** Этот фильм облака по ссылке не отдаёт длину — открываем как файл. */
+    private var asFile: String? = null
+    /** Сейчас играет файл, который облако ещё докачивает из сети. */
+    private var cloudFile = false
+
+    private fun closePfd() { if (cloudFile) com.kino.app.data.HomeCloud.cut(); runCatching { pfd?.close() }; pfd = null }
 
     companion object {
         /** Остановка плеера в фоне, по порядку (stop → release). */
