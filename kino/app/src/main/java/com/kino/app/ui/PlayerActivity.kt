@@ -1088,7 +1088,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val marking = markFrom >= 0
         val show = !locked && (marking || seg != null && (left > 0 || menu))
         if (seg != null && left > 0) handler.postDelayed(chipTick, left + 20)
-        if (marking) { val text = "⏹  Конец отрезка (с ${fmt(markFrom)})"; if (chip.text.toString() != text) chip.text = text }
+        if (marking) { val text = "■  Конец отрезка (с ${fmt(markFrom)})"; if (chip.text.toString() != text) chip.text = text }
         else if (seg != null) {
             val text = "⏭  Пропустить: " + (if (seg.sure) "" else "похоже, ") + com.kino.app.player.Segments.name(seg.cat).lowercase() + if (isTv(this) && !menu) "  (ОК)" else ""
             if (chip.text.toString() != text) chip.text = text
@@ -1275,6 +1275,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun markPart() {
         val t = svc?.vlcTime() ?: return
+        if (duration <= 0 || t <= 0 || svc?.vlcIsBusy == true) { info("Видео ещё загружается"); return }
         if (soundReq() == null) { info("Для этого видео отметки не работают"); return }
         val from = markFrom
         if (from < 0) { markFrom = t; info("Начало отрезка: ${fmt(t)}.\nКогда он закончится, нажмите «Конец отрезка»"); drawChip(); return }
@@ -1289,6 +1290,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             com.kino.app.player.IntroFinder.mark(this, r, a, b, cat) { ok ->
                 if (isDestroyed) return@mark
                 info(if (ok) "Готово. Узнаю этот звук и в других сериях" else "Отметил в этом видео. Звук получить не удалось, в других сериях не узнаю")
+                android.util.Log.i("KinoChip", "отметка сохранена")
                 if (svc?.current()?.uri == uri) soundFor = ""   // перечитать найденное вместе с новой отметкой
             }
         }

@@ -69,11 +69,11 @@ P
 ); [ -n "$b" ] && adb shell input tap $b && return 0; return 1; }
 adb shell am force-stop $PKG; adb logcat -c
 ad() { adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd$1.mp4' --esal names '$2 · 1 сезон Серия $1' --ei index 0 --el startAt $3" >/dev/null; }
-ad 7 "Первый сериал" 207000; sleep 9; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
+ad 7 "Первый сериал" 206000; for i in $(seq 1 30); do sleep 1; p=$(pos); [ "${p:-0}" -ge 206000 ] && break; done; sleep 1; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
 tapx 'id/moreBtn' || { adb shell input tap 700 500; sleep 1; tapx 'id/moreBtn'; }; sleep 2
 for k in 1 2 3 4 5 6; do tapx 'Отметить отрезок' && break; adb shell input swipe 1900 900 1900 400 400; sleep 1; done; sleep 2; shot 99_mark1
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
-tapx 'Конец отрезка' || { adb shell input tap 700 500; sleep 1; tapx 'Конец отрезка'; }; sleep 2; shot 99_mark2; tapx 'text="Реклама"'
+b=$(adb logcat -d -s KinoChip:V | grep центр= | tail -1 | sed 's/.*центр=//; s/,/ /'); echo "кнопка «Конец отрезка»: $b"; adb shell input tap $b; sleep 2; shot 99_mark2; tapx 'text="Реклама"'; sleep 1; shot 99_mark3
 for i in $(seq 1 40); do sleep 3; adb logcat -d -s KinoSound:V | grep -q 'отметка ad' && break; done; m=$(adb logcat -d -s KinoSound:V | grep 'отметка ad' | tail -1 | sed 's/.*KinoSound: //'); echo "$m" | tee -a $R
 ok $(echo "$m" | grep -qE 'отметка ad [0-9]+–[0-9]+: [0-9]+' && echo 1 || echo 0) "реклама отмечена, отпечаток звука есть"
 adb shell am force-stop $PKG; adb logcat -c; ad 8 "Второй сериал" 100000
