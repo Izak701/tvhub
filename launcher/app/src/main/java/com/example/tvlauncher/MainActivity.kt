@@ -1338,9 +1338,10 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Все приложения списком со строкой поиска. */
+    /** Все приложения сеткой с иконками и поиском; удержание ОК — меню приложения. */
     private fun showAllApps() {
-        UiDialogs.pick(this, L.t("Приложения"), allApps.map { it.label }, -1) { i -> launch(allApps[i]) }
+        UiDialogs.screen { showAllApps() }
+        AppsPanel.show(this, allApps, { launch(it) }, { showTileMenu(TYPE_ALL, null, it, -1) })
     }
 
     /** Верхняя строка в акцентном цвете. */

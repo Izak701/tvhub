@@ -103,7 +103,7 @@ object UiDialogs {
     }
 
     /** Нажали пункт/кнопку в окне d. */
-    private fun nav(act: Activity, d: Dialog, action: () -> Unit) {
+    internal fun nav(act: Activity, d: Dialog, action: () -> Unit) {
         val b = builders[d]
         val before = shown
         try { d.dismiss() } catch (e: Throwable) {}
@@ -145,9 +145,9 @@ object UiDialogs {
 
     private fun dp(c: Context, v: Float): Int = (v * c.resources.displayMetrics.density + 0.5f).toInt()
 
-    private class Parts(val dialog: Dialog, val card: LinearLayout, val list: LinearLayout)
+    internal class Parts(val dialog: Dialog, val card: LinearLayout, val list: LinearLayout)
 
-    private fun base(act: Activity, title: String, wide: Boolean = false): Parts {
+    internal fun base(act: Activity, title: String, wide: Boolean = false): Parts {
         if (inPick == 0 && !reopening) stack.clear()  // открыли настройки заново с главного экрана
         dismissCurrent()
         val dm = act.resources.displayMetrics
