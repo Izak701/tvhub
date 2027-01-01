@@ -9,7 +9,7 @@ def g(p,lo,hi,mn=.3,bias=.7):   # как SoundBrain.guess
         c+=v
         if c>best:best=c;a=st;b=i+1
     return (a,b) if lo<=b-a<=hi and p[a:b].mean()>=mn else None
-def many(p,hi,mean,gap=4):   # как SoundBrain.guessAds
+def many(p,hi,mean,gap=6):   # как SoundBrain.guessAds
     o=[];i=0;n=len(p)
     while i<n:
         if p[i]<hi: i+=1; continue
@@ -39,7 +39,7 @@ for w in sys.argv[2:]:
         else: add('ложная '+k,h)
     print(w,' | '.join(f'{k} {sum(v)}/{len(v)}' for k,v in sorted(R.items())))
     hours=sum(q for _,q in F)/3600; A=sum(len(t['ads']) for t in T)
-    for hi,mean in((.5,.6),(.5,.7),(.5,.8),(.5,.9)):
+    for hi,mean in((.3,.5),(.5,.7)):
         ok=fine=bad=0
         for t,o in zip(T,P):
             H=many(o[4],hi,mean); ok+=sum(any(iou(a,h)>.5 for h in H) for a in t['ads']); fine+=sum(any(abs(a[0]-h[0])<=2 and abs(a[1]-h[1])<=2 for h in H) for a in t['ads']); bad+=sum(all(iou(a,h)<=.2 for a in t['ads']) for h in H)

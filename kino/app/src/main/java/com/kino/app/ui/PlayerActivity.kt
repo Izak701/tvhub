@@ -1058,7 +1058,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             if (introChecked != key) { introChecked = key; autoTries = 0 }
             // сразу после старта VLC иногда теряет перемотку: место не сменилось — повторяем (но не когда сами вернулись в заставку)
             if (autoTries == 0 || (autoTries in 1..3 && now - autoAt > 2500 && svc?.isPlayingNow() == true)) {
-                autoTries++; autoAt = now; svc?.seekTo(seg.end); info(com.kino.app.player.Segments.skipped(seg.cat))
+                autoTries++; autoAt = now; svc?.seekTo(seg.end); android.util.Log.i("KinoChip", "пропущено само: ${seg.cat} с ${t / 1000} на ${seg.end / 1000}"); info(com.kino.app.player.Segments.skipped(seg.cat))
             }
             chipSeg = null; drawChip(); return
         }

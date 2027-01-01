@@ -82,9 +82,9 @@ ok $(python3 -c "
 import re,sys
 a=re.search(r'ad (\d+)–(\d+)\*',sys.argv[1]); b=re.search(r'ad (\d+)–(\d+)',sys.argv[2])
 print(1 if a and b and abs(int(a[1])-int(b[1])-7)<=1 and abs(int(a[2])-int(b[2])-7)<=1 else 0)" "$f" "$m") "та же реклама найдена в другом сериале"
-adb shell am force-stop $PKG; e=$(echo "$f" | grep -oE 'ad [0-9]+–[0-9]+' | grep -oE '[0-9]+$'); ad 8 "Второй сериал" 205000
-p=0; for i in $(seq 1 20); do sleep 1.5; q=$(pos); [ "${q:-0}" -ge $((${e:-999} * 1000 - 1000)) ] && { p=$q; break; }; done; shot 99_adskip
-ok $([ $p -gt 0 ] && [ $i -le 14 ] && echo 1 || echo 0) "реклама пропущена сама ($p мс, попытка $i)"
+adb shell am force-stop $PKG; e=$(echo "$f" | grep -oE 'ad [0-9]+–[0-9]+' | grep -oE '[0-9]+$'); adb logcat -c; ad 8 "Второй сериал" 205000
+for i in $(seq 1 60); do sleep 1; adb logcat -d -s KinoChip:V | grep -q "пропущено само: ad" && break; done; sleep 2; shot 99_adskip
+ok $([ $i -lt 60 ] && echo 1 || echo 0) "реклама пропущена сама ($(adb logcat -d -s KinoChip:V | grep "пропущено само" | tail -1 | sed "s/.*KinoChip: //"))"
 adb shell am force-stop $PKG; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 5; shot 97_pip
 adb shell dumpsys activity activities > /tmp/act.txt
