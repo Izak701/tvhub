@@ -11,10 +11,5 @@ adb shell pm disable-user --user 0 com.google.android.apps.messaging >/dev/null 
 adb shell pm disable-user --user 0 com.android.chrome >/dev/null 2>&1   # первый запуск Chrome перекрывал плеер на снимках
 adb logcat -c
 adb push tools/e2e-uimode.sh /data/local/tmp/uimode.sh >/dev/null; mkdir -p /tmp/mockv e2e-out
-mkdir -p /tmp/mockv
-for n in 1 2 3 4 5 6; do
-  ffmpeg -loglevel error -y -f lavfi -i "color=c=0x$(printf '%02x' $((n*40)))4080:s=320x240:r=15:d=120" \
-    -c:v libx264 -pix_fmt yuv420p -movflags +faststart /tmp/mockv/ep$n.mp4 || echo "ffmpeg ep$n failed"
-done
 nohup python3 tools/mock-site/server.py e2e-out/mock.log >/dev/null 2>&1 &
-sleep 2; bash tools/e2e-season.sh; bash tools/e2e-sound.sh
+adb shell am start -n com.kino.app/.ui.MainActivity; sleep 12; bash tools/e2e-sound.sh

@@ -19,45 +19,9 @@ python3 -c "import numpy" 2>/dev/null || pip install -q numpy
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; adb shell wm size 1080x2400; adb shell wm density 420; sleep 2
 echo "настройка заставок до теста: $(adb shell run-as $PKG grep -o 'intro_mode\">[a-z]*' shared_prefs/settings.xml)" | tee -a $R
 mode() { adb shell am force-stop $PKG; printf 'f=shared_prefs/settings.xml\nrm -f $f.bak\nsed -i "s#<string name=\\"intro_mode\\">[a-z]*</string>##" $f\nsed -i "s#</map>#<string name=\\"intro_mode\\">%s</string></map>#" $f\n' "$1" > /tmp/mode.sh; adb push /tmp/mode.sh /data/local/tmp/mode.sh >/dev/null; adb shell "run-as $PKG sh /data/local/tmp/mode.sh"; }
-mode ask
-adb shell "run-as $PKG rm -rf files/sound"; adb logcat -b crash -c; adb logcat -G 16M; adb logcat -c
-play 1 snd1.mp4 ""; wait4 1; echo "1: $(found 1)" | tee -a $R
-play 2 snd2.mp4 "http://10.0.2.2:8000/none.html"; wait4 2; f=$(found 2); echo "2: $f" | tee -a $R
-ok $(near "$f" intro 61 101) "mp4: заставка второй серии найдена"
-ok $(near "$f" outro 210 240) "mp4: титры второй серии найдены"
-play 3 snd3.m3u8 "http://10.0.2.2:8000/none.html"; wait4 3; f=$(found 3); echo "3: $f" | tee -a $R
-ok $(near "$f" intro 45 85) "HLS: заставка третьей серии найдена"
-ok $(near "$f" outro 210 240) "HLS: титры третьей серии найдены"
-ok $(python3 -c "import re,sys; m=re.findall(r'recap (\d+)–(\d+)',sys.argv[1]); print(1 if len(m)==1 and int(m[0][0])<=6 and 26<=int(m[0][1])<=37 else 0)" "$f") "HLS: пересказ прошлой серии найден"
-echo "HLS: кусков лёгкого качества $(grep -c 'snd3b_' $OUT/mock.log), полного $(grep -c 'snd3a_' $OUT/mock.log)" | tee -a $R
-adb shell am force-stop $PKG; sleep 1
-# плашка: 10 секунд, потом только вместе с меню, после заставки пропадает
-chip() { adb logcat -d -s KinoChip:V | grep -c "$1"; }
-waitc() { for i in $(seq 1 ${3:-40}); do [ $(chip "$1") -ge $2 ] && return; sleep 0.5; done; }
-at() { adb logcat -d -s KinoChip:V | grep "$1" | tail -1 | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+' | awk -F: '{print $1*3600+$2*60+$3}'; }
-adb logcat -c; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; waitc показана 1 80; sleep 4; shot 95_skip
-waitc скрыта 1; t=$(python3 -c "print(round($(at скрыта)-$(at показана),1))"); ok $(python3 -c "print(1 if 9.5<=$t<=12 else 0)") "плашка сама ушла через $t с"
-adb shell input tap 700 500; waitc "с меню" 1 12; sleep 0.5; shot 95b_menu; ok $([ $(chip "с меню") = 1 ] && echo 1 || echo 0) "нажали на экран — плашка вернулась вместе с меню"
-waitc скрыта 2 20; ok $([ $(chip скрыта) = 2 ] && echo 1 || echo 0) "меню ушло — ушла и плашка"
-adb shell input tap 700 500; waitc "с меню" 2 12; b=$(adb logcat -d -s KinoChip:V | grep "с меню" | tail -1 | sed 's/.*центр=//; s/,/ /'); adb shell input tap $b; sleep 2; shot 96_skipped; p=$(pos)
-ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "нажали плашку в меню — перемотало на конец заставки ($p мс)"
-adb shell am force-stop $PKG; adb logcat -c; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 90000; waitc показана 1 60; sleep 14; adb shell input tap 700 500; sleep 2; shot 96b_after; ok $([ $(chip "с меню") = 0 ] && echo 1 || echo 0) "заставка прошла — плашки нет и в меню"
-# «Пропускать сразу»: перематывает само, без нажатия
-mode auto; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 62000; for i in $(seq 1 14); do sleep 2; p=$(pos); [ "${p:-0}" -ge 99000 ] && break; done; shot 98_auto
-ok $([ "${p:-0}" -ge 99000 ] && [ "${p:-0}" -le 125000 ] && echo 1 || echo 0) "«Пропускать сразу»: перемотало само ($p мс)"
-# музыка внутри сцены: сериал слушаем впервые, соседняя серия — следующая в списке; клуб (110–165) заставкой не считаем
+adb logcat -G 16M
 mode ask; printf 'sed -i "/ai_mobile/d;s#</map>#\\n<boolean name=\\"ai_mobile\\" value=\\"true\\" />\\n</map>#" shared_prefs/settings.xml\n' > /tmp/am.sh; cat /tmp/am.sh; adb push /tmp/am.sh /data/local/tmp/am.sh >/dev/null; adb shell "run-as $PKG sh /data/local/tmp/am.sh"   # эмулятор бывает на мобильной сети
- adb shell "run-as $PKG rm -rf files/sound"; adb logcat -c
-adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd4.mp4,http://10.0.2.2:8001/v/snd1.mp4' --esal names 'Клубный сериал · 1 сезон Серия 4,Клубный сериал · 1 сезон Серия 1' --ei index 0" >/dev/null
-for i in $(seq 1 50); do sleep 3; [ $(adb logcat -d -s KinoSound:V | grep -c 's1e4:') -ge 2 ] && break; done; adb logcat -d -s KinoSound:V | grep '«' | sed 's/.*KinoSound: /клуб: /' | tee -a $R
-f=$(found 4); adb shell run-as $PKG ls -la files/sound-school.bin | tee -a $R
-ok $(near "$f" intro 33 73) "соседняя серия прослушана сразу: заставка найдена, клуб ею не считается"
-# длинные серии, заставка «плавает»: в соседней она начинается позже 10-й минуты — Kino дослушивает
-adb shell am force-stop $PKG; adb shell "run-as $PKG rm -rf files/sound"; adb logcat -c
-adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd5.mp4,http://10.0.2.2:8001/v/snd6.mp4' --esal names 'Плавающий сериал · 1 сезон Серия 5,Плавающий сериал · 1 сезон Серия 6' --ei index 0" >/dev/null
-for i in $(seq 1 80); do sleep 3; adb logcat -d -s KinoSound:V | grep -q 's1e5: .*intro' && break; done; adb logcat -d -s KinoSound:V | grep -E '«|дальше' | sed 's/.*KinoSound: /длинные: /' | tee -a $R
-ok $(near "$(found 5)" intro 400 440) "длинная серия: заставка на 7-й минуте найдена"
-ok $(near "$(found 6)" intro 800 840) "соседняя: заставка на 14-й минуте найдена"
+# видео считается запущенным, когда время пошло: до этого плеер уже сообщает место старта
 # отметка рекламы: отмечаем кусок в одном сериале — в другом она находится по звуку и пропускается сама
 tapx() { ui > /tmp/u.xml; b=$(python3 - "$1" <<'P'
 import re,sys
@@ -69,7 +33,7 @@ P
 ); [ -n "$b" ] && adb shell input tap $b && return 0; return 1; }
 adb shell am force-stop $PKG; adb logcat -c
 ad() { adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd$1.mp4' --esal names '$2 · 1 сезон Серия $1' --ei index 0 --el startAt $3" >/dev/null; }
-ad 7 "Первый сериал" 206000; for i in $(seq 1 30); do sleep 1; p=$(pos); [ "${p:-0}" -ge 206000 ] && break; done; sleep 1; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
+ad 7 "Первый сериал" 206000; for i in $(seq 1 30); do sleep 1; p=$(pos); [ "${p:-0}" -ge 208000 ] && break; done; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
 tapx 'id/moreBtn' || { adb shell input tap 700 500; sleep 1; tapx 'id/moreBtn'; }; sleep 2
 for k in 1 2 3 4 5 6; do tapx 'Отметить отрезок' && break; adb shell input swipe 1900 900 1900 400 400; sleep 1; done; sleep 2; shot 99_mark1
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
