@@ -1378,6 +1378,7 @@ class PlaybackService : Service() {
             pr.watched = Repo.seen(pos, durationMs) || (creditsAt > 0 && pos >= creditsAt)
         }
         Repo.saveProgress()
+        com.kino.app.data.HomeCloud.seen(it.uri, pos, durationMs)
     }
 
     private fun markWatched(i: Int) {
