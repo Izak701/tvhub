@@ -161,7 +161,8 @@ class DownloadService : Service() {
             toast("На домашнем сервере: ${j.file}")
         } catch (e: Exception) {
             if (j.cloud != Downloads.Cl.SEND) return   // отправку отменили
-            android.util.Log.e("KinoDL", "cloud failed", e)
+            // понятные отказы («обновите облако», «нет места») — не сбой приложения: в отчёт об ошибках не попадают
+            if (e is com.kino.app.data.CloudStore.Fail) android.util.Log.w("KinoDL", "cloud: ${e.message}") else android.util.Log.e("KinoDL", "cloud failed", e)
             j.cloudErr = if (e is com.kino.app.data.CloudStore.Fail) e.message.orEmpty() else if (e is java.io.FileNotFoundException) "файла больше нет на устройстве" else "«Домашнее облако» не ответило"
             j.cloudLater = (e as? com.kino.app.data.CloudStore.Fail)?.later ?: (e !is java.io.FileNotFoundException)
             j.cloud = Downloads.Cl.ERROR
