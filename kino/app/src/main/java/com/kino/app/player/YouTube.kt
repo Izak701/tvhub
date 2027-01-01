@@ -39,14 +39,21 @@ object YouTube {
         val key = url.trim()
         fun known() = synchronized(cache) { cache[key]?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000L }?.info }
         known()?.let { return it }
+        // YouTube этот ролик только что не отдал — сразу к запасному плееру, а не разбирать впустую ещё раз
+        refused[key]?.takeIf { System.currentTimeMillis() - it.at < 3 * 60_000L && it.signed == YtAccount.signedIn() }?.let { throw it.e }
         // тот же ролик уже разбирают (плеер и подписи просят его одновременно) — ждём, а не разбираем второй раз
-        return synchronized(busy.getOrPut(key) { Any() }) { try { known() ?: load(key) } finally { busy.remove(key) } }
+        return synchronized(busy.getOrPut(key) { Any() }) { try { known() ?: load(key) } catch (e: Exception) {
+            if (e.javaClass.simpleName.contains("ContentNotAvailable")) { if (refused.size > 200) refused.clear(); refused[key] = No(System.currentTimeMillis(), YtAccount.signedIn(), e) }
+            throw e
+        } finally { busy.remove(key) } }
     }
 
+    private class No(val at: Long, val signed: Boolean, val e: Exception)
+    private val refused = java.util.concurrent.ConcurrentHashMap<String, No>()
     private val busy = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     /** Ссылки ролика не пошли — в следующий раз взять свежие. */
-    fun forget(url: String) { synchronized(cache) { cache.remove(url.trim()) } }
+    fun forget(url: String) { refused.remove(url.trim()); synchronized(cache) { cache.remove(url.trim()) } }
 
     private fun load(key: String): StreamInfo {
         init()
@@ -61,7 +68,7 @@ object YouTube {
             // причину — в окно отказа: если и встроенный плеер YouTube не включит ролик, там предложат войти
             if (bot) videoId(key)?.let { refusals[it] = "LOGIN_REQUIRED: YouTube просит подтвердить, что вы не робот" }
             if (!(bot || na) || !YtAccount.signedIn()) throw e
-            android.util.Log.w("KinoYT", "$n — retry with account cookies")
+            android.util.Log.i("KinoYT", "$n — retry with account cookies")
             withAccount.set(true)
             try { StreamInfo.getInfo(NewPipe.getServiceByUrl(key), key) } finally { withAccount.set(false) }
         }
@@ -72,6 +79,7 @@ object YouTube {
 
     /** «Обновить»: забыть сохранённое (сведения о роликах, похожие). */
     fun forgetCaches() {
+        refused.clear()
         synchronized(cache) { cache.clear() }
         synchronized(relCache) { relCache.clear() }
     }

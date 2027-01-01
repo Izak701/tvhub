@@ -95,6 +95,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             // телефон, играет YouTube/ВК (уведомление, «Продолжить на…», передача с другого устройства…) — только экран просмотра
             if (intent?.getBooleanExtra(EXTRA_PIP, false) != true && toWatch(intent?.getBooleanExtra(EXTRA_HANDOFF, false) == true)) return
             MiniPlayer.active = false
+            s.adoptHls()
             s.dropPicture() // картинка могла быть в мини-плеере
             // Ambilight: кадр нужен для снятия цветов — тогда вывод через TextureView
             s.mp.attachViews(videoLayout, null, true, com.kino.app.player.Ambilight.enabled(this@PlayerActivity))
