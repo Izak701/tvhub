@@ -58,6 +58,7 @@ adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001
 for i in $(seq 1 80); do sleep 3; adb logcat -d -s KinoSound:V | grep -q 's1e5: .*intro' && break; done; adb logcat -d -s KinoSound:V | grep -E '«|дальше' | sed 's/.*KinoSound: /длинные: /' | tee -a $R
 ok $(near "$(found 5)" intro 400 440) "длинная серия: заставка на 7-й минуте найдена"
 ok $(near "$(found 6)" intro 800 840) "соседняя: заставка на 14-й минуте найдена"
+# видео считается запущенным, когда время пошло: до этого плеер уже сообщает место старта
 # отметка рекламы: отмечаем кусок в одном сериале — в другом она находится по звуку и пропускается сама
 tapx() { ui > /tmp/u.xml; b=$(python3 - "$1" <<'P'
 import re,sys
@@ -69,7 +70,7 @@ P
 ); [ -n "$b" ] && adb shell input tap $b && return 0; return 1; }
 adb shell am force-stop $PKG; adb logcat -c
 ad() { adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd$1.mp4' --esal names '$2 · 1 сезон Серия $1' --ei index 0 --el startAt $3" >/dev/null; }
-ad 7 "Первый сериал" 206000; for i in $(seq 1 30); do sleep 1; p=$(pos); [ "${p:-0}" -ge 206000 ] && break; done; sleep 1; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
+ad 7 "Первый сериал" 206000; for i in $(seq 1 30); do sleep 1; p=$(pos); [ "${p:-0}" -ge 208000 ] && break; done; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
 tapx 'id/moreBtn' || { adb shell input tap 700 500; sleep 1; tapx 'id/moreBtn'; }; sleep 2
 for k in 1 2 3 4 5 6; do tapx 'Отметить отрезок' && break; adb shell input swipe 1900 900 1900 400 400; sleep 1; done; sleep 2; shot 99_mark1
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
