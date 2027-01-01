@@ -368,19 +368,19 @@ object SoundBrain {
         return out.map { val s = max(0L, a.fromMs + it.lag * HOP_MS); Span(s, s + lenMs, true) }.sortedBy { it.start }
     }
 
-    /** Рекламные вставки по мнению сети: их может быть несколько. Провал до 4 с внутри — та же вставка. */
+    /** Рекламные вставки по мнению сети: их может быть несколько. Провал до 6 с внутри — та же вставка. */
     fun guessAds(p: SoundPrint): List<Span> {
         val out = ArrayList<Span>(); val n = p.ad.size; var i = 0
         while (i < n) {
-            if (p.ad[i] < 50) { i++; continue }
+            if (p.ad[i] < 30) { i++; continue }
             var b = i + 1; var j = i + 1
-            while (j < n && j - b < 4) { if (p.ad[j] >= 50) b = j + 1; j++ }
+            while (j < n && j - b < 6) { if (p.ad[j] >= 30) b = j + 1; j++ }
             if (b - i in 6..200 && (i until b).sumOf { p.ad[it].toInt() } / (b - i) >= ADS) out += Span(p.fromMs + i * 1000L, p.fromMs + b * 1000L, false)
             i = j
         }
         return out
     }
-    private const val ADS = 70
+    private const val ADS = 50
 
     // ---------------- догадка по одной серии ----------------
 

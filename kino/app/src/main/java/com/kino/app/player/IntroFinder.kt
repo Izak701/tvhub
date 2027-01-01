@@ -338,7 +338,7 @@ object IntroFinder {
     /** Реклама, в которой сеть уверена, — в местную память: услышим её в другом сериале — догадка подтвердится. Узнанное по отметкам — урок сети. */
     private fun keep(c: Context, dir: File, me: String, f: File, p: SoundPrint) {
         val known = adverts(c, dir.name, me, listOf(p), wrong(dir, me)).filter { it.cat == Segments.AD }
-        for (g in known) if (!g.sure && g.end - g.start in 8_000..120_000) SoundBrain.cut(p, g.start, g.end)?.let { fp ->
+        for (g in known) if (!g.sure && g.end - g.start in 8_000..120_000 && SoundBrain.mean(p, p.ad, SoundBrain.Span(g.start, g.end, false)) >= 80) SoundBrain.cut(p, g.start, g.end)?.let { fp ->
             Marks.put(c, Marks.M("${dir.name}$me${g.start / 5000}", Segments.AD, dir.name, me, g.start, g.end, System.currentTimeMillis(), fp, auto = true)) }
         if (known.any { it.mark.isNotEmpty() }) runCatching { adLesson(c, dir, f, p, known.filter { it.sure }) }
     }
