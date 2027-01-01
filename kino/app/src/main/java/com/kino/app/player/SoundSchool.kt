@@ -12,7 +12,8 @@ import kotlin.math.sqrt
  * Плюс нажатия зрителя: «Пропустить» и «Это не заставка».
  * Поправка включается, только если на сериалах, которых она не видела, с ней находится больше заставок; сильно сдвинуть ответ не может.
  */
-class SoundSchool(private val file: File, private val net: Long) {
+class SoundSchool(private val file: File, private val net: Long, /** учимся узнавать рекламу, а не заставки */ private val forAds: Boolean = false) {
+    private val Feats.own get() = if (forAds) ad else base
     /** Урок одной серии: признаки всех секунд и ответы [y]: 1 — заставка, 0 — нет, 2 — неизвестно. [full] — известно про всю запись. */
     private class Lesson(val key: String, val series: String, val f: Feats, val y: ByteArray, val full: Boolean) { val x by lazy { Array(f.sec) { f.row(it) } } }
     private val book = ArrayList<Lesson>()
@@ -72,8 +73,8 @@ class SoundSchool(private val file: File, private val net: Long) {
 
     /** Насколько найденный отрезок совпал с настоящим, 0…1; заставки нет — 1, если ничего и не нашлось. */
     private fun score(l: Lesson, f: FloatArray?): Double {
-        val v = ByteArray(l.f.sec) { (100f / (1f + exp(-l.f.base[it] - if (f == null) 0f else dot(f, l.x[it], 0)))).toInt().toByte() }
-        val g = SoundBrain.guess(v, 12, 280, false); val has = l.y.any { it == 1.toByte() }
+        val v = ByteArray(l.f.sec) { (100f / (1f + exp(-l.f.own[it] - if (f == null) 0f else dot(f, l.x[it], 0)))).toInt().toByte() }
+        val g = SoundBrain.guess(v, if (forAds) 6 else 12, if (forAds) 180 else 280, false); val has = l.y.any { it == 1.toByte() }
         if (g == null) return if (has) 0.0 else 1.0
         if (!has) return 0.0
         val a = l.y.indexOfFirst { it == 1.toByte() }; val b = l.y.indexOfLast { it == 1.toByte() } + 1
@@ -86,14 +87,14 @@ class SoundSchool(private val file: File, private val net: Long) {
         for (l in ls) for (t in 0 until l.f.sec step 4) { n++; for (k in 0 until DIM) sc[k] += l.x[t][k] * l.x[t][k] }
         for (k in 0 until DIM) sc[k] = 1f / (sqrt(sc[k] / maxOf(1, n)) + 0.05f)
         val per = ls.groupingBy { it.series }.eachCount()
-        val at = ls.map { l -> l.y.indices.filter { l.y[it] != 2.toByte() && (l.y[it] == 1.toByte() || it % 3 == 0 || l.f.base[it] > -2) } }   // из «нет» берём треть и всё сомнительное
+        val at = ls.map { l -> l.y.indices.filter { l.y[it] != 2.toByte() && (l.y[it] == 1.toByte() || it % 3 == 0 || l.f.own[it] > -2) } }   // из «нет» берём треть и всё сомнительное
         val v = FloatArray(DIM + 1); val m = FloatArray(DIM + 1); val total = per.size.toFloat()
         val pull = 0.05f + 1.0f / total                              // мало сериалов — держимся ближе к исходной сети
         repeat(120) {
             val g = FloatArray(DIM + 1)
             ls.forEachIndexed { j, l -> val w = 1f / (per[l.series]!! * maxOf(1, at[j].size) * total); for (t in at[j]) {
                 val x = l.x[t]; var z = v[DIM]; if (!simple) for (k in 0 until DIM) z += v[k] * x[k] * sc[k]
-                val e = (1f / (1f + exp(-(l.f.base[t] + z.coerceIn(-LIM, LIM)))) - l.y[t]) * w
+                val e = (1f / (1f + exp(-(l.f.own[t] + z.coerceIn(-LIM, LIM)))) - l.y[t]) * w
                 if (!simple) for (k in 0 until DIM) g[k] += e * x[k] * sc[k]; g[DIM] += e
             } }
             for (k in 0..DIM) { m[k] = 0.9f * m[k] + g[k] + (if (k == DIM) 0.02f else pull) * v[k] * 0.3f; v[k] -= 0.15f * m[k] }
@@ -113,19 +114,19 @@ class SoundSchool(private val file: File, private val net: Long) {
         tmp.renameTo(file)
     }
 
-    /** Что сеть «видела» в каждой секунде: [DIM] признаков и её собственный ответ (логит). Хранится по байту на признак. */
-    class Feats(val sec: Int, private val b: ByteArray, private val sc: Float, val base: FloatArray) {
+    /** Что сеть «видела» в каждой секунде: [DIM] признаков и её собственный ответ (логит) про заставку и про рекламу. Хранится по байту на признак. */
+    class Feats(val sec: Int, private val b: ByteArray, private val sc: Float, val base: FloatArray, val ad: FloatArray) {
         fun row(t: Int) = FloatArray(DIM) { unpack1(b[t * DIM + it], sc) }
-        fun write(o: DataOutputStream) { o.writeInt(sec); o.writeFloat(sc); o.write(b); base.forEach { o.writeFloat(it) } }
+        fun write(o: DataOutputStream) { o.writeInt(sec); o.writeFloat(sc); o.write(b); base.forEach { o.writeFloat(it) }; ad.forEach { o.writeFloat(it) } }
         companion object {
-            fun of(x: FloatArray, base: FloatArray): Feats { var m = 1e-3f; for (v in x) if (v > m) m = v; return Feats(base.size, ByteArray(x.size) { pack(x[it], m) }, m, base) }
-            fun read(i: DataInputStream): Feats { val n = i.readInt(); require(n in 1..2000); val sc = i.readFloat(); val b = ByteArray(n * DIM); i.readFully(b); return Feats(n, b, sc, FloatArray(n) { i.readFloat() }) }
+            fun of(x: FloatArray, base: FloatArray, ad: FloatArray): Feats { var m = 1e-3f; for (v in x) if (v > m) m = v; return Feats(base.size, ByteArray(x.size) { pack(x[it], m) }, m, base, ad) }
+            fun read(i: DataInputStream): Feats { val n = i.readInt(); require(n in 1..2000); val sc = i.readFloat(); val b = ByteArray(n * DIM); i.readFully(b); return Feats(n, b, sc, FloatArray(n) { i.readFloat() }, FloatArray(n) { i.readFloat() }) }
         }
     }
 
     companion object {
         const val DIM = 82
-        private const val VER = 1; private const val MAX = 60
+        private const val VER = 2; private const val MAX = 60
         private const val LIM = 3f   // дальше этого поправка ответ не сдвинет
         // признаки неотрицательные, большинство мелкие: корень бережёт мелочь
         private fun pack(v: Float, sc: Float) = (sqrt((v / sc).coerceIn(0f, 1f)) * 255f + 0.5f).toInt().toByte()

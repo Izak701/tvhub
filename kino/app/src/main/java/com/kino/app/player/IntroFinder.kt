@@ -17,13 +17,15 @@ import org.videolan.libvlc.MediaPlayer
  *  • одинаковый звук в двух сериях — точно заставка/титры ([SoundBrain.common]);
  *  • пока серия одна — решает нейросеть [ThemeNet];
  *  • короткие куски из других серий подряд — пересказ «в предыдущих сериях» или анонс следующей ([SoundBrain.clips]).
+ *  • отмеченное зрителем ([Marks]) узнаём по звуку в любой серии любого сериала; рекламу ищет и сама нейросеть.
+ * Начало и конец слушаем сразу, середину — потом, по частям ([rest]): реклама бывает где угодно.
  * Музыка внутри сцены (клуб, концерт) по одной серии похожа на заставку, поэтому догадку, которой нет в других сериях, не показываем.
  * Заставка ищется где угодно в первых 8–10 минутах: до неё бывают пересказ и целая сцена.
  * Всё считается на устройстве; хранятся только отпечатки (десятки КБ на серию), сам звук сразу удаляется.
  */
 object IntroFinder {
     /** @param url видео (как у плеера); @param ref откуда его отдаёт сайт; @param durMs 0 — ещё неизвестно (серия готовится заранее); @param about — примерная длина: как у соседней серии */
-    class Req(val series: String, val ep: String, val url: String, val ref: String, val durMs: Long, val about: Long = 0)
+    class Req(val series: String, val ep: String, val url: String, val ref: String, val durMs: Long, val about: Long = 0, /** фильм, а не серия: ищем только рекламу и отмеченное */ val film: Boolean = false)
     class Found(val segs: List<Segments.Seg>, val note: String, val failed: Boolean = false)
 
     private const val HEAD = 480   // сколько секунд слушаем в начале (у длинных серий — LONG: первая сцена там бывает на 8 минут)
@@ -33,8 +35,11 @@ object IntroFinder {
     private const val SOON = 100   // первая проба: начало серии, пока скачивается остальное
     private const val METERED = 30_000_000L   // столько тратим на серию через мобильный интернет, если видео — один файл
     // отпечатки прежних версий считала старая сеть — не читаем, trim их уберёт
-    private const val I = ".i3"
-    private const val O = ".o3"
+    private const val I = ".i4"
+    private const val O = ".o4"
+    private const val M = ".m4"    // куски середины: «серия.номер.m4»
+    private const val STEP = 450   // кусок середины; слушаем на 30 с больше, чтобы вставка на стыке не потерялась
+    private const val BIG = 3_000_000_000L   // файл крупнее ради рекламы второй раз не качаем
     private const val F = ".f"     // рядом с отпечатком: признаки для обучения (хранятся недолго)
     private const val NO = ".no"   // отрезки, про которые зритель сказал «это не заставка»
     private val h = Handler(Looper.getMainLooper())
@@ -42,8 +47,12 @@ object IntroFinder {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "kino-sound") }
     @Volatile private var net: ThemeNet? = null
     @Volatile private var school: SoundSchool? = null
+    @Volatile private var adSchool: SoundSchool? = null
 
-    fun on(c: Context) = Segments.introMode(c) != Segments.OFF && prefs(c).getBoolean("ai_intro", true)
+    fun on(c: Context) = intros(c) || ads(c)
+    /** Искать ли заставки: только ради них слушаем ещё и соседние серии. */
+    fun intros(c: Context) = Segments.introMode(c) != Segments.OFF && prefs(c).getBoolean("ai_intro", true)
+    fun ads(c: Context) = Segments.adMode(c) != Segments.OFF
     private fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private fun log(s: String) = android.util.Log.i("KinoSound", s)
 
@@ -55,16 +64,17 @@ object IntroFinder {
             val res = runCatching {
                 val dir = File(File(c.filesDir, "sound"), hash(r.series)).apply { mkdirs(); setLastModified(System.currentTimeMillis()) }
                 val head = File(dir, hash(r.ep) + I); val tail = File(dir, hash(r.ep) + O)
-                if (head.exists() && r.durMs > 0 && !tail.exists()) say(Found(result(dir, r), "Слушаю конец серии…"))
+                if (r.film) { val segs = result(c, dir, r); log("«${r.series}» ${r.ep}: ${list(segs)}"); h.post { done(Found(segs, if (segs.isEmpty()) "Пока ничего не нашлось" else found(segs))) }; return@execute }
+                if (head.exists() && r.durMs > 0 && !tail.exists()) say(Found(result(c, dir, r), "Слушаю конец серии…"))
                 var why = ""
-                if (!head.exists() || (r.durMs > 0 && !tail.exists())) why = listen(c, r, head, tail, { p -> early(dir, r, p).takeIf { it.isNotEmpty() }?.let { say(Found(it, "Слушаю серию…")) } }) { say(Found(result(dir, r), "Слушаю конец серии…")) }
+                if (!head.exists() || (r.durMs > 0 && !tail.exists())) why = listen(c, r, head, tail, { p -> early(c, dir, r, p).takeIf { it.isNotEmpty() }?.let { say(Found(it, "Слушаю серию…")) } }) { say(Found(result(c, dir, r), "Слушаю конец серии…")) }
                 runCatching { deeper(c, dir, r, head) }.onFailure { log("дальше не послушал: $it") }
                 study(c, dir, r)
                 trim(c, dir)
-                val segs = result(dir, r)
-                log("«${r.series}» ${r.ep}: ${segs.joinToString { "${it.cat} ${it.start / 1000}–${it.end / 1000}${if (it.sure) "" else "?"}" }} $why")
+                val segs = result(c, dir, r)
+                log("«${r.series}» ${r.ep}: ${list(segs)} $why")
                 Found(segs, when {
-                    segs.isNotEmpty() -> segs.joinToString(", ") { when (it.cat) { "intro" -> "заставка "; "outro" -> "титры "; Segments.RECAP -> "пересказ "; else -> "анонс " } + time(it.start) + "–" + time(it.end) + if (it.sure) "" else " (догадка)" }
+                    segs.isNotEmpty() -> found(segs)
                     why.isNotEmpty() -> why
                     (dir.listFiles { f -> f.name.endsWith(I) }?.size ?: 0) < 2 -> "В этой серии не нашлось. Сравню с соседней серией"
                     else -> "Общей заставки нет"
@@ -78,6 +88,8 @@ object IntroFinder {
     fun freeNet(c: Context) = prefs(c).getBoolean("ai_mobile", false) ||
         !(c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
 
+    private fun list(l: List<Segments.Seg>) = l.joinToString { "${it.cat} ${it.start / 1000}–${it.end / 1000}${if (it.sure) "" else "?"}${if (it.mark.isEmpty()) "" else "*"}" }
+    private fun found(l: List<Segments.Seg>) = l.joinToString(", ") { when (it.cat) { "intro" -> "заставка "; "outro" -> "титры "; Segments.RECAP -> "пересказ "; Segments.AD -> "реклама "; else -> "анонс " } + time(it.start) + "–" + time(it.end) + if (it.sure) "" else " (догадка)" }
     private fun time(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
     private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.lowercase().toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
@@ -85,10 +97,12 @@ object IntroFinder {
 
     private fun load(f: File): SoundPrint? = runCatching { java.io.DataInputStream(f.inputStream().buffered()).use { SoundPrint.read(it) } }.getOrNull()
 
-    private fun result(dir: File, r: Req): List<Segments.Seg> {
+    private fun result(c: Context, dir: File, r: Req): List<Segments.Seg> {
         val me = hash(r.ep); val out = ArrayList<Segments.Seg>()
+        val all = ArrayList<SoundPrint>()
         for (ext in listOf(I, O)) {
             val p = load(File(dir, me + ext)) ?: continue
+            all += p
             val (same, heard) = compare(p, others(dir, me, ext), if (ext == I) 240_000 else 300_000)
             if (ext == I) out += head(dir, me, p, same, false, heard && !loose(r))
             else {
@@ -106,7 +120,35 @@ object IntroFinder {
         // короткая серия: начало и конец перекрываются — титры не считаем ещё и заставкой
         val no = wrong(dir, me)
         out.removeAll { a -> no.any { n -> minOf(a.end, n.last) - maxOf(a.start, n.first) > (a.end - a.start) / 2 } }
-        return out.filterNot { a -> (a.cat == "intro" || a.cat == Segments.RECAP) && out.any { b -> (b.cat == "outro" || b.cat == Segments.TEASER) && a.end > b.start } }.sortedBy { it.start }
+        all += middle(dir, me).mapNotNull { load(it) }
+        return join(out.filterNot { a -> (a.cat == "intro" || a.cat == Segments.RECAP) && out.any { b -> (b.cat == "outro" || b.cat == Segments.TEASER) && a.end > b.start } }, adverts(c, dir.name, me, all, no))
+    }
+
+    /** Найденное по звуку серии и отмеченное/реклама вместе: отметка зрителя важнее всего, догадка про рекламу — слабее всего. */
+    private fun join(segs: List<Segments.Seg>, ads: List<Segments.Seg>): List<Segments.Seg> {
+        fun over(a: Segments.Seg, b: Segments.Seg) = minOf(a.end, b.end) - maxOf(a.start, b.start) > minOf(a.end - a.start, b.end - b.start) / 3
+        val strong = ads.filter { it.sure }; val base = segs.filter { a -> strong.none { over(a, it) } }
+        return (base + strong + ads.filter { g -> !g.sure && base.none { over(g, it) } }).sortedBy { it.start }
+    }
+
+    private fun middle(dir: File, me: String) = dir.listFiles { f -> f.name.startsWith("$me.") && f.name.endsWith(M) }.orEmpty().toList()
+
+    /** Отмеченное зрителем и рекламные вставки в прослушанных кусках [ps]. */
+    private fun adverts(c: Context, series: String, me: String, ps: List<SoundPrint>, no: List<LongRange>): List<Segments.Seg> {
+        val out = ArrayList<Segments.Seg>()
+        fun free(s: Long, e: Long) = out.none { minOf(it.end, e) - maxOf(it.start, s) > (e - s) / 3 } && no.none { n -> minOf(e, n.last) - maxOf(s, n.first) > (e - s) / 2 }
+        val marks = Marks.all(c, auto = true)
+        for (m in marks.filter { !it.auto }.sortedByDescending { it.t }) {
+            val hit = m.fp?.let { f -> ps.flatMap { SoundBrain.find(it, f, m.end - m.start) } }.orEmpty()
+            for (s in hit) if (free(s.start, s.end)) out += Segments.Seg(s.start, s.end, m.cat, true, m.id)
+            // серия, где отметили: место известно и без звука (на другом сайте сдвиг другой — там решает звук)
+            if (hit.isEmpty() && m.series == series && m.ep == me && free(m.start, m.end)) out += Segments.Seg(m.start, m.end, m.cat, true, m.id)
+        }
+        if (!ads(c)) return out.filter { it.cat != Segments.AD }
+        // нейросеть слышала такую же рекламу в другом сериале — это уже не догадка
+        for (m in marks.filter { it.auto && it.series != series }) for (p in ps) for (s in SoundBrain.find(p, m.fp ?: continue, m.end - m.start)) if (free(s.start, s.end)) out += Segments.Seg(s.start, s.end, Segments.AD, true)
+        for (g in ps.flatMap { SoundBrain.guessAds(it) }.sortedByDescending { it.end - it.start }) if (free(g.start, g.end)) out += Segments.Seg(g.start, g.end, Segments.AD, false)
+        return out
     }
 
     /** Общее с другими сериями и было ли с чем сравнить (хотя бы одна другая серия этого же сериала). */
@@ -170,15 +212,27 @@ object IntroFinder {
     }
 
     /** Готово только самое начало: пересказ и заставка, которые в нём целиком уместились. */
-    private fun early(dir: File, r: Req, p: SoundPrint): List<Segments.Seg> {
+    private fun early(c: Context, dir: File, r: Req, p: SoundPrint): List<Segments.Seg> {
         val (same, heard) = compare(p, others(dir, hash(r.ep), I), 240_000)
         val no = wrong(dir, hash(r.ep))
-        return head(dir, hash(r.ep), p, same, true, heard && !loose(r)).filterNot { a -> no.any { n -> minOf(a.end, n.last) - maxOf(a.start, n.first) > (a.end - a.start) / 2 } }.sortedBy { it.start }
+        return join(head(dir, hash(r.ep), p, same, true, heard && !loose(r)).filterNot { a -> no.any { n -> minOf(a.end, n.last) - maxOf(a.start, n.first) > (a.end - a.start) / 2 } }, adverts(c, dir.name, hash(r.ep), listOf(p), no))
     }
 
     // ---------------- обучение во время просмотра ----------------
 
     private fun school(c: Context): SoundSchool { brain(c); return school!! }
+    private fun adSchool(c: Context): SoundSchool { brain(c); return adSchool!! }
+
+    /** Запись, в которую отрезок попал целиком. */
+    private fun cover(dir: File, me: String, start: Long, end: Long): Pair<File, SoundPrint>? = (listOf(File(dir, me + I), File(dir, me + O)) + middle(dir, me))
+        .firstNotNullOfOrNull { f -> load(f)?.takeIf { it.fromMs <= start && it.fromMs + it.lenMs >= end }?.let { f to it } }
+
+    /** Урок про рекламу: [yes] — вставки, остальное в этой записи — не реклама. */
+    private fun adLesson(c: Context, dir: File, f: File, p: SoundPrint, yes: List<Segments.Seg>, no: List<IntRange>? = null) {
+        val x = feats(File(f.path + F)) ?: return; val n = p.ad.size
+        val y = yes.map { secs(p, it.start, it.end, 0) }
+        adSchool(c).learn(f.name, dir.name, x, y.map { it.first + 1..it.last - 1 }, no ?: (0 until n).filter { t -> y.none { t in it.first - 2..it.last + 2 } }.map { it..it }, full = no == null)
+    }
     private fun wrong(dir: File, me: String): List<LongRange> = runCatching { File(dir, me + NO).readLines().map { it.split(" ") }.map { it[0].toLong()..it[1].toLong() } }.getOrDefault(emptyList())
     private fun feats(f: File) = runCatching { java.io.DataInputStream(f.inputStream().buffered()).use { SoundSchool.Feats.read(it) } }.getOrNull()
     private fun secs(p: SoundPrint, a: Long, b: Long, pad: Int) = (((a - p.fromMs) / 1000).toInt() + pad)..(((b - p.fromMs) / 1000).toInt() - pad)
@@ -210,6 +264,13 @@ object IntroFinder {
         val c = ctx.applicationContext
         pool.execute { runCatching {
             val dir = File(File(c.filesDir, "sound"), hash(series)); val me = hash(ep)
+            if (seg.cat == Segments.AD) {
+                if (!yes) { dir.mkdirs(); File(dir, me + NO).appendText("${seg.start} ${seg.end}\n") }
+                val (f, p) = cover(dir, me, seg.start, seg.end) ?: return@runCatching
+                if (!yes) Marks.all(c, auto = true).filter { it.auto && it.fp != null && SoundBrain.find(p, it.fp, it.end - it.start).isNotEmpty() }.forEach { Marks.remove(c, it.id) }
+                adLesson(c, dir, f, p, if (yes) listOf(seg) else emptyList(), if (yes) emptyList() else listOf(secs(p, seg.start, seg.end, 0)))
+                log("зритель: реклама ${if (yes) "да" else "нет"} ${seg.start / 1000}–${seg.end / 1000}"); return@runCatching
+            }
             if (!yes) File(dir, me + NO).appendText("${seg.start} ${seg.end}\n")
             val ext = if (seg.cat == "outro") O else I; val p = load(File(dir, me + ext)) ?: return@runCatching
             val x = feats(File(dir, me + ext + F)) ?: return@runCatching
@@ -223,21 +284,126 @@ object IntroFinder {
     fun progress(): String { val s = school ?: return ""
         return if (s.lessons == 0) "" else "Kino учится на том, что вы смотрите. Пройдено серий: ${s.lessons}. " + if (s.active) "Выученное уже помогает искать." else "Выученное включится, когда станет точнее исходного." }
 
-    /** Храним 6 последних серий сериала и 40 сериалов. */
+    /** Храним 6 последних серий сериала и 60 сериалов и фильмов. */
     private fun trim(c: Context, dir: File) {
-        dir.listFiles { f -> listOf(".i", ".o", ".i2", ".o2").any { f.name.endsWith(it) } }.orEmpty().forEach { it.delete() }
-        dir.listFiles { f -> f.name.endsWith(F) }.orEmpty().sortedByDescending { it.lastModified() }.drop(6).forEach { it.delete() }
+        dir.listFiles { f -> listOf(".i", ".o", ".i2", ".o2", ".i3", ".o3").any { f.name.endsWith(it) } }.orEmpty().forEach { it.delete() }
+        dir.listFiles { f -> f.name.endsWith(F) }.orEmpty().sortedByDescending { it.lastModified() }.drop(10).forEach { it.delete() }
+        dir.listFiles { f -> f.name.endsWith(M) }.orEmpty().sortedByDescending { it.lastModified() }.drop(24).forEach { it.delete() }
         for (ext in listOf(I, O)) dir.listFiles { f -> f.name.endsWith(ext) }.orEmpty().sortedByDescending { it.lastModified() }.drop(6).forEach { it.delete() }
         dir.listFiles { f -> f.name.endsWith(".deep") }.orEmpty().filter { !File(it.path.removeSuffix(".deep") + I).exists() }.forEach { it.delete() }
-        File(c.filesDir, "sound").listFiles().orEmpty().sortedByDescending { it.lastModified() }.drop(40).forEach { it.deleteRecursively() }
+        File(c.filesDir, "sound").listFiles().orEmpty().sortedByDescending { it.lastModified() }.drop(60).forEach { it.deleteRecursively() }
     }
 
     /** Забыть всё об этой серии и послушать заново. */
     fun forget(ctx: Context, series: String, ep: String) {
-        val d = File(File(ctx.filesDir, "sound"), hash(series)); pool.execute { File(d, hash(ep) + I).delete(); File(d, hash(ep) + O).delete(); File(d, hash(ep) + NO).delete(); File(d, hash(ep) + ".deep").delete() }
+        val d = File(File(ctx.filesDir, "sound"), hash(series)); pool.execute { File(d, hash(ep) + I).delete(); File(d, hash(ep) + O).delete(); File(d, hash(ep) + NO).delete(); File(d, hash(ep) + ".deep").delete(); middle(d, hash(ep)).forEach { it.delete() } }
+    }
+
+    // ---------------- середина серии ----------------
+
+    /**
+     * Дослушать то, что между началом и концом (у фильма — всё): рекламу вставляют где угодно. По одному куску, начиная с того,
+     * что зритель увидит следующим; между кусками очередь свободна для других серий. [at] — где сейчас просмотр, null — видео сменили.
+     */
+    fun rest(ctx: Context, r: Req, at: () -> Long?, done: (Found) -> Unit) { if (ads(ctx)) pool.execute { step(ctx.applicationContext, r, at, 0, done) } }
+
+    private fun step(c: Context, r: Req, at: () -> Long?, bad: Int, done: (Found) -> Unit) {
+        val dir = File(File(c.filesDir, "sound"), hash(r.series)).apply { mkdirs() }; val me = hash(r.ep); var fails = bad; var more = false
+        runCatching {
+            val pos = at() ?: return
+            val dur = (r.durMs / 1000).toInt(); if (dur < 90) return
+            val a = if (r.film) 0 else load(File(dir, me + I))?.let { ((it.fromMs + it.lenMs) / 1000).toInt() - 30 } ?: return
+            val b = if (r.film) dur else load(File(dir, me + O))?.let { (it.fromMs / 1000).toInt() + 30 } ?: dur
+            val all = (a until b step STEP).filter { b - it > 40 }.map { Triple(it, minOf(b, it + STEP + 30), File(dir, "$me.$it$M")) }
+            val left = all.filter { !it.third.exists() }; if (left.isEmpty()) return
+            val s = source(r)
+            val why = when {
+                !s.http -> ""
+                !freeNet(c) -> "Остальную серию послушаю через Wi‑Fi"
+                s.list == null && StreamProxy.size(s.url, s.ref) > BIG -> "Файл слишком большой, чтобы слушать его целиком"
+                else -> ""
+            }
+            if (why.isNotEmpty()) { val segs = result(c, dir, r); h.post { done(Found(segs, listOf(found(segs), why).filter { it.isNotEmpty() }.joinToString(". "))) }; return }
+            val (from, to, f) = left.firstOrNull { it.second * 1000L > pos + 30_000 } ?: left.first()
+            runCatching { take(c, s, from, to, f, ThemeNet.MID) }.onFailure { fails++; log("середина ${from}–$to: $it") }
+            load(f)?.let { p -> keep(c, dir, me, f, p) }
+            trim(c, dir)
+            val segs = result(c, dir, r); val n = all.count { it.third.exists() }
+            more = n < all.size && fails < 3
+            log("«${r.series}» ${r.ep}: ${list(segs)} середина $n/${all.size}")
+            val note = (if (segs.isEmpty()) "Рекламы пока не нашлось" else found(segs)) + if (more) ". Слушаю дальше: $n из ${all.size}" else ""
+            h.post { done(Found(segs, note)) }
+        }.onFailure { android.util.Log.w("KinoSound", "середина не вышла", it) }
+        if (more) pool.execute { step(c, r, at, fails, done) }
+    }
+
+    /** Реклама, в которой сеть уверена, — в местную память: услышим её в другом сериале — догадка подтвердится. Узнанное по отметкам — урок сети. */
+    private fun keep(c: Context, dir: File, me: String, f: File, p: SoundPrint) {
+        val known = adverts(c, dir.name, me, listOf(p), wrong(dir, me)).filter { it.cat == Segments.AD }
+        for (g in known) if (!g.sure && g.end - g.start in 8_000..120_000 && SoundBrain.mean(p, p.ad, SoundBrain.Span(g.start, g.end, false)) >= 80) SoundBrain.cut(p, g.start, g.end)?.let { fp ->
+            Marks.put(c, Marks.M("${dir.name}$me${g.start / 5000}", Segments.AD, dir.name, me, g.start, g.end, System.currentTimeMillis(), fp, auto = true)) }
+        if (known.any { it.mark.isNotEmpty() }) runCatching { adLesson(c, dir, f, p, known.filter { it.sure }) }
+    }
+
+    /** Зритель отметил отрезок. Отметка действует сразу, отпечаток звука для других серий добавляется следом: [done] — получился ли он. */
+    fun mark(ctx: Context, r: Req, start: Long, end: Long, cat: String, done: (Boolean) -> Unit) {
+        val c = ctx.applicationContext; val s = hash(r.series); val me = hash(r.ep); val now = System.currentTimeMillis()
+        val id = java.util.UUID.randomUUID().toString().take(12)
+        Marks.put(c, Marks.M(id, cat, s, me, start, end, now))
+        pool.execute {
+            val dir = File(File(c.filesDir, "sound"), s).apply { mkdirs() }
+            val fp = runCatching {
+                val (f, p) = cover(dir, me, start, end) ?: run {
+                    val t = File(c.cacheDir, "kino-mark"); t.delete()
+                    take(c, source(r), maxOf(0, (start / 1000).toInt() - 4), (end / 1000).toInt() + 5, t, -1); val p = load(t); t.delete(); null to p!! }
+                if (f != null && cat == Segments.AD) runCatching { adLesson(c, dir, f, p, adverts(c, s, me, listOf(p), wrong(dir, me)).filter { it.sure && it.cat == cat }) }
+                else if (f != null && (cat == "intro" || cat == "outro")) feats(File(f.path + F))?.let { x -> school(c).learn(f.name, s, x, listOf(secs(p, start, end, 1)), emptyList(), full = false) }
+                SoundBrain.cut(p, start, end)
+            }.onFailure { android.util.Log.w("KinoSound", "отметка без звука", it) }.getOrNull()
+            if (fp != null && Marks.all(c).any { it.id == id }) Marks.put(c, Marks.M(id, cat, s, me, start, end, now + 1, fp))
+            log("отметка $cat ${start / 1000}–${end / 1000}: ${fp?.size ?: "звука нет"}")
+            h.post { done(fp != null) }
+        }
     }
 
     // ---------------- звук серии ----------------
+
+    private class Source(val key: String, val url: String, val ref: String, val http: Boolean, val list: StreamProxy.Playlist?) { val at = System.currentTimeMillis() }
+    private var last: Source? = null
+    /** Откуда слушать: самый лёгкий вариант. Ссылки сайтов живут недолго, поэтому помним их 10 минут. */
+    private fun source(r: Req): Source {
+        last?.let { if (it.key == r.url && System.currentTimeMillis() - it.at < 600_000) return it }
+        val (url, ref) = light(r); val http = url.startsWith("http")
+        return Source(r.url, url, ref, http, if (http) StreamProxy.playlist(url, ref) else null).also { last = it }
+    }
+
+    /** Отпечаток куска [from]…[to] секунд в файл [f]. [part] — место в серии для сети, −1 — сеть не нужна. [soon] — первая проба, пока качается остальное. */
+    private fun take(c: Context, s: Source, from: Int, to: Int, f: File, part: Int, soon: ((SoundPrint) -> Unit)? = null) {
+        val t0 = System.currentTimeMillis()
+        val wav = File(c.cacheDir, "kino-sound.wav")
+        try {
+            val cut = s.list?.let { StreamProxy.part(it, from.toDouble(), to.toDouble()) }
+            val real = cut?.second ?: from.toDouble()
+            val src = cut?.first ?: if (s.http && s.ref.startsWith("http")) StreamProxy.wrap(s.url, s.ref, quiet = true) else s.url
+            fun print(x: ShortArray) = if (part < 0) SoundBrain.print(x, x.size, (real * 1000).toLong(), 0, null) else SoundBrain.print(x, x.size, (real * 1000).toLong(), part, brain(c), school(c), adSchool(c))
+            val enough = SoundBrain.RATE * 2L * minOf(20, (to - from) * 2 / 3)
+            // сервер мог оборвать соединение на первом же запросе — до трёх попыток
+            for (k in 0..2) {
+                record(c, src, if (cut == null) from else 0, to - from, wav, if (soon != null && to - from > SOON + 40) ({
+                    val x = read(wav, SOON); if (x.size > SoundBrain.RATE * (SOON - 5)) print(x)?.let(soon)
+                }) else null)
+                if (wav.length() > enough || !s.http) break
+                log("звука ${wav.length()} байт — ещё раз"); Thread.sleep(1500L * (k + 1))
+            }
+            val pcm = read(wav, to - from + 12)
+            val t1 = System.currentTimeMillis()
+            if (pcm.size * 2L < enough) throw java.io.IOException("звука нет: ${wav.length()} байт")
+            val p = print(pcm)!!
+            val tmp = File(f.path + ".tmp"); java.io.DataOutputStream(tmp.outputStream().buffered()).use { p.write(it) }; tmp.renameTo(f)
+            p.feats?.let { q -> runCatching { java.io.DataOutputStream(File(f.path + F).outputStream().buffered()).use { q.write(it) } } }
+            log("${f.extension}: ${pcm.size / SoundBrain.RATE} с звука с ${real.toInt()} с; получен за ${t1 - t0} мс, разобран за ${System.currentTimeMillis() - t1} мс")
+        } finally { wav.delete() }
+    }
 
     /**
      * Сравнили с другой серией, а общей заставки в начале нет: у длинных серий она могла начаться позже, чем мы слушали.
@@ -261,7 +427,7 @@ object IntroFinder {
             record(c, src, if (cut == null) from else 0, to - from, wav)
             val pcm = read(wav, to - from + 12)
             if (pcm.size < SoundBrain.RATE * 40) { log("дальше: звука нет"); return }
-            val q = SoundBrain.print(pcm, pcm.size, ((cut?.second ?: from.toDouble()) * 1000).toLong(), false, null)!!
+            val q = SoundBrain.print(pcm, pcm.size, ((cut?.second ?: from.toDouble()) * 1000).toLong(), 0, null)!!
             val tmp = File(head.path + ".tmp"); java.io.DataOutputStream(tmp.outputStream().buffered()).use { p.plus(q).write(it) }; tmp.renameTo(head)
             mark.createNewFile()
             log("дальше: дослушал до ${(q.fromMs + q.lenMs) / 1000} с")
@@ -277,9 +443,7 @@ object IntroFinder {
 
     /** Отпечатки начала и конца в файлы. Возвращает причину, если послушать нельзя. */
     private fun listen(c: Context, r: Req, head: File, tail: File, soon: (SoundPrint) -> Unit, headDone: () -> Unit): String {
-        val (url, ref) = light(r)
-        val http = url.startsWith("http")
-        val list = if (http) StreamProxy.playlist(url, ref) else null
+        val s = source(r); val url = s.url; val ref = s.ref; val http = s.http; val list = s.list
         var budget = Long.MAX_VALUE   // байт на начало серии
         if (http && list == null) {
             val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
@@ -296,39 +460,16 @@ object IntroFinder {
             if (fit < 90) return "Жду Wi‑Fi: видео одним большим файлом"
             headSec = minOf(headSec, fit); tailMax = minOf(TAIL, fit - headSec)
         }
-        fun part(from: Int, to: Int, f: File) {
-            val t0 = System.currentTimeMillis()
-            val wav = File(c.cacheDir, "kino-sound.wav")
-            try {
-                val cut = list?.let { StreamProxy.part(it, from.toDouble(), to.toDouble()) }
-                val real = cut?.second ?: from.toDouble()
-                val src = cut?.first ?: if (http && ref.startsWith("http")) StreamProxy.wrap(url, ref, quiet = true) else url
-                // сервер мог оборвать соединение на первом же запросе — до трёх попыток
-                for (k in 0..2) {
-                    record(c, src, if (cut == null) from else 0, to - from, wav, if (f == head && to - from > SOON + 40) ({
-                        val x = read(wav, SOON); if (x.size > SoundBrain.RATE * (SOON - 5)) SoundBrain.print(x, x.size, (real * 1000).toLong(), false, brain(c), school(c))?.let(soon)
-                    }) else null)
-                    if (wav.length() > SoundBrain.RATE * 40L || !http) break
-                    log("звука ${wav.length()} байт — ещё раз"); Thread.sleep(1500L * (k + 1))
-                }
-                val pcm = read(wav, to - from + 12)
-                val t1 = System.currentTimeMillis()
-                if (pcm.size < SoundBrain.RATE * 20) throw java.io.IOException("звука нет: ${wav.length()} байт")
-                val p = SoundBrain.print(pcm, pcm.size, (real * 1000).toLong(), f == tail, brain(c), school(c))!!
-                val tmp = File(f.path + ".tmp"); java.io.DataOutputStream(tmp.outputStream().buffered()).use { p.write(it) }; tmp.renameTo(f)
-                p.feats?.let { q -> runCatching { java.io.DataOutputStream(File(f.path + F).outputStream().buffered()).use { q.write(it) } } }
-                log("${f.extension}: ${pcm.size / SoundBrain.RATE} с звука с ${real.toInt()} с; получен за ${t1 - t0} мс, разобран за ${System.currentTimeMillis() - t1} мс")
-            } finally { wav.delete() }
-        }
-        if (!head.exists()) { part(0, headSec, head); headDone() }
+        if (!head.exists()) { take(c, s, 0, headSec, head, ThemeNet.HEAD, soon); headDone() }
         if (tailMax < 60) return "Конец серии послушаю через Wi‑Fi"
-        if (dur > 0 && !tail.exists()) { val end = (dur / 1000).toInt(); part(end - minOf(tailMax, end * 35 / 100), end, tail) }
+        if (dur > 0 && !tail.exists()) { val end = (dur / 1000).toInt(); take(c, s, end - minOf(tailMax, end * 35 / 100), end, tail, ThemeNet.TAIL) }
         return ""
     }
 
     private fun brain(c: Context) = net ?: c.assets.open("theme.bin").use { it.readBytes() }.let { b ->
         // уроки привязаны к сети: с новой сетью в обновлении признаки другие, учимся заново
         school = SoundSchool(File(c.filesDir, "sound-school.bin"), java.util.zip.CRC32().apply { update(b) }.value)
+        adSchool = SoundSchool(File(c.filesDir, "sound-school-ad.bin"), java.util.zip.CRC32().apply { update(b) }.value, forAds = true)
         ThemeNet(ByteBuffer.wrap(b)).also { net = it } }
 
     /** Второй, немой VLC пишет звук отрезка в файл (16 кГц, один канал) — быстрее, чем он звучит, и любой формат, который играет Kino. */
