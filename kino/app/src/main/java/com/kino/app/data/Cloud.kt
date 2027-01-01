@@ -303,6 +303,7 @@ object Cloud {
         o.optJSONArray("sites")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { parts += "s|" + it.optString("u") } }
         o.optJSONObject("sites_del")?.let { d -> d.keys().forEach { k -> parts += "sd|$k|" + d.optLong(k) } }
         o.optJSONObject("deleted")?.let { d -> d.keys().forEach { k -> parts += "d|$k|" + d.optLong(k) } }
+        o.optJSONArray("marks")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { parts += "m|" + it.optString("id") + "|" + it.optLong("t") } }
         return parts.sorted().joinToString("\n").hashCode().toString()
     }
 

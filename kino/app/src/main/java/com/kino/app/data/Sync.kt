@@ -584,7 +584,7 @@ object Sync {
         val sitesDel = JSONObject().apply { Sites.deleted(app).forEach { (k, v) -> put(k, v) } }
         val del = JSONObject().apply { Repo.deleted.forEach { (k, v) -> put(k, v) } }
         return JSONObject().put("progress", prog).put("recent", rec).put("titles", titles).put("sites", sites).put("sites_del", sitesDel).put("deleted", del)
-            .put("favs", Repo.favsJson())
+            .put("favs", Repo.favsJson()).put("marks", com.kino.app.player.Marks.json(app))
     }
 
     /** @return true, если что-то изменилось */
@@ -643,7 +643,8 @@ object Sync {
         val remoteDel = o.optJSONObject("sites_del")?.let { d -> d.keys().asSequence().associateWith { d.optLong(it) } } ?: emptyMap()
         val site = Sites.merge(app, remoteSites, remoteDel)
         val fav = Repo.mergeFavs(o.optJSONObject("favs"))
-        return prog || rec || tit || site || fav
+        val marks = com.kino.app.player.Marks.merge(app, o.optJSONArray("marks"))
+        return prog || rec || tit || site || fav || marks
     }
 
     internal fun <T> onMain(f: () -> T): T {

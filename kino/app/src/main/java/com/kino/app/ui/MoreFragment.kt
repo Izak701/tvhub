@@ -316,6 +316,18 @@ class MoreFragment : Fragment(R.layout.fragment_more), Refreshable {
                         }.show()
                 }
             }
+            run {
+                val modes = listOf(com.kino.app.player.Segments.AUTO to "Пропускать сразу", com.kino.app.player.Segments.ASK to "Спрашивать — кнопка «Пропустить»",
+                    com.kino.app.player.Segments.MARK to "Только отметка на шкале", com.kino.app.player.Segments.OFF to "Не искать")
+                val cur = com.kino.app.player.Segments.adMode(ctx); val n = com.kino.app.player.Marks.all(ctx).size
+                row(this, R.drawable.ic_speed, cYellow, "Реклама внутри видео: " + (modes.firstOrNull { it.first == cur }?.second ?: ""),
+                    "Для сайтов и своих файлов. Узнаёт отмеченное вами по звуку, остальное ищет нейросеть — её догадки только предлагаются. Через Wi‑Fi слушает видео целиком" + if (n > 0) ". Отметок: $n" else "").view.setOnClickListener {
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx).setTitle("Реклама внутри видео")
+                        .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), modes.indexOfFirst { it.first == cur }) { d, w ->
+                            prefs.edit().putString("ad_mode", modes[w].first).apply(); d.dismiss(); build()
+                        }.show()
+                }
+            }
             switchRow(this, R.drawable.ic_speed, cYellow, "Находить заставки самому (бета)",
                 "Нейросеть на устройстве слушает начало и конец серии и сравнивает серии между собой. Звук никуда не отправляется",
                 prefs.getBoolean("ai_intro", true)) { prefs.edit().putBoolean("ai_intro", it).apply() }
