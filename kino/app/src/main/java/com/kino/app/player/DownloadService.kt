@@ -152,6 +152,11 @@ class DownloadService : Service() {
         try {
             val link = com.kino.app.data.CloudStore.send(this, j, { openFd(j.uri, "r") }, { j.cloud == Downloads.Cl.SEND }) { n, p -> j.cloudNote = n; j.cloudPct = p }
             if (j.cloud != Downloads.Cl.SEND) return
+            // ушло в скрытую папку и здесь не нужно — следов в «Загрузках» не оставляем
+            if (j.cloudDir == com.kino.app.data.CloudStore.HIDDEN && !j.cloudKeep) {
+                android.util.Log.i("KinoDL", "cloud ok hidden")
+                j.cloud = Downloads.Cl.NO; Downloads.remove(j, true); toast("В скрытой папке, проверено. Здесь удалено"); return
+            }
             val old = j.uri
             synchronized(j) { j.cloud = Downloads.Cl.DONE; j.cloudErr = ""; if (!j.cloudKeep && link.isNotEmpty()) j.uri = link }
             Downloads.changed()

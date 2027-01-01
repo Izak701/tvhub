@@ -44,6 +44,44 @@ class DownloadsFragment : Fragment(), Refreshable {
     private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun col(id: Int) = ContextCompat.getColor(requireContext(), id)
 
+    // ---------- выбор нескольких ----------
+    private val picked = LinkedHashSet<String>()
+    private var picking = false
+    private var tools: LinearLayout? = null
+    private var count: TextView? = null
+    private var sendBtn: TextView? = null
+    private var usual: View? = null
+    private val back = object : androidx.activity.OnBackPressedCallback(false) { override fun handleOnBackPressed() = pickEnd() }
+    private fun chosen() = Downloads.items.filter { it.id in picked }
+    private fun pick(i: Item) { picking = true; if (!picked.remove(i.id)) picked += i.id; if (picked.isEmpty()) picking = false; redraw() }
+    private fun pickEnd() { picking = false; picked.clear(); redraw() }
+    private fun redraw() { refresh(); ad.notifyItemRangeChanged(0, rows.size, 0) }
+
+    private fun tools(c: Context) = LinearLayout(c).apply {
+        setPadding(px(16), px(4), px(12), px(8)); gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE
+        fun add(t: String, click: (List<Item>) -> Unit) = chip(c, t) { click(chosen()) }.also { addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) }) }
+        add("✕") { pickEnd() }
+        count = TextView(c).apply { textSize = 15f; setTextColor(col(R.color.text)); typeface = android.graphics.Typeface.DEFAULT_BOLD }.also { addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10) }) }
+        if (cloud) sendBtn = add("🏠 На сервер") { l ->
+            val m = l.filter(::movable)
+            if (m.isEmpty()) Toast.makeText(c, "Отправить можно только готовые файлы", Toast.LENGTH_SHORT).show()
+            else CloudStore.move(requireActivity(), "На домашний сервер: ${m.size}") { Downloads.toCloud(m, it); pickEnd() }
+        }
+        add("Удалить") { l ->
+            MaterialAlertDialogBuilder(c).setTitle("Удалить выбранное: ${l.size}?").setMessage("Файлы и скачанные части будут удалены с устройства. То, что уже на сервере, там останется.")
+                .setNegativeButton("Нет", null).setPositiveButton("Удалить") { _, _ -> l.forEach { Downloads.remove(it, !it.away) }; pickEnd() }.show()
+        }
+        add("Убрать из списка") { l ->
+            val d = l.filter { it.state == St.DONE }
+            d.forEach { Downloads.remove(it, false) }
+            if (d.size < l.size) Toast.makeText(c, "Недокачанные остались: их можно только удалить", Toast.LENGTH_SHORT).show()
+            pickEnd()
+        }
+        add("Пауза") { l -> l.forEach { if (it.state == St.RUNNING || it.state == St.QUEUED || it.state == St.PREP) Downloads.pause(it) }; pickEnd() }
+        add("Продолжить") { l -> l.reversed().forEach { if (it.state == St.PAUSED || it.state == St.ERROR) Downloads.resume(it) }; pickEnd() }
+        add("Выбрать все") { picked.clear(); picked += rows.map { it.id }; redraw() }
+    }
+
     private val tick = object : Runnable { override fun run() { refresh(); ui.postDelayed(this, 1500) } }
 
     override fun onCreateView(inf: LayoutInflater, parent: ViewGroup?, saved: Bundle?): View {
@@ -62,7 +100,10 @@ class DownloadsFragment : Fragment(), Refreshable {
         }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
         chip(c, "📁 Папка") { (activity as? MainActivity)?.openFolder(FilesFragment.kinoDir()) }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
         // ряд кнопок шире экрана телефона — листается
-        root.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(bar) })
+        root.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(bar) }.also { usual = it })
+        root.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(tools(c).also { tools = it }) })
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
+        chip(c, "Выбрать") { picking = true; Toast.makeText(c, "Нажимайте на видео, чтобы отметить", Toast.LENGTH_SHORT).show() }.also { bar.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }) }
         if (CloudStore.installed(c)) {
             val m = LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) }
             toAll = chip(c, "🏠 Всё скачанное на сервер") {
@@ -81,10 +122,10 @@ class DownloadsFragment : Fragment(), Refreshable {
         return root
     }
 
-    override fun onDestroyView() { list = null; sub = null; empty = null; many = null; all = null; toAll = null; where = null; super.onDestroyView() }
+    override fun onDestroyView() { list = null; sub = null; empty = null; many = null; all = null; toAll = null; where = null; tools = null; count = null; sendBtn = null; usual = null; picking = false; picked.clear(); super.onDestroyView() }
     override fun onResume() { super.onResume(); if (!isHidden) start() }
     override fun onPause() { ui.removeCallbacks(tick); super.onPause() }
-    override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); if (hidden) ui.removeCallbacks(tick) else if (isResumed) start() }
+    override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); if (hidden) { ui.removeCallbacks(tick); pickEnd() } else if (isResumed) start() }
     private fun start() { ui.removeCallbacks(tick); ui.post(tick) }
 
     private fun chip(c: Context, t: String, click: () -> Unit) = TextView(c).apply {
@@ -105,6 +146,12 @@ class DownloadsFragment : Fragment(), Refreshable {
         all?.text = if (run + wait > 0) "Пауза всем" else "Продолжить все"
         all?.visibility = if (run + wait + halt > 0) View.VISIBLE else View.GONE
         toAll?.visibility = if (now.any(::movable)) View.VISIBLE else View.GONE
+        picked.retainAll(now.map { it.id }.toSet())
+        tools?.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
+        usual?.visibility = if (picked.isEmpty()) View.VISIBLE else View.GONE
+        count?.text = "Выбрано: ${picked.size}"
+        sendBtn?.visibility = if (now.any { it.id in picked && movable(it) }) View.VISIBLE else View.GONE
+        back.isEnabled = picked.isNotEmpty() && !isHidden
         empty?.visibility = if (now.isEmpty()) View.VISIBLE else View.GONE
         if (now == rows) {
             // те же строки: обновляем цифры на месте, чтобы фокус пульта не прыгал
@@ -131,8 +178,8 @@ class DownloadsFragment : Fragment(), Refreshable {
         private val main = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; setPadding(px(14), px(12), px(14), px(12)); setBackgroundResource(R.drawable.bg_card)
             addView(name); addView(info); addView(bar, LinearLayout.LayoutParams(-1, px(6)).apply { topMargin = px(6) })
-            setOnClickListener { item?.let { act(it) } }
-            setOnLongClickListener { item?.let { menu(it) }; true }
+            setOnClickListener { item?.let { if (picking) pick(it) else act(it) } }
+            setOnLongClickListener { item?.let { pick(it) }; true }
         }
         private fun btn(c: Context, click: (Item) -> Unit) = ImageButton(c).apply {
             setBackgroundResource(R.drawable.bg_chip_btn); setColorFilter(android.graphics.Color.WHITE); isFocusable = true
@@ -152,13 +199,17 @@ class DownloadsFragment : Fragment(), Refreshable {
 
         fun bind(i: Item) {
             item = i
-            if (name.text.toString() != i.name) name.text = i.name
+            val on = i.id in picked
+            val t0 = if (on) "✓ " + i.name else i.name
+            if (name.text.toString() != t0) name.text = t0
+            main.backgroundTintList = if (on) android.content.res.ColorStateList.valueOf(0xFF2E7D32.toInt()) else null
+            for (b in listOf(go, more)) b.visibility = if (picked.isEmpty()) View.VISIBLE else View.GONE
             val t = i.line(); if (info.text.toString() != t) info.text = t
             info.setTextColor(if (i.state == St.ERROR || i.cloud == Downloads.Cl.ERROR) 0xFFFF8A80.toInt() else col(R.color.text2))
             val sending = i.state == St.DONE && i.cloud == Downloads.Cl.SEND
             val p = if (sending) i.cloudPct else i.percent()
             bar.visibility = if (i.state == St.DONE && !sending) View.GONE else View.VISIBLE
-            up.visibility = if (cloud && movable(i)) View.VISIBLE else View.GONE
+            up.visibility = if (cloud && movable(i) && picked.isEmpty()) View.VISIBLE else View.GONE
             bar.isIndeterminate = (sending && p < 0) || (i.state == St.RUNNING && p < 0) || (i.state == St.PREP && i.note.isNotEmpty())
             bar.progress = p.coerceAtLeast(0)
             val busy = i.state == St.RUNNING || i.state == St.QUEUED || i.state == St.PREP
@@ -194,6 +245,7 @@ class DownloadsFragment : Fragment(), Refreshable {
             St.QUEUED, St.PREP -> { o += "Качать следующим" to { Downloads.first(i) }; o += "Пауза" to { Downloads.pause(i) } }
             else -> { o += "Продолжить" to { Downloads.resume(i) }; o += "Качать следующим" to { Downloads.first(i) } }
         }
+        o += "Выбрать несколько" to { pick(i) }
         if (i.referer.startsWith("http")) o += "Открыть страницу сайта" to { startActivity(android.content.Intent(c, WebPlayerActivity::class.java).putExtra("url", i.referer)) }
         if (cloud && movable(i)) o += (if (i.cloud == Downloads.Cl.ERROR) "Отправить на сервер ещё раз" else "Перенести на домашний сервер") to { toCloud(i) }
         if (i.cloud == Downloads.Cl.WAIT || i.cloud == Downloads.Cl.SEND) o += (if (i.state == St.DONE) "Не отправлять на сервер" else "Оставить на устройстве, на сервер не отправлять") to { Downloads.stopCloud(i) }

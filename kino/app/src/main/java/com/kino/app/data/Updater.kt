@@ -1,5 +1,6 @@
 package com.kino.app.data
 
+import com.kino.app.FastDownload
 import com.kino.app.R
 import android.app.Activity
 import android.app.AlertDialog
