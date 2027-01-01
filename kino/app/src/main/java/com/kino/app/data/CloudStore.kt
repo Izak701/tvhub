@@ -24,6 +24,9 @@ object CloudStore {
     class Fail(m: String, val later: Boolean = false) : Exception(m)
 
     fun installed(c: Context) = runCatching { c.packageManager.getPackageInfo(PKG, 0) }.isSuccess
+    /** Принимать файлы облако умеет с версии 3.1 (код 7). */
+    private const val OLD = "на этом устройстве старое «Домашнее облако», нужна версия 3.1. Откройте его → Ещё → Обновления → «Обновить всё»"
+    private fun old(c: Context) = runCatching { @Suppress("DEPRECATION") c.packageManager.getPackageInfo(PKG, 0).versionCode < 7 }.getOrDefault(false)
     private fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private fun dirNow(c: Context) = prefs(c).getString("cloud_dir", "")!!
     fun title(dir: String) = dir.substringAfterLast('/').ifEmpty { "Мой диск" }
@@ -36,7 +39,7 @@ object CloudStore {
 
     private fun ContentProviderClient.ask(method: String, arg: String = "", x: Bundle? = null): Bundle {
         val b = call(method, arg, x) ?: Bundle()
-        if (!b.containsKey("ok")) throw Fail("Обновите «Домашнее облако» до версии 3.1")
+        if (!b.containsKey("ok")) throw Fail(OLD, true)
         if (!b.getBoolean("ok")) throw Fail(b.getString("error") ?: "«Домашнее облако» не ответило")
         return b
     }
@@ -102,6 +105,12 @@ object CloudStore {
     fun move(a: Activity, what: String, then: (To) -> Unit) = choose(a, what, false) { it?.let(then) }
 
     private fun choose(a: Activity, title: String, here: Boolean, then: (To?) -> Unit) {
+        if (old(a)) {   // не начинаем то, что заведомо не получится
+            MaterialAlertDialogBuilder(a).setTitle("Обновите «Домашнее облако»").setMessage("Чтобы отправлять файлы на сервер, на этом устройстве нужна версия 3.1.\n\nВ облаке: Ещё → Обновления → «Обновить всё».")
+                .setPositiveButton("Открыть облако") { _, _ -> runCatching { a.startActivity(a.packageManager.getLaunchIntentForPackage(PKG)!!) } }
+                .setNegativeButton(if (here) "Скачать сюда" else "Закрыть") { _, _ -> if (here) then(null) }.show()
+            return
+        }
         val dir = dirNow(a); val n = title(dir)
         val o = ArrayList<Pair<String, () -> Unit>>()
         if (here) o += "На это устройство" to { then(null) }

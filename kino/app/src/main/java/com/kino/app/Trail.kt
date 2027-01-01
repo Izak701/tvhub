@@ -162,7 +162,7 @@ object Trail {
     }
 
     private fun show(a: Activity, text: String) {
-        val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        val d = AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle("Отчёт за $KEEP_MIN минут").setView(view(a, text))
             .setPositiveButton("Скопировать") { _, _ -> copy(a, text); clear() }
             .setNeutralButton("Отправить…") { _, _ -> sendMenu(a, text) }
@@ -171,7 +171,7 @@ object Trail {
     }
 
     private fun sendMenu(a: Activity, text: String) {
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("Куда отправить")
+        AlertDialog.Builder(a, R.style.FamilyDialog).setTitle("Куда отправить")
             .setItems(arrayOf("На мой телефон (Kino на нём открыт, та же Wi‑Fi)", "В мой gist (kino-errors.txt)", "Поделиться")) { _, w ->
                 when (w) {
                     0 -> job(a, "Отчёт на телефоне ✓") {
@@ -203,7 +203,7 @@ object Trail {
 
     /** Отчёт пришёл с другого своего устройства — показать и дать скопировать. */
     fun received(a: Activity, from: String, text: String) {
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle("Отчёт с «$from»").setView(view(a, text))
             .setPositiveButton("Скопировать") { _, _ -> copy(a, text) }
             .setNegativeButton("Закрыть", null).show()

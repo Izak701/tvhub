@@ -140,7 +140,7 @@ class TvDetailsFragment : DetailsSupportFragment() {
         }
     }
 
-    private fun dialog() = AlertDialog.Builder(requireContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    private fun dialog() = AlertDialog.Builder(requireContext(), R.style.FamilyDialog)
 
     private fun onAction(a: Action) {
         val c = requireContext()

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Общее для всех приложений: править в common/res, потом tools/sync-common.sh -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true"><inset android:inset="4dp"><shape><gradient android:angle="315" android:startColor="#66FF1744" android:endColor="#2EFF1744" /><corners android:radius="20dp" /><stroke android:width="2dp" android:color="#FFFF1744" /></shape></inset></item>
+    <item android:state_pressed="true"><inset android:inset="4dp"><shape><solid android:color="#33FFFFFF" /><corners android:radius="20dp" /></shape></inset></item>
+    <item><inset android:inset="4dp"><shape><solid android:color="#14FFFFFF" /><corners android:radius="20dp" /></shape></inset></item>
+</selector>

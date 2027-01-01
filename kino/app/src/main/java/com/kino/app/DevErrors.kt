@@ -217,7 +217,7 @@ object DevErrors {
             this.text = text; textSize = 11f; setTextColor(0xFFDDDDDD.toInt()); typeface = Typeface.MONOSPACE
             setTextIsSelectable(true); setPadding(dp(a, 16f), dp(a, 8f), dp(a, 16f), dp(a, 8f))
         }
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle("${e.tag}" + if (e.count > 1) " ×${e.count}" else "")
             .setView(ScrollView(a).apply { addView(tv) })
             .setPositiveButton("В gist") { _, _ -> toGist(a, text) }
@@ -231,7 +231,7 @@ object DevErrors {
         if (list.isEmpty()) { Toast.makeText(a, "Ошибок пока нет", Toast.LENGTH_SHORT).show(); return }
         val items = list.toList()
         val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle("Ошибки (${items.size})")
             .setItems(items.map { "${fmt.format(java.util.Date(it.time))}  ${it.tag}${if (it.count > 1) " ×${it.count}" else ""}\n" + it.msg.lineSequence().first().take(120) }.toTypedArray()) { _, i -> details(a, items[i]) }
             .setPositiveButton("Всё в gist") { _, _ -> toGist(a, items.joinToString("\n\n========\n\n") { report(a, it, withLog = false) } + "\n\n--- Журнал ---\n" + clean(synchronized(recent) { recent.joinToString("\n") })) }

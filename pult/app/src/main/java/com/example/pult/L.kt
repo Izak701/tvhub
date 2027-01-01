@@ -89,6 +89,16 @@ object L {
     fun index(): Int = CODES.indexOf(saved()).coerceAtLeast(0)
     fun label(): String = NAMES[index()]
 
+    private var back: Map<String, String> = emptyMap()
+    private var backOf: Map<String, String>? = null
+
+    /** Русский исходник по переводу (для подбора значков); не нашёлся — та же строка. */
+    fun src(s: String): String {
+        if (map.isEmpty()) return s
+        if (backOf !== map) { backOf = map; back = map.entries.associate { it.value to it.key } }
+        return back[s] ?: back[s.substringBefore(": ")] ?: back[s.substringBefore(": ") + ": "] ?: s
+    }
+
     fun t(s: String): String {
         if (code.isEmpty()) load()
         if (code == "ru" || code.isEmpty()) return s

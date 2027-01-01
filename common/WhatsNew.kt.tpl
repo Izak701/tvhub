@@ -39,7 +39,7 @@ object WhatsNew {
             if (notes.isNullOrBlank()) return@Thread
             Handler(Looper.getMainLooper()).post {
                 if (a.isFinishing) return@post
-                AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+                AlertDialog.Builder(a, R.style.FamilyDialog)
                     .setTitle("Что нового в версии $name")
                     .setMessage(notes.replace(" · ", "\n• ").let { if (it.contains("\n• ")) "• $it" else it })
                     .setPositiveButton("Отлично", null).show()

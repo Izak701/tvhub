@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Список в окнах: рамка выбранного с пульта как во всех приложениях -->
+<view xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/select_dialog_listview"
+    class="androidx.appcompat.app.AlertController$RecycleListView"
+    style="@style/FamilyDialog.List"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:clipToPadding="false" android:overScrollMode="ifContentScrolls"
+    android:scrollbars="vertical" android:textAlignment="viewStart"
+    app:paddingBottomNoButtons="14dp" app:paddingTopNoTitle="14dp" />

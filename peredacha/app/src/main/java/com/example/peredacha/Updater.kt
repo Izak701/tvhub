@@ -115,7 +115,7 @@ object Updater {
                 }
                 val need = list.filter { (installed(a, it.pkg)?.first ?: -1) < it.code }
                 val checked = BooleanArray(list.size) { list[it] in need && installed(a, list[it].pkg) == null }
-                val b = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Приложения автора"))
+                val b = AlertDialog.Builder(a, R.style.FamilyDialog).setTitle(L.t("Приложения автора"))
                     .setMultiChoiceItems(labels.toTypedArray(), checked) { _, w, on -> checked[w] = on }
                     .setNegativeButton(L.t("Закрыть"), null)
                 if (need.isNotEmpty()) b.setPositiveButton(L.t("Установить выбранные")) { _, _ ->
@@ -134,7 +134,7 @@ object Updater {
         if (familyShown || prefs(a).getBoolean("family_shown", false)) return
         familyShown = true
         prefs(a).edit().putBoolean("family_shown", true).apply()
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Другие приложения автора"))
+        AlertDialog.Builder(a, R.style.FamilyDialog).setTitle(L.t("Другие приложения автора"))
             .setMessage(L.t("Лаунчер, Kino, Пульт и Передача работают вместе. Показать, каких не хватает?"))
             .setPositiveButton(L.t("Показать")) { _, _ -> family(a) }
             .setNegativeButton(L.t("Не сейчас"), null).show()
@@ -161,7 +161,7 @@ object Updater {
         check(a, if (all) null else a.packageName) { list, err ->
             if (a.isFinishing) return@check
             when {
-                list == null -> AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+                list == null -> AlertDialog.Builder(a, R.style.FamilyDialog)
                     .setTitle(L.t("Не удалось проверить"))
                     .setMessage(L.f("Адрес: {}\n\n{}\n\nПроверьте интернет и адрес файла обновлений.", url(a), err))
                     .setPositiveButton(L.t("Адрес…")) { _, _ -> setUrl(a) { run(a, all) } }
@@ -217,7 +217,7 @@ object Updater {
 
     private fun offer(a: Activity, list: List<Upd>) {
         val msg = list.joinToString("\n\n") { "${it.label}: ${it.have} → ${it.name}" + (if (it.notes.isNotBlank()) "\n${it.notes}" else "") }
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle(L.t("Доступны обновления"))
             .setMessage(msg)
             .setPositiveButton(L.t("Обновить")) { _, _ -> installAll(a, list) }
@@ -386,7 +386,7 @@ object Updater {
         ready = null
         UpdateHold.clear(a)
         if (readySilent) { installAll(a, l); return }
-        val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        val d = AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle(L.t("Обновления скачаны"))
             .setMessage(l.joinToString("\n") { "${it.label} ${it.name}" })
             .setPositiveButton(L.t("Установить")) { _, _ -> installAll(a, l) }
@@ -400,7 +400,7 @@ object Updater {
         val msg = L.f("Не скачалось {}", u?.label ?: "") + "\n\n" + e.javaClass.simpleName + ": " + why +
             "\n\n" + L.f("Адрес: {}", u?.url ?: "") +
             "\n\n" + L.t("Проверьте: интернет на устройстве, дату и время (если они сбиты, защищённые сайты не открываются), свободное место и что файл приложен к последнему релизу на GitHub.")
-        val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        val d = AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle(L.t("Не скачалось"))
             .setMessage(msg)
             .setPositiveButton(L.t("Повторить")) { _, _ -> if (u != null) step(a, l, i) else manual(a, l) }
@@ -519,7 +519,7 @@ object Updater {
                 val bar = android.widget.ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; isIndeterminate = true }
                 val info = android.widget.TextView(a).apply { text = L.t("Соединяюсь…"); textSize = 14f; setPadding(0, (8 * dn).toInt(), 0, 0) }
                 box.addView(bar); box.addView(info)
-                val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+                val d = AlertDialog.Builder(a, R.style.FamilyDialog)
                     .setTitle(L.t("Обновление: ") + title).setView(box).setCancelable(false)
                     .apply { if (onBg != null) setPositiveButton(L.t("В фоне")) { x, _ -> open.removeAll { it.d === x }; onBg() } }.create()
                 runCatching { if (!a.isFinishing) { d.show(); d.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus() } }
@@ -653,7 +653,7 @@ object Updater {
         if (a.isFinishing) return
         val head = if (failed) L.t("Не удалось установить автоматически") + "\n\n" else ""
         val msg = head + L.f("Файл сохранён:\n{}\n\nОткройте папку «Загрузки/TvHub» в файловом менеджере и запустите файл.\n\nЧерез ADB: adb install -r /sdcard/Download/TvHub/{}", items.joinToString("\n") { it.path }, fileName(items.first().u.pkg))
-        val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        val d = AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle(L.t("Обновление вручную"))
             .setMessage(msg)
             .setPositiveButton(L.t("Открыть папку")) { _, _ -> openFolder(a) }
@@ -667,7 +667,7 @@ object Updater {
         val e = EditText(a)
         e.setText(url(a))
         e.setSingleLine()
-        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle(L.t("Адрес файла обновлений"))
             .setView(e)
             .setPositiveButton(L.t("Сохранить")) { _, _ ->

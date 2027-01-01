@@ -20,7 +20,7 @@ class SettingsActivity : Activity() {
     private fun choice(title: String, key: String, names: List<String>, values: List<Int>, def: Int, explain: String): LinearLayout {
         val cur = values.indexOf(prefs.getInt(key, def)).let { if (it < 0) 0 else it }
         return Ui.row(this, title, names[cur], explain) {
-            Ui.pick(this, title, names) { i ->
+            Ui.pick(this, title, names, cur) { i ->
                 prefs.edit().putInt(key, values[i]).apply()
                 build()
             }
@@ -79,7 +79,7 @@ class SettingsActivity : Activity() {
         }.toTypedArray()
         val set = MicAccess.allowedSet(this)
         val checked = BooleanArray(pkgs.size) { i -> if (i == 0) MicAccess.allowAll(this) else pkgs[i] in set }
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(L.t("Кто может слышать телефон"))
             .setMultiChoiceItems(labels, checked) { _, i, c -> checked[i] = c }
             .setNegativeButton(L.t("Отмена"), null)
@@ -92,6 +92,9 @@ class SettingsActivity : Activity() {
 
     private fun build() {
         val (s, r) = Ui.page(this, L.t("Настройки"), L.t("Всё подобрано автоматически. Менять нужно только при проблемах"))
+        // страница строится заново после каждого изменения: остаёмся на том же месте (и на той же строке с пульта)
+        val oldY = if (::sv.isInitialized) sv.scrollY else 0
+        val oldFocus = if (::root.isInitialized) root.indexOfChild(root.focusedChild) else -1
         root = r
         sv = s
         Ui.section(r, L.t("КАЧЕСТВО КАРТИНКИ"))
@@ -129,9 +132,10 @@ class SettingsActivity : Activity() {
         Ui.add(r, toggle(L.t("Курсор на управляемом Android"), "show_cursor", true, L.t("Показывать круглый курсор поверх экрана управляемого Android-устройства.")), 8f)
         Ui.section(r, L.t("ВНЕШНИЙ ВИД"))
         Ui.add(r, Ui.row(this, "Язык / Language / Тіл", L.label(), "") {
-            android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            android.app.AlertDialog.Builder(this, R.style.FamilyDialog)
                 .setTitle("Язык / Language / Тіл")
-                .setItems(L.labels().toTypedArray()) { _, i ->
+                .setSingleChoiceItems(L.labels().toTypedArray(), L.index()) { d, i ->
+                    d.dismiss()
                     L.set(this, L.CODES[i])
                     recreate()
                 }.show()
@@ -183,5 +187,6 @@ class SettingsActivity : Activity() {
         Ui.add(r, Ui.card(this, L.t("Это устройство"), c.report()), 8f)
         Ui.hint(r, L.t("При каждом подключении оба устройства сообщают свои возможности, и приложение показывает, какие параметры подобрало. Ограничений для мощных устройств нет, пока вы сами не задали их выше."))
         setContentView(s)
+        if (oldY > 0 || oldFocus >= 0) s.post { r.getChildAt(oldFocus)?.requestFocus(); s.scrollTo(0, oldY) }
     }
 }

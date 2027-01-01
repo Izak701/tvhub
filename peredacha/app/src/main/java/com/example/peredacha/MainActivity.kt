@@ -175,15 +175,21 @@ class MainActivity : Activity(), TransferUi {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setPadding(dp(18f), dp(24f), dp(18f), dp(24f))
+        root.clipToPadding = false
+        root.clipChildren = false
         scroll.addView(root)
         setContentView(scroll)
+        Look.appear(this, root)
 
         val head = LinearLayout(this)
-        head.orientation = LinearLayout.VERTICAL
-        head.setPadding(dp(18f), dp(14f), dp(18f), dp(14f))
-        head.background = bg(24f, Color.parseColor("#33FFFFFF"))
-        head.addView(label(L.t("Передача"), 28f, Color.WHITE, true))
-        head.addView(label(L.t("Отправляйте файлы и текст между устройствами по Wi‑Fi или Bluetooth. Подойдёт и обычный роутер, и точка доступа с телефона."), 13f, Color.parseColor("#B3FFFFFF"), false))
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(dp(4f), dp(8f), dp(4f), dp(4f))
+        head.addView(android.widget.ImageView(this).also { it.setImageDrawable(applicationInfo.loadIcon(packageManager)) }, LinearLayout.LayoutParams(dp(52f), dp(52f)))
+        val names = LinearLayout(this)
+        names.orientation = LinearLayout.VERTICAL
+        head.addView(names, LinearLayout.LayoutParams(0, -2, 1f).also { it.marginStart = dp(14f) })
+        names.addView(label(L.t("Передача"), 26f, Color.WHITE, true))
+        names.addView(label(L.t("Отправляйте файлы и текст между устройствами по Wi‑Fi или Bluetooth. Подойдёт и обычный роутер, и точка доступа с телефона."), 13f, Color.parseColor("#B3FFFFFF"), false))
         root.addView(head)
 
         // ---- карточка передачи: всегда сверху, видна сразу ----
@@ -228,14 +234,15 @@ class MainActivity : Activity(), TransferUi {
 
         val tabs = LinearLayout(this)
         tabs.orientation = LinearLayout.HORIZONTAL
-        tabs.setPadding(0, dp(16f), 0, dp(8f))
+        tabs.setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+        tabs.background = GradientDrawable().apply { setColor(0x1AFFFFFF); cornerRadius = dp(26f).toFloat() }
         tabWifi = tabView(L.t("Отправить")) { showTab(0) }
         tabBt = tabView(L.t("Получить")) { showTab(1) }
-        tabs.addView(tabWifi, LinearLayout.LayoutParams(0, dp(52f), 1f).also { it.marginEnd = dp(8f) })
+        tabs.addView(tabWifi, LinearLayout.LayoutParams(0, dp(46f), 1f))
         tabHist = tabView(L.t("Принятые")) { showTab(2) }
-        tabs.addView(tabBt, LinearLayout.LayoutParams(0, dp(52f), 1f).also { it.marginEnd = dp(8f) })
-        tabs.addView(tabHist, LinearLayout.LayoutParams(0, dp(52f), 1f))
-        root.addView(tabs)
+        tabs.addView(tabBt, LinearLayout.LayoutParams(0, dp(46f), 1f))
+        tabs.addView(tabHist, LinearLayout.LayoutParams(0, dp(46f), 1f))
+        root.addView(tabs, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(18f); it.bottomMargin = dp(8f) })
 
         wifiPane = buildWifiPane()
         btPane = buildBtPane()
@@ -273,9 +280,10 @@ class MainActivity : Activity(), TransferUi {
             v.setOnClickListener { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CloudLite.REPO_URL))) } catch (e: Throwable) { toast(CloudLite.REPO_URL) } }
         })
         root.addView(button("Язык / Language / Тіл: " + L.label()) {
-            AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            AlertDialog.Builder(this, R.style.FamilyDialog)
                 .setTitle("Язык / Language / Тіл")
-                .setItems(L.labels().toTypedArray()) { _, i ->
+                .setSingleChoiceItems(L.labels().toTypedArray(), L.index()) { d, i ->
+                    d.dismiss()
                     L.set(this, L.CODES[i])
                     recreate()
                 }.show()
@@ -362,15 +370,16 @@ class MainActivity : Activity(), TransferUi {
         return v
     }
 
-    private fun bg(radius: Float, base: Int, focusFill: Int = Color.parseColor("#55FFFFFF")): StateListDrawable {
+    private fun bg(radius: Float, base: Int, focusFill: Int = 0): StateListDrawable {
         val s = StateListDrawable()
         val f = GradientDrawable()
-        f.setColor(focusFill)
-        f.setStroke(dp(3f), accent)
+        f.orientation = GradientDrawable.Orientation.TL_BR
+        f.colors = if (focusFill == 0) intArrayOf(tint(0x73), tint(0x38)) else intArrayOf(focusFill, focusFill)
+        f.setStroke(dp(2f), accent)
         f.cornerRadius = dp(radius).toFloat()
         val half = (((base ushr 24) / 2) shl 24) or (base and 0x00FFFFFF)
         val n = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(base, half))
-        n.setStroke(dp(1f), Color.parseColor("#26FFFFFF"))
+        n.setStroke(dp(1f), Color.parseColor("#1FFFFFFF"))
         n.cornerRadius = dp(radius).toFloat()
         s.addState(intArrayOf(android.R.attr.state_focused), f)
         s.addState(intArrayOf(android.R.attr.state_pressed), f)
@@ -380,7 +389,7 @@ class MainActivity : Activity(), TransferUi {
 
     private fun tint(a: Int) = (accent and 0x00FFFFFF) or (a shl 24)
 
-    private fun button(text: String, onClick: () -> Unit): TextView {
+    private fun button(text: String, icon: android.graphics.drawable.Drawable? = null, onClick: () -> Unit): TextView {
         val b = TextView(this)
         b.text = text
         b.textSize = 17f
@@ -389,7 +398,15 @@ class MainActivity : Activity(), TransferUi {
         b.setPadding(dp(18f), dp(14f), dp(18f), dp(14f))
         b.isFocusable = true
         b.isClickable = true
-        b.background = bg(24f, Color.parseColor("#33FFFFFF"))
+        b.background = bg(20f, Color.parseColor("#24FFFFFF"))
+        b.stateListAnimator = android.animation.AnimatorInflater.loadStateListAnimator(this, R.animator.family_focus)
+        (icon ?: Look.tile(this, text))?.let {
+            b.textSize = 16f
+            b.text = text.removePrefix("↻").trim()
+            b.setCompoundDrawablesRelativeWithIntrinsicBounds(it, null, null, null)
+            b.compoundDrawablePadding = dp(14f)
+            b.setPadding(dp(14f), dp(13f), dp(16f), dp(13f))
+        }
         b.setOnClickListener { onClick() }
         return b
     }
@@ -412,8 +429,9 @@ class MainActivity : Activity(), TransferUi {
     }
 
     private fun section(parent: LinearLayout, text: String) {
-        val l = label(text, 15f, Color.parseColor("#99FFFFFF"), true)
-        l.setPadding(0, dp(18f), 0, dp(2f))
+        val l = label(text, 12f, Color.parseColor("#8CFFFFFF"), true)
+        l.letterSpacing = 0.08f
+        l.setPadding(0, dp(24f), 0, dp(4f))
         parent.addView(l)
     }
 
@@ -421,7 +439,7 @@ class MainActivity : Activity(), TransferUi {
         val c = LinearLayout(this)
         c.orientation = LinearLayout.VERTICAL
         c.setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
-        c.background = bg(22f, tint(0x22))
+        c.background = bg(20f, tint(0x26))
         c.addView(label(title, 17f, Color.WHITE, true))
         val b = label(body, 15f, Color.parseColor("#E6FFFFFF"), false)
         b.setLineSpacing(0f, 1.15f)
@@ -492,6 +510,8 @@ class MainActivity : Activity(), TransferUi {
         p.orientation = LinearLayout.VERTICAL
         p.addView(stepCard(L.t("Как получить"), L.t("1. Нажмите большую кнопку ниже.\n2. На втором устройстве откройте «Отправить» и выберите это устройство.\n3. Когда придёт запрос — нажмите «Принять».")))
         masterBtn = button(L.t("Включить приём")) { toggleAllReceive() }
+        masterBtn.setCompoundDrawablesRelative(null, null, null, null)
+        masterBtn.background = bg(24f, tint(0x80))
         masterBtn.textSize = 20f
         masterBtn.gravity = Gravity.CENTER
         masterBtn.setPadding(dp(18f), dp(22f), dp(18f), dp(22f))
@@ -547,7 +567,8 @@ class MainActivity : Activity(), TransferUi {
         if (!::masterBtn.isInitialized) return
         val on = wifiOn || btOn
         masterBtn.text = if (on) L.t("Приём включён ✓\n(нажмите, чтобы выключить)") else L.t("Включить приём")
-        masterBtn.setTextColor(if (on) accent else Color.WHITE)
+        masterBtn.setTextColor(Color.WHITE)
+        masterBtn.background = bg(24f, if (on) Color.parseColor("#802FB36A") else tint(0x99))
     }
 
     // ---- поиск по подсети: нужен, когда одно устройство раздаёт Wi‑Fi (там обычный поиск часто молчит) ----
@@ -592,8 +613,12 @@ class MainActivity : Activity(), TransferUi {
         histPane.visibility = if (i == 2) View.VISIBLE else View.GONE
         for ((k, t) in listOf(tabWifi, tabBt, tabHist).withIndex()) {
             val on = k == i
-            t.background = bg(26f, if (on) tint(0x55) else Color.parseColor("#33FFFFFF"))
-            t.setTextColor(if (on) accent else Color.WHITE)
+            t.background = StateListDrawable().also { s ->
+                fun fill(a: Int, b: Int, ring: Int) = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(a, b)).apply { cornerRadius = dp(23f).toFloat(); if (ring != 0) setStroke(dp(2f), ring) }
+                s.addState(intArrayOf(android.R.attr.state_focused), if (on) fill(accent, tint(0xB3), Color.WHITE) else fill(tint(0x66), tint(0x33), accent))
+                s.addState(intArrayOf(), if (on) fill(accent, tint(0xB3), 0) else fill(0, 0, 0))
+            }
+            t.setTextColor(if (on) Look.onAccent(accent) else Color.parseColor("#B3FFFFFF"))
             t.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
         }
         if (i == 0) {
@@ -644,7 +669,7 @@ class MainActivity : Activity(), TransferUi {
                 latch.countDown()
             } else {
                 val what = if (isText) L.t("текстовое сообщение") else L.f("файл «{}» ({})", name, Proto.fmt(size))
-                askDialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                askDialog = AlertDialog.Builder(this, R.style.FamilyDialog)
                     .setTitle(L.t("Входящая передача"))
                     .setMessage(L.f("{} хочет отправить вам {}.", from, what))
                     .setCancelable(false)
@@ -729,7 +754,7 @@ class MainActivity : Activity(), TransferUi {
         val link = Regex("""https?://\S+""").find(text)?.value
         ui.post {
             if (isFinishing) return@post
-            val b = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            val b = AlertDialog.Builder(this, R.style.FamilyDialog)
             if (link != null) b.setNeutralButton(L.t("Открыть")) { _, _ -> openLink(link) }
             b
                 .setTitle(L.f("Текст от {}", from))
@@ -764,7 +789,7 @@ class MainActivity : Activity(), TransferUi {
             if (su.isNotEmpty()) sendFiles(t, su) else sendText(t, st ?: "")
             return
         }
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(t.label)
             .setItems(
                 (listOf(L.t("Мои файлы: приложения, фото, видео, музыка"), L.t("Файл из другого приложения"), L.t("Написать текст")) +
@@ -849,7 +874,7 @@ class MainActivity : Activity(), TransferUi {
         }
         box.addView(et)
         box.setPadding(dp(16f), dp(8f), dp(16f), 0)
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(L.t("Текст для отправки"))
             .setView(box)
             .setPositiveButton(L.t("Отправить")) { _, _ ->
@@ -1149,7 +1174,7 @@ class MainActivity : Activity(), TransferUi {
             peersBox.addView(l)
             return
         }
-        for (p in peers.values) addBtn(peersBox, button(p.label) { chooseWhat(p) })
+        for (p in peers.values) addBtn(peersBox, button(p.label, Look.phone(this)) { chooseWhat(p) })
     }
 
     // =====================================================================
@@ -1211,7 +1236,7 @@ class MainActivity : Activity(), TransferUi {
             } catch (e: SecurityException) {
                 d.address
             }
-            addBtn(btBox, button(nm + "  (" + d.address + ")") { chooseWhat(BtTarget(d, nm)) })
+            addBtn(btBox, button(nm + "  (" + d.address + ")", Look.bt(this)) { chooseWhat(BtTarget(d, nm)) })
         }
     }
 
@@ -1359,7 +1384,7 @@ class MainActivity : Activity(), TransferUi {
         }
         val df = SimpleDateFormat("d MMM, HH:mm", Locale("ru"))
         for (it in l) {
-            val b = button(it.name + "\n" + Proto.fmt(it.size) + "  ·  " + df.format(Date(it.time))) { fileActions(it) }
+            val b = button(it.name + "\n" + Proto.fmt(it.size) + "  ·  " + df.format(Date(it.time)), Look.file(this, isImage(it.name), isVideo(it.name))) { fileActions(it) }
             b.setLineSpacing(0f, 1.1f)
             addBtn(histBox, b)
         }
@@ -1399,7 +1424,7 @@ class MainActivity : Activity(), TransferUi {
             saveHistory(l)
             refreshHist()
         }
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(it.name)
             .setItems(labels.toTypedArray()) { _, w -> acts[w]() }
             .show()
@@ -1471,7 +1496,7 @@ class MainActivity : Activity(), TransferUi {
                     tv.setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
                     val sv = ScrollView(this)
                     sv.addView(tv)
-                    AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    AlertDialog.Builder(this, R.style.FamilyDialog)
                         .setTitle(it.name)
                         .setView(sv)
                         .setPositiveButton(L.t("Закрыть"), null)
@@ -1504,7 +1529,7 @@ class MainActivity : Activity(), TransferUi {
         if (again) return
         if (kinoMode() == 1) { playInKino(name, uri); return }
         if (isFinishing || !hasWindowFocus()) return
-        val d = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Включить в Kino?")).setMessage(name)
+        val d = AlertDialog.Builder(this, R.style.FamilyDialog).setTitle(L.t("Включить в Kino?")).setMessage(name)
             .setPositiveButton(L.t("Смотреть")) { _, _ -> playInKino(name, uri) }
             .setNeutralButton(L.t("Всегда включать сразу")) { _, _ -> getSharedPreferences("kino_open", MODE_PRIVATE).edit().putInt("mode", 1).apply(); playInKino(name, uri) }
             .setNegativeButton(L.t("Нет"), null).show()
@@ -1531,7 +1556,7 @@ class MainActivity : Activity(), TransferUi {
 
     private fun showAutoSync() {
         if (AutoSync.on(this)) {
-            AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            AlertDialog.Builder(this, R.style.FamilyDialog)
                 .setTitle(L.t("Автоотправка фото и видео"))
                 .setMessage(AutoSync.label(this))
                 .setPositiveButton(L.t("Выключить")) { _, _ -> AutoSync.disable(this); toast(L.t("Выключено")) }
@@ -1540,7 +1565,7 @@ class MainActivity : Activity(), TransferUi {
         }
         val list = peers.values.toList()
         if (list.isEmpty()) { toast(L.t("Сначала найдите устройство во вкладке Wi‑Fi (на ТВ включите приём)")); return }
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(L.t("Куда отправлять новые снимки с камеры?"))
             .setItems(list.map { it.label }.toTypedArray()) { _, i ->
                 val t = list[i]
@@ -1576,7 +1601,7 @@ class MainActivity : Activity(), TransferUi {
     private fun offerLauncher(name: String, uri: String) {
         val kind = launcherKind(name) ?: return
         if (!launcherInstalled() || isFinishing) return
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(if (kind == "m3u") L.t("Получен плейлист") else L.t("Получены настройки лаунчера"))
             .setMessage(L.f("«{}» можно сразу применить в лаунчере.", name))
             .setPositiveButton(L.t("Применить")) { _, _ -> sendToLauncher(uri, kind) }

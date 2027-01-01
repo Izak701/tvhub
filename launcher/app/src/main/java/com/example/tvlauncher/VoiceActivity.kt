@@ -41,7 +41,7 @@ class VoiceActivity : Activity() {
         var ask: VoiceAsk? = null
         var heard = ""
         var done = false
-        val dlg = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dlg = android.app.AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(L.t("Скажите: «открой YouTube» или название фильма")).setView(tv)
             .setPositiveButton(L.t("Готово"), null)
             .setNegativeButton(L.t("Отмена"), null)
@@ -115,7 +115,7 @@ class VoiceActivity : Activity() {
         fun chooseMic(a: Activity, first: Boolean = false, then: () -> Unit = {}) {
             val cur = modes.indexOf(mode(a)).coerceAtLeast(0)
             var picked = false
-            val dlg = android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            val dlg = android.app.AlertDialog.Builder(a, R.style.FamilyDialog)
                 .setTitle(L.t("Микрофон для голосового поиска"))
                 .setSingleChoiceItems(names().toTypedArray(), cur) { d, w ->
                     picked = true; prefs(a).edit().putString("voice_mic", modes[w]).apply(); d.dismiss(); then()

@@ -1,5 +1,6 @@
 package com.kino.app.data
 
+import com.kino.app.R
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -130,7 +131,7 @@ object Updater {
 
     // ---------------- UI ----------------
 
-    private fun dialog(act: Activity) = AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    private fun dialog(act: Activity) = AlertDialog.Builder(act, R.style.FamilyDialog)
 
     /** Проверка при запуске: не чаще раза в 12 часов, молча, если обновлений нет. */
     fun autoCheck(act: Activity) {

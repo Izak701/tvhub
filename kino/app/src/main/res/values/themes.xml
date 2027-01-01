@@ -13,6 +13,9 @@
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/surface</item>
+        <item name="materialAlertDialogTheme">@style/Kino.Dialog</item>
+        <item name="alertDialogTheme">@style/Kino.Dialog</item>
+        <item name="android:alertDialogTheme">@style/FamilyDialog</item>
     </style>
 
     <style name="Theme.Kino.Fullscreen" parent="Theme.Kino">

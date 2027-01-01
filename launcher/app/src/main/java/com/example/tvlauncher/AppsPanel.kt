@@ -201,6 +201,25 @@ object AppsPanel {
         p.dialog.show()
     }
 
+    fun blank(ctx: Context): Drawable = android.graphics.drawable.ShapeDrawable().apply { paint.color = 0; val s = (32 * ctx.resources.displayMetrics.density).toInt(); setBounds(0, 0, s, s) }
+
+    /** Иконки приложений слева у пунктов списка; читаются в фоне. */
+    fun iconsFor(ctx: Context, apps: List<AppInfo>, views: List<TextView>) {
+        val s = (32 * ctx.resources.displayMetrics.density).toInt()
+        apps.forEachIndexed { i, a ->
+            val tv = views.getOrNull(i) ?: return@forEachIndexed
+            pool.execute {
+                val ic = icons[a.pkg] ?: load(ctx, a, s * 3 / 2)?.also { icons[a.pkg] = it } ?: return@execute
+                main.post {
+                    val d = android.graphics.drawable.BitmapDrawable(ctx.resources, ic.bmp).apply { setBounds(0, 0, s, s) }
+                    val now = tv.compoundDrawablesRelative
+                    now[2]?.let { it.setBounds(0, 0, it.intrinsicWidth, it.intrinsicHeight) }
+                    tv.setCompoundDrawablesRelative(d, null, now[2], null)
+                }
+            }
+        }
+    }
+
     private const val PAD = 20f
     private const val TILE_H = 72f
 

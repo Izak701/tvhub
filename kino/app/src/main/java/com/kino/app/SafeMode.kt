@@ -69,7 +69,7 @@ object SafeMode {
         shown = true
         a.window.decorView.postDelayed({
             if (a.isFinishing || a.isDestroyed) return@postDelayed
-            val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("Безопасный режим")
+            val d = AlertDialog.Builder(a, R.style.FamilyDialog).setTitle("Безопасный режим")
                 .setMessage("Приложение закрылось с ошибкой 3 раза подряд, поэтому тяжёлые функции пока выключены. Настройки и история на месте.\n\nПроверьте обновление: возможно, ошибку уже исправили.")
                 .setPositiveButton("Проверить обновление") { _, _ -> update() }
                 .setNeutralButton("Обычный режим") { _, _ -> leave(a) }

@@ -76,7 +76,7 @@ object Power {
     // ---------- выключение ----------
 
     fun askOff(a: Activity) {
-        val d = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        val d = AlertDialog.Builder(a, R.style.FamilyDialog)
             .setTitle(L.t("Выключить устройство?"))
             .setMessage(L.t("Включить его потом можно будет только кнопкой питания."))
             .setPositiveButton(L.t("Выключить")) { _, _ -> off(a) }

@@ -166,7 +166,7 @@ class ConnectActivity : Activity() {
             if ((o.optString("os") != "android") != (kind == "pc")) continue
             n++
             val id = o.optString("id")
-            val row = Ui.row(this, o.optString("name"), o.optString("ip"), L.t("Нажмите — подключиться сразу, без PIN. Удерживайте — забыть.")) { connectSaved(o) }
+            val row = Ui.row(this, o.optString("name"), o.optString("ip"), L.t("Нажмите — подключиться сразу, без PIN. Удерживайте — забыть."), if (kind == "pc") Look.computer(this) else Look.phone(this)) { connectSaved(o) }
             row.setOnLongClickListener {
                 Ui.confirm(this, L.t("Забыть устройство?"), o.optString("name"), L.t("Забыть"), L.t("Отмена"), { forgetDevice(id) })
                 true
@@ -282,7 +282,7 @@ class ConnectActivity : Activity() {
         synchronized(found) {
             for ((ip, o) in found) {
                 val name = o.optString("name", ip)
-                Ui.add(list, Ui.row(this, name, ip, if (kind == "pc") L.t("Компьютер") else L.t("Android-устройство")) { tryConnect(ip, name, o.optString("id")) }, 8f)
+                Ui.add(list, Ui.row(this, name, ip, if (kind == "pc") L.t("Компьютер") else L.t("Android-устройство"), if (kind == "pc") Look.computer(this) else Look.phone(this)) { tryConnect(ip, name, o.optString("id")) }, 8f)
             }
         }
         status.text = L.t("Выберите устройство:")
@@ -357,7 +357,7 @@ class ConnectActivity : Activity() {
         val msg = L.f("Устройство: {}\n{}\n\nЭтот телефон:\n{}\n\n", target.name, target.report(), me.report()) +
             L.f("Картинка с устройства сюда: {}\n({})\n\n", down.text(), down.why) +
             L.f("Экран телефона на устройство: {}\n({})\n\nПрименить эти параметры?", up.text(), up.why)
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder(this, R.style.FamilyDialog)
             .setTitle(L.t("Подобраны оптимальные параметры"))
             .setMessage(msg)
             .setCancelable(false)
