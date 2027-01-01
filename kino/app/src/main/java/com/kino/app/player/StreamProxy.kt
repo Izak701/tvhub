@@ -80,39 +80,20 @@ object StreamProxy {
         val type = Uri.parse(url).getQueryParameter("mime") ?: "application/octet-stream"
         if (m != null) status(out, 206, type, end - start + 1, "Accept-Ranges: bytes\r\nContent-Range: bytes $start-$end/$size\r\n")
         else status(out, 200, type, size, "Accept-Ranges: bytes\r\n")
-        val b = ByteArray(65536)
-        var pos = start
-        while (pos <= end) {
-            val to = minOf(end, pos + CHUNK - 1)
-            var tries = 0
-            while (true) {
-                try {
-                    val cn = URL(url).openConnection() as HttpURLConnection
-                    cn.connectTimeout = 15000; cn.readTimeout = 30000
-                    cn.setRequestProperty("User-Agent", YT_UA)
-                    cn.setRequestProperty("Range", "bytes=$pos-$to")
-                    if (cn.responseCode >= 400) { cn.disconnect(); throw java.io.IOException("HTTP ${cn.responseCode}") }
-                    cn.inputStream.use { i ->
-                        while (pos <= to) {
-                            val r = i.read(b, 0, minOf(b.size.toLong(), to - pos + 1).toInt())
-                            if (r < 0) break
-                            out.write(b, 0, r)   // плеер закрыл соединение — тут вылетит исключение, и мы выйдем
-                            pos += r
-                        }
-                    }
-                    cn.disconnect()
-                    break
-                } catch (e: java.net.SocketException) {
-                    if (e.message?.contains("Broken pipe") == true || e.message?.contains("reset") == true) return
-                    if (++tries >= 4) return
-                    Thread.sleep(300L * tries)   // отказ часто мгновенный: сразу повторять бесполезно
-                } catch (e: java.io.IOException) {
-                    if (++tries >= 4) return
-                    Thread.sleep(300L * tries)   // отказ часто мгновенный: сразу повторять бесполезно
-                }
-            }
-            if (pos <= to) return // кусок не дочитали и за четыре попытки
+        // связь пропала — ждём её до двух минут, видео на это время просто стоит
+        val r = Chunks({ a, z ->
+            val cn = URL(url).openConnection() as HttpURLConnection
+            cn.connectTimeout = 15000; cn.readTimeout = 30000
+            cn.setRequestProperty("User-Agent", YT_UA)
+            cn.setRequestProperty("Range", "bytes=$a-$z")
+            val code = cn.responseCode
+            if (code >= 400) { cn.disconnect(); if (code < 500 && code != 408 && code != 429) throw Chunks.Denied(code) else throw java.io.IOException("HTTP $code") }
+            object : java.io.FilterInputStream(cn.inputStream) { override fun close() { cn.disconnect() } }
+        }, { b, n -> out.write(b, 0, n) }).run(start, end, CHUNK, 120_000, { net(it) }) { bad ->
+            trouble = if (bad) NET else 0
+            com.kino.app.Trail.add("сеть", if (bad) "YouTube: связь прервалась, жду" else "YouTube: связь вернулась")
         }
+        if (r != Chunks.End.DONE) { trouble = if (r == Chunks.End.DENIED) DENIED else NET; com.kino.app.Trail.add("сеть", "YouTube: поток остановлен ($r)"); return }
         out.flush()
     }
 

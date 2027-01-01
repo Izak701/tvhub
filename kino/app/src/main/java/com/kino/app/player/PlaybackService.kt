@@ -1027,6 +1027,23 @@ class PlaybackService : Service() {
         return true
     }
 
+    private var freshUri: String? = null
+    private var freshAt = 0L
+    private var freshN = 0
+
+    /** Ролик YouTube по новой ссылке с того же места: старая устарела или сменилась сеть (Wi‑Fi ↔ мобильная). false — три раза не помогло. */
+    private fun freshYoutube(at: Long): Boolean {
+        val u = current()?.uri ?: return false
+        val now = System.currentTimeMillis()
+        if (u != freshUri || now - freshAt > 180_000) freshN = 0
+        if (freshN >= 3) return false
+        freshUri = u; freshAt = now; freshN++
+        com.kino.app.Trail.add("плеер", "YouTube: беру свежую ссылку, место ${fmtMs(at)}")
+        listener?.onInfo("Видео остановилось — беру свежую ссылку")
+        YouTube.forgetCaches(); playCurrent(at)
+        return true
+    }
+
     private fun netErr(at: Long) {
         val m = "Интернет слишком медленный или связь пропала. Место ${fmtMs(at)} сохранено."
         com.kino.app.Trail.add("плеер", "ОШИБКА СЕТИ на ${fmtMs(at)}")
@@ -1053,7 +1070,7 @@ class PlaybackService : Service() {
         if (tooManyRestarts()) { err("Видео постоянно обрывается. Попробуйте другое качество или откройте позже."); return }
         listener?.onInfo("Связь с видео прервалась — продолжаю с ${at / 60000}:${"%02d".format(at / 1000 % 60)}")
         val yt = YouTube.isYoutube(it.uri)
-        if (yt) { YouTube.forgetCaches(); playCurrent(at, keepQuality = true); return }
+        if (yt) { if (StreamProxy.trouble != StreamProxy.DENIED || !freshYoutube(at)) { YouTube.forgetCaches(); playCurrent(at, keepQuality = true) }; return }
         // сайт: ссылка могла протухнуть — свежая со страницы продолжит с текущего места
         if (referer.startsWith("http") && listener?.onNeedFreshLink() == true) return
         playCurrent(at, keepQuality = true)
@@ -1130,7 +1147,8 @@ class PlaybackService : Service() {
             if (stallSince == 0L) { stallSince = now; return }
             if (now - stallSince < 15_000) return
             // данные ещё идут из сети — дело не в декодере: ждём до 45 с, потом открываем ту же ссылку заново
-            if ((netWaiting() || cloudFile) && current()?.uri?.let { u -> YouTube.isYoutube(u) } != true) {
+            val yt = current()?.uri?.let { u -> YouTube.isYoutube(u) } == true
+            if (if (yt) StreamProxy.waitingNet || StreamProxy.trouble == StreamProxy.NET else netWaiting() || cloudFile) {
                 if (!stallTold) {
                     stallTold = true
                     prefs().edit().putLong("net_slow_at", now).apply()
@@ -1145,6 +1163,7 @@ class PlaybackService : Service() {
             }
             stallSince = 0L
             when {
+                yt && StreamProxy.trouble == StreamProxy.DENIED -> if (!freshYoutube(t)) netErr(resumeAt())
                 stallStep <= 1 && hw && !swDecode -> {
                     stallStep = 2; swDecode = true
                     listener?.onInfo("Видео не идёт — пробую программное декодирование")
@@ -1156,7 +1175,9 @@ class PlaybackService : Service() {
                 }
                 stallStep <= 2 -> {
                     stallStep = 3
-                    err("Видео не идёт: сервер не отдаёт поток. Попробуйте другое качество или источник.")
+                    // YouTube: берём свежую ссылку; не помогло — окно с «Повторить», место не теряется
+                    if (!yt) err("Видео не идёт: сервер не отдаёт поток. Попробуйте другое качество или источник.")
+                    else if (!freshYoutube(t)) netErr(resumeAt())
                 }
             }
         }
