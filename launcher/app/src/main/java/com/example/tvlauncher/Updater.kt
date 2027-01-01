@@ -561,7 +561,7 @@ object Updater {
                     val pr = java.util.concurrent.atomic.AtomicReference<Prog?>()
                     ui.post { pr.set(Prog.show(a, "${u.label} ${u.name} · ${k + 1} / ${list.size}")) }
                     val t0 = System.currentTimeMillis()
-                    try { download(a, u.url, f) { got, total -> ui.post { pr.get()?.set(got, total, t0) } } }
+                    try { FastDownload.run(u.url, f, "TvHub-Updater") { got, total -> ui.post { pr.get()?.set(got, total, t0) } } }
                     finally { ui.post { pr.get()?.close() } }
                     val saved = publish(a, u, f)
                     out.add(saved)

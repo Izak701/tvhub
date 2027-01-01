@@ -224,7 +224,7 @@ class ShortsActivity : AppCompatActivity() {
             val u = uri ?: return
             val t = ++token
             Thread {
-                val q = runCatching { YouTube.shortStreams(u) }
+                val q = runCatching { if (YouTube.isYoutube(u)) YouTube.shortStreams(u) else listOf(PlaybackService.Quality("", u, 1)) }
                 ui.post {
                     if (t != token || isFinishing || isDestroyed) return@post
                     val l = q.getOrNull()
