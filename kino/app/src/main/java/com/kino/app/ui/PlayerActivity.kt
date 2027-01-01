@@ -1198,6 +1198,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
      */
     private fun soundNeighbour(uri: String, tries: Int) {
         val s = svc ?: return
+        if (!com.kino.app.player.IntroFinder.intros(this)) return
         if (isDestroyed || s.current()?.uri != uri || soundSegs.any { it.cat == "intro" && it.sure }) return
         if (soundNear != uri) { soundNear = uri; soundNearN = 0 }
         if (soundNearN >= 2) return
@@ -1223,7 +1224,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     /** Следующая серия уже известна: слушаем её заранее, чтобы кнопка была готова к началу заставки. */
     private fun soundAhead(d: EpisodeDriver, e: EpisodeDriver.Ep, url: String) {
-        if (!com.kino.app.player.IntroFinder.on(this)) return
+        if (!com.kino.app.player.IntroFinder.intros(this)) return
         soundOther(epFullName(d, e), url, e.href.ifBlank { d.page })
     }
 

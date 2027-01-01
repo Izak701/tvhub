@@ -49,7 +49,9 @@ object IntroFinder {
     @Volatile private var school: SoundSchool? = null
     @Volatile private var adSchool: SoundSchool? = null
 
-    fun on(c: Context) = (Segments.introMode(c) != Segments.OFF && prefs(c).getBoolean("ai_intro", true)) || ads(c)
+    fun on(c: Context) = intros(c) || ads(c)
+    /** Искать ли заставки: только ради них слушаем ещё и соседние серии. */
+    fun intros(c: Context) = Segments.introMode(c) != Segments.OFF && prefs(c).getBoolean("ai_intro", true)
     fun ads(c: Context) = Segments.adMode(c) != Segments.OFF
     private fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private fun log(s: String) = android.util.Log.i("KinoSound", s)
