@@ -54,7 +54,7 @@ ok $([ $i -lt 60 ] && echo 1 || echo 0) "реклама пропущена са�
 adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh tv"; adb shell wm size 1920x1080; adb shell wm density 320; sleep 2
 adb logcat -c; ad 7 "Третий сериал" 20000; for i in $(seq 1 30); do sleep 1; p=$(pos); [ "${p:-0}" -ge 22000 ] && break; done
 k() { for x in "$@"; do adb shell input keyevent KEYCODE_DPAD_$x; sleep 0.4; done; }
-k DOWN DOWN LEFT LEFT LEFT LEFT LEFT LEFT RIGHT RIGHT; shot 99_tv_rec0; k CENTER; sleep 7; shot 99_tv_rec
+k DOWN DOWN; shot 99_tv_rec0; k CENTER; sleep 7; shot 99_tv_rec
 ok $(ui | grep -q 'Стоп' && echo 1 || echo 0) "ТВ: запись начата с пульта, «Стоп» виден без меню"
 k CENTER; sleep 2; shot 99_tv_pick; ok $(ui | grep -q 'Что это?' && echo 1 || echo 0) "ТВ: второе нажатие ОК — выбор, что это"
 k DOWN CENTER; for i in $(seq 1 30); do sleep 2; adb logcat -d -s KinoSound:V | grep -q 'отметка ending' && break; done

@@ -1280,6 +1280,8 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun drawRec() {
         val b = recBtn ?: return; val on = markFrom >= 0
         b.visibility = if (on || soundReq() != null) View.VISIBLE else View.GONE
+        // пульт: ▼ со строки перемотки — сразу на запись
+        if (!ytLayout) seek.nextFocusDownId = if (b.visibility == View.VISIBLE) b.id else View.NO_ID
         b.setImageResource(if (on) R.drawable.ic_rec_stop else R.drawable.ic_rec)
         b.contentDescription = if (on) "Остановить запись отметки" else "Начать запись отметки"
     }
@@ -2242,7 +2244,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         findViewById<View>(R.id.rotateBtn).let { rot ->
             val bar = rot.parent as android.view.ViewGroup
             recBtn = ImageButton(this, null, 0, R.style.CtrlBtn).apply {
-                imageTintList = null; visibility = View.GONE
+                id = View.generateViewId(); nextFocusUpId = R.id.seek; imageTintList = null; visibility = View.GONE
                 setOnClickListener { markPart(); scheduleHide() }
             }
             bar.addView(recBtn, bar.indexOfChild(rot) + 1, android.widget.LinearLayout.LayoutParams(rot.layoutParams as android.widget.LinearLayout.LayoutParams))
