@@ -31,10 +31,14 @@ object Segments {
     fun setMode(c: Context, cat: String, m: String) = prefs(c).edit().putString("sb_$cat", m).apply()
     /** Находим сами в сериалах, в SponsorBlock таких нет. */
     const val RECAP = "recap"; const val TEASER = "teaser"; const val AD = "ad"
-    fun name(cat: String) = when (cat) { RECAP -> "Пересказ прошлых серий"; TEASER -> "Анонс следующей серии"; AD -> "Реклама"; else -> CATS[cat]?.first ?: "вставка" }
-    fun color(cat: String) = if (cat == AD) 0xFF00D400.toInt() else if (cat == RECAP || cat == TEASER) 0xFF008FD6.toInt() else CATS[cat]?.second ?: 0xFFAAAAAA.toInt()
+    /** Только по отметке зрителя. */
+    const val ENDING = "ending"; const val OTHER = "other"
+    /** Что предлагаем выбрать после записи отметки. */
+    val KINDS = listOf("intro" to "Вступление", ENDING to "Концовка", "outro" to "Титры", AD to "Реклама", RECAP to "Пересказ прошлых серий", TEASER to "Анонс следующей серии", OTHER to "Другое")
+    fun name(cat: String) = when (cat) { RECAP -> "Пересказ прошлых серий"; TEASER -> "Анонс следующей серии"; AD -> "Реклама"; ENDING -> "Концовка"; OTHER -> "Отмеченное"; else -> CATS[cat]?.first ?: "вставка" }
+    fun color(cat: String) = if (cat == AD) 0xFF00D400.toInt() else if (cat == RECAP || cat == TEASER) 0xFF008FD6.toInt() else if (cat == ENDING) 0xFF0202ED.toInt() else CATS[cat]?.second ?: 0xFFAAAAAA.toInt()
     /** «Пропускать сразу»: что сказать */
-    fun skipped(cat: String) = when (cat) { "outro" -> "Титры пропущены"; RECAP -> "Пересказ пропущен"; TEASER -> "Анонс пропущен"; AD -> "Реклама пропущена"; else -> "Заставка пропущена" }
+    fun skipped(cat: String) = when (cat) { "outro" -> "Титры пропущены"; RECAP -> "Пересказ пропущен"; TEASER -> "Анонс пропущен"; AD -> "Реклама пропущена"; ENDING -> "Концовка пропущена"; OTHER -> "Пропущено"; else -> "Заставка пропущена" }
     fun modeName(m: String) = MODES.firstOrNull { it.first == m }?.second ?: m
     /** категории, которые вообще запрашивать */
     fun wanted(c: Context) = CATS.keys.filter { mode(c, it) != OFF }
