@@ -34,7 +34,7 @@ object Segments {
     /** Только по отметке зрителя. */
     const val ENDING = "ending"; const val OTHER = "other"
     /** Что предлагаем выбрать после записи отметки. */
-    val KINDS = listOf("intro" to "Вступление", ENDING to "Концовка", "outro" to "Титры", AD to "Реклама", RECAP to "Пересказ прошлых серий", TEASER to "Анонс следующей серии", OTHER to "Другое")
+    val KINDS = listOf("intro" to "Вступление", ENDING to "Концовка", "outro" to "Титры", AD to "Реклама", OTHER to "Другое", RECAP to "Пересказ прошлых серий", TEASER to "Анонс следующей серии")
     fun name(cat: String) = when (cat) { RECAP -> "Пересказ прошлых серий"; TEASER -> "Анонс следующей серии"; AD -> "Реклама"; ENDING -> "Концовка"; OTHER -> "Отмеченное"; else -> CATS[cat]?.first ?: "вставка" }
     fun color(cat: String) = if (cat == AD) 0xFF00D400.toInt() else if (cat == RECAP || cat == TEASER) 0xFF008FD6.toInt() else if (cat == ENDING) 0xFF0202ED.toInt() else CATS[cat]?.second ?: 0xFFAAAAAA.toInt()
     /** «Пропускать сразу»: что сказать */
