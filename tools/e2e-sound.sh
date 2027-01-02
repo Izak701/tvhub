@@ -71,10 +71,10 @@ P
 adb shell am force-stop $PKG; adb logcat -c
 ad() { adb shell "am start -n $PKG/.ui.PlayerActivity --esal uris 'http://10.0.2.2:8001/v/snd$1.mp4' --esal names '$2 · 1 сезон Серия $1' --ei index 0 --el startAt $3" >/dev/null; }
 ad 7 "Первый сериал" 206000; for i in $(seq 1 30); do sleep 1; p=$(pos); [ "${p:-0}" -ge 208000 ] && break; done; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
-tapx 'id/moreBtn' || { adb shell input tap 700 500; sleep 1; tapx 'id/moreBtn'; }; sleep 2
-for k in 1 2 3 4 5 6; do tapx 'Отметить отрезок' && break; adb shell input swipe 1900 900 1900 400 400; sleep 1; done; sleep 2; shot 99_mark1
+for k in 1 2 3 4; do tapx 'Начать запись отметки' && break; adb shell input tap 700 500; sleep 1; done; sleep 1; shot 99_mark1
+ok $(ui | grep -q 'Остановить запись отметки\|Стоп' && echo 1 || echo 0) "одно нажатие — запись пошла"
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14; adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1
-b=$(adb logcat -d -s KinoChip:V | grep центр= | tail -1 | sed 's/.*центр=//; s/,/ /'); echo "кнопка «Конец отрезка»: $b"; adb shell input tap $b; sleep 2; shot 99_mark2; tapx 'text="Реклама"'; sleep 1; shot 99_mark3
+b=$(adb logcat -d -s KinoChip:V | grep центр= | tail -1 | sed 's/.*центр=//; s/,/ /'); echo "кнопка «Стоп»: $b"; adb shell input tap $b; sleep 2; shot 99_mark2; tapx 'text="Реклама"'; sleep 1; shot 99_mark3
 for i in $(seq 1 40); do sleep 3; adb logcat -d -s KinoSound:V | grep -q 'отметка ad' && break; done; m=$(adb logcat -d -s KinoSound:V | grep 'отметка ad' | tail -1 | sed 's/.*KinoSound: //'); echo "$m" | tee -a $R
 ok $(echo "$m" | grep -qE 'отметка ad [0-9]+–[0-9]+: [0-9]+' && echo 1 || echo 0) "реклама отмечена, отпечаток звука есть"
 adb shell am force-stop $PKG; adb logcat -c; ad 8 "Второй сериал" 100000
@@ -86,6 +86,16 @@ print(1 if a and b and abs(int(a[1])-int(b[1])-7)<=1 and abs(int(a[2])-int(b[2])
 adb shell am force-stop $PKG; e=$(echo "$f" | grep -oE 'ad [0-9]+–[0-9]+' | grep -oE '[0-9]+$'); adb logcat -c; ad 8 "Второй сериал" 205000
 for i in $(seq 1 60); do sleep 1; adb logcat -d -s KinoChip:V | grep -q "пропущено само: ad" && break; done; sleep 2; shot 99_adskip
 ok $([ $i -lt 60 ] && echo 1 || echo 0) "реклама пропущена сама ($(adb logcat -d -s KinoChip:V | grep "пропущено само" | tail -1 | sed "s/.*KinoChip: //"))"
+# то же с пульта: кнопка в нижнем ряду, потом ОК без меню, выбор стрелками; закрыли выбор — не сохранено
+adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh tv"; adb shell wm size 1920x1080; adb shell wm density 320; sleep 2
+adb logcat -c; ad 7 "Третий сериал" 20000; for i in $(seq 1 30); do sleep 1; p=$(pos); [ "${p:-0}" -ge 22000 ] && break; done
+k() { for x in "$@"; do adb shell input keyevent KEYCODE_DPAD_$x; sleep 0.4; done; }
+k DOWN DOWN; shot 99_tv_rec0; k CENTER; sleep 7; shot 99_tv_rec
+ok $(ui | grep -q 'Стоп' && echo 1 || echo 0) "ТВ: запись начата с пульта, «Стоп» виден без меню"
+k CENTER; sleep 2; shot 99_tv_pick; ok $(ui | grep -q 'Что это?' && echo 1 || echo 0) "ТВ: второе нажатие ОК — выбор, что это"
+k DOWN CENTER; for i in $(seq 1 30); do sleep 2; adb logcat -d -s KinoSound:V | grep -q 'отметка ending' && break; done
+ok $([ $i -lt 30 ] && echo 1 || echo 0) "ТВ: сохранено как концовка"
+adb shell am force-stop $PKG; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh restore"; adb shell "run-as $PKG sh /data/local/tmp/uimode.sh phone"; adb shell wm size 1080x2400; adb shell wm density 420; sleep 2
 adb shell am force-stop $PKG; play 2 snd2.mp4 "http://10.0.2.2:8000/none.html" 0; sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 5; shot 97_pip
 adb shell dumpsys activity activities > /tmp/act.txt

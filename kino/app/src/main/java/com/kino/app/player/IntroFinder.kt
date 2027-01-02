@@ -89,7 +89,7 @@ object IntroFinder {
         !(c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
 
     private fun list(l: List<Segments.Seg>) = l.joinToString { "${it.cat} ${it.start / 1000}–${it.end / 1000}${if (it.sure) "" else "?"}${if (it.mark.isEmpty()) "" else "*"}" }
-    private fun found(l: List<Segments.Seg>) = l.joinToString(", ") { when (it.cat) { "intro" -> "заставка "; "outro" -> "титры "; Segments.RECAP -> "пересказ "; Segments.AD -> "реклама "; else -> "анонс " } + time(it.start) + "–" + time(it.end) + if (it.sure) "" else " (догадка)" }
+    private fun found(l: List<Segments.Seg>) = l.joinToString(", ") { when (it.cat) { "intro" -> "заставка "; "outro" -> "титры "; Segments.RECAP -> "пересказ "; Segments.AD -> "реклама "; Segments.ENDING -> "концовка "; Segments.OTHER -> "отмеченное "; else -> "анонс " } + time(it.start) + "–" + time(it.end) + if (it.sure) "" else " (догадка)" }
     private fun time(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
     private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.lowercase().toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
@@ -357,7 +357,7 @@ object IntroFinder {
                     val t = File(c.cacheDir, "kino-mark"); t.delete()
                     take(c, source(r), maxOf(0, (start / 1000).toInt() - 4), (end / 1000).toInt() + 5, t, -1); val p = load(t); t.delete(); null to p!! }
                 if (f != null && cat == Segments.AD) runCatching { adLesson(c, dir, f, p, adverts(c, s, me, listOf(p), wrong(dir, me)).filter { it.sure && it.cat == cat }) }
-                else if (f != null && (cat == "intro" || cat == "outro")) feats(File(f.path + F))?.let { x -> school(c).learn(f.name, s, x, listOf(secs(p, start, end, 1)), emptyList(), full = false) }
+                else if (f != null && (cat == "intro" || cat == "outro" || cat == Segments.ENDING)) feats(File(f.path + F))?.let { x -> school(c).learn(f.name, s, x, listOf(secs(p, start, end, 1)), emptyList(), full = false) }
                 SoundBrain.cut(p, start, end)
             }.onFailure { android.util.Log.w("KinoSound", "отметка без звука", it) }.getOrNull()
             if (fp != null && Marks.all(c).any { it.id == id }) Marks.put(c, Marks.M(id, cat, s, me, start, end, now + 1, fp))

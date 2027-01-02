@@ -724,7 +724,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
      */
     private fun creditsStart(l: List<com.kino.app.player.Segments.Seg>): Long? {
         var at = duration - 3000; var from: Long? = null
-        for (g in l.filter { it.cat == "outro" || it.cat == com.kino.app.player.Segments.TEASER }.sortedByDescending { it.end })
+        for (g in l.filter { it.cat == "outro" || it.cat == com.kino.app.player.Segments.ENDING || it.cat == com.kino.app.player.Segments.TEASER }.sortedByDescending { it.end })
             if (g.end >= at) { at = g.start - 15_000; from = g.start } else break
         return from
     }
@@ -732,6 +732,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** Титры пошли — предлагаем следующую; отмотали назад — убираем. */
     private fun checkNextEp(t: Long) {
         val uri = svc?.current()?.uri ?: return
+        if (markFrom >= 0) { hideNextEp(); return }   // записывают титры: карточка забирала бы ОК у «Стоп»
         val tail = duration > 0 && t < duration && t >= minOf(creditsStart(soundSegs) ?: Long.MAX_VALUE, duration - 30_000)
         if (tail && nextEpHidden != uri && !sleepAtEnd && !inPip()) showNextEp((if ((svc?.index ?: 0) < (svc?.items?.lastIndex ?: 0)) "Следующее видео через " else "Следующая серия через ") + fmt(duration - t))
         else if (seenOnOpen != uri) hideNextEp()
@@ -740,7 +741,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     /** Открыли серию, которую уже досмотрели, — предлагаем следующую. */
     private fun offerAfterSeen() {
         val uri = svc?.current()?.uri ?: return
-        if (seenOnOpen != uri || nextEpHidden == uri || inPip()) return
+        if (seenOnOpen != uri || nextEpHidden == uri || inPip() || markFrom >= 0) return
         showNextEp("Эту серию вы уже посмотрели. Дальше:")
         handler.postDelayed({ if (seenOnOpen == uri) { seenOnOpen = ""; hideNextEp() } }, 20_000)
     }
@@ -999,14 +1000,6 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun introPrefs() = getSharedPreferences("intro", MODE_PRIVATE)
 
-    private fun markIntro() {
-        val k = introKey() ?: return
-        val t = svc?.vlcTime() ?: return
-        introPrefs().edit().putLong(k, t).apply()
-        info("Запомнил: заставка кончается на ${fmt(t)}.\nВ следующих сериях появится «Пропустить заставку»")
-        drawSegments()
-    }
-
     private var skipChip: android.widget.TextView? = null
     private var introChecked = ""
     /** отрезки из глав самого видео (Opening, Intro, Заставка, Титры…) */
@@ -1044,13 +1037,14 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         else if (seg.cat == com.kino.app.player.Segments.AD) com.kino.app.player.Segments.adMode(this).let { if (it == com.kino.app.player.Segments.AUTO && !seg.sure) com.kino.app.player.Segments.ASK else it }
         else com.kino.app.player.Segments.introMode(this).let {
             // догадку и анонс не перематываем сами; титры последней серии — тоже
-            if (it == com.kino.app.player.Segments.AUTO && (!seg.sure || seg.cat == com.kino.app.player.Segments.TEASER || (seg.cat == "outro" && nextUp() == null))) com.kino.app.player.Segments.ASK else it
+            if (it == com.kino.app.player.Segments.AUTO && (!seg.sure || seg.cat == com.kino.app.player.Segments.TEASER || ((seg.cat == "outro" || seg.cat == com.kino.app.player.Segments.ENDING) && nextUp() == null))) com.kino.app.player.Segments.ASK else it
         }
 
     /** Кнопка «Пропустить …»: показываем, пока идёт отрезок; «Пропускать сразу» — без вопроса (один раз). */
     private fun checkIntro(t: Long) {
         soundAt = t
         checkChapters(); askSound(t)
+        if (markFrom >= 0) { chipSeg = null; markTick(t); return }   // идёт запись: ничего не пропускаем
         val seg = allSegs().firstOrNull { t >= it.start - 500 && t < it.end - 1500 && segMode(it) in setOf(com.kino.app.player.Segments.ASK, com.kino.app.player.Segments.AUTO) }
         if (seg != null && segMode(seg) == com.kino.app.player.Segments.AUTO && svc?.sponsor.isNullOrEmpty()) {
             val key = svc?.current()?.uri.orEmpty() + "@" + seg.start
@@ -1084,11 +1078,12 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         handler.removeCallbacks(chipTick)
         val seg = chipSeg; val left = chipUntil - android.os.SystemClock.uptimeMillis()
         val menu = controlsVisible && controls.visibility == View.VISIBLE
-        // идёт отметка отрезка: та же кнопка ставит его конец и видна всё время — момент нужно поймать точно
+        // идёт запись отметки: «Стоп» видна всё время, даже без меню
         val marking = markFrom >= 0
         val show = !locked && (marking || seg != null && (left > 0 || menu))
         if (seg != null && left > 0) handler.postDelayed(chipTick, left + 20)
-        if (marking) { val text = "■  Конец отрезка (с ${fmt(markFrom)})"; if (chip.text.toString() != text) chip.text = text }
+        chipFill.rec = marking; chip.setTextColor(if (marking) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
+        if (marking) { val text = "■  Стоп  ${fmt(abs((svc?.vlcTime() ?: markFrom) - markFrom))}"; if (chip.text.toString() != text) chip.text = text }
         else if (seg != null) {
             val text = "⏭  Пропустить: " + (if (seg.sure) "" else "похоже, ") + com.kino.app.player.Segments.name(seg.cat).lowercase() + if (isTv(this) && !menu) "  (ОК)" else ""
             if (chip.text.toString() != text) chip.text = text
@@ -1166,7 +1161,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         if (soundFor == it.uri) return
         if (soundSince < 0 || soundSince > t) soundSince = t
         if (duration <= 0 || t - soundSince < 2500 || s.vlcIsBusy) return
-        if (soundTryUri != it.uri) { soundTryUri = it.uri; soundTries = 0; soundSegs = emptyList(); soundRestFor = ""; markFrom = -1 }
+        if (soundTryUri != it.uri) { soundTryUri = it.uri; soundTries = 0; soundSegs = emptyList(); soundRestFor = "" }
         soundFor = it.uri; soundSince = -1; soundNote = ""
         if (!com.kino.app.player.IntroFinder.on(this)) { soundNote = "Выключено в настройках"; return }
         val r = soundReq() ?: run { soundNote = "Для этого видео не работает"; return }
@@ -1239,7 +1234,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun soundMenu() {
         val it = svc?.current() ?: return
         val b = MaterialAlertDialogBuilder(this).setTitle("Заставка, титры, реклама")
-            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Потом сравнивает её с соседней: одинаковый звук — это заставка, а музыка из сцены в другой серии не повторится. Пока соседней нет, решает нейросеть, она может ошибиться. Пересказ прошлых серий и анонс следующей ищутся отдельно.\n\nРекламу нейросеть ищет во всём видео. Отметьте вставку сами («Отметить отрезок») — и Kino узнает её по звуку в других сериях и сериалах, на всех ваших устройствах.\n\n" + com.kino.app.player.IntroFinder.progress())
+            .setMessage((soundNote.ifBlank { "Начну слушать через несколько секунд после старта" }) + "\n\nKino сам слушает начало и конец серии. Потом сравнивает её с соседней: одинаковый звук — это заставка, а музыка из сцены в другой серии не повторится. Пока соседней нет, решает нейросеть, она может ошибиться. Пересказ прошлых серий и анонс следующей ищутся отдельно.\n\nРекламу нейросеть ищет во всём видео. Отметьте вставку сами: нажмите красную кнопку под шкалой в начале и ещё раз в конце. Kino узнает её по звуку в других сериях и сериалах, на всех ваших устройствах.\n\n" + com.kino.app.player.IntroFinder.progress())
             .setPositiveButton("Понятно", null)
         val t = svc?.vlcTime() ?: 0
         // ошиблась: та, что идёт сейчас, иначе последняя прошедшая
@@ -1271,30 +1266,61 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         com.kino.app.player.IntroFinder.told(this, r.series, r.ep, seg, yes)
     }
 
-    // --- отметка отрезка: нажали в начале, потом в конце, выбрали, что это
+    // --- отметка: нажали — запись пошла, нажали ещё раз — закончилась, выбрали, что это
     private var markFrom = -1L
+    private var markUri = ""
+    private var recBtn: ImageButton? = null
+
+    private fun setMark(from: Long) {
+        markFrom = from; markUri = if (from >= 0) svc?.current()?.uri.orEmpty() else ""
+        drawRec(); drawChip()
+    }
+
+    /** Кнопка записи в нижнем ряду: есть только там, где отметки работают. */
+    private fun drawRec() {
+        val b = recBtn ?: return; val on = markFrom >= 0
+        b.visibility = if (on || soundReq() != null) View.VISIBLE else View.GONE
+        // пульт: ▼ со строки перемотки — сразу на запись
+        if (!ytLayout) seek.nextFocusDownId = if (b.visibility == View.VISIBLE) b.id else View.NO_ID
+        b.setImageResource(if (on) R.drawable.ic_rec_stop else R.drawable.ic_rec)
+        b.contentDescription = if (on) "Остановить запись отметки" else "Начать запись отметки"
+    }
 
     private fun markPart() {
-        val t = svc?.vlcTime() ?: return
-        if (duration <= 0 || t <= 0 || svc?.vlcIsBusy == true) { info("Видео ещё загружается"); return }
-        if (soundReq() == null) { info("Для этого видео отметки не работают"); return }
         val from = markFrom
-        if (from < 0) { markFrom = t; info("Начало отрезка: ${fmt(t)}.\nКогда он закончится, нажмите «Конец отрезка»"); drawChip(); return }
+        if (from < 0) {
+            val t = svc?.vlcTime() ?: return
+            if (duration <= 0 || t <= 0 || svc?.vlcIsBusy == true) { info("Видео ещё загружается"); return }
+            if (soundReq() == null) { info("Для этого видео отметки не работают"); return }
+            if (nextEpShown()) hideNextEp()
+            setMark(t); info("Запись пошла"); return
+        }
+        val t = svc?.vlcTime()?.takeIf { it > 0 } ?: soundAt
+        // видео запоминаем сейчас: пока выбирают, может начаться следующая серия
+        val r = soundReq(); val uri = markUri
+        setMark(-1)
         val a = minOf(from, t); val b = maxOf(from, t)
-        if (b - a < 3_000) { markFrom = -1; drawChip(); info("Слишком короткий отрезок. Отметка сброшена"); return }
-        val kinds = listOf(com.kino.app.player.Segments.AD, "intro", "outro", com.kino.app.player.Segments.RECAP, com.kino.app.player.Segments.TEASER)
-        YtSheet.choice(this, "Что это: ${fmt(a)}–${fmt(b)}?", kinds.map { com.kino.app.player.Segments.name(it) } + "Отменить отметку", -1) { w ->
-            markFrom = -1; drawChip()
-            val cat = kinds.getOrNull(w) ?: run { info("Отметка сброшена"); return@choice }
-            val r = soundReq() ?: return@choice; val uri = svc?.current()?.uri
-            info("Запоминаю звук…")
-            com.kino.app.player.IntroFinder.mark(this, r, a, b, cat) { ok ->
+        if (r == null || uri != svc?.current()?.uri) { info("Отметка не сохранена"); return }
+        if (b - a < 3_000) { info("Слишком коротко, нужно хотя бы 3 секунды"); return }
+        if (b - a > 900_000) { info("Слишком длинно, можно до 15 минут"); return }
+        val kinds = com.kino.app.player.Segments.KINDS
+        var picked = false
+        YtSheet.choice(this, "Что это? ${fmt(a)}–${fmt(b)}", kinds.map { it.second }, -1) { w ->
+            picked = true
+            info("Сохранено: ${kinds[w].second.lowercase()}")
+            com.kino.app.player.IntroFinder.mark(this, r, a, b, kinds[w].first) { ok ->
                 if (isDestroyed) return@mark
-                info(if (ok) "Готово. Узнаю этот звук и в других сериях" else "Отметил в этом видео. Звук получить не удалось, в других сериях не узнаю")
+                if (!ok) info("Звук получить не удалось: отметка будет только в этом видео")
                 android.util.Log.i("KinoChip", "отметка сохранена")
                 if (svc?.current()?.uri == uri) soundFor = ""   // перечитать найденное вместе с новой отметкой
             }
-        }
+        }.setOnDismissListener { if (!picked && !isDestroyed) info("Отметка не сохранена") }
+    }
+
+    /** Идёт запись: счётчик на кнопке; видео кончается — запись заканчивается сама. */
+    private fun markTick(t: Long) {
+        if (markUri != svc?.current()?.uri) { setMark(-1); info("Отметка не сохранена: видео сменилось"); return }
+        if (duration > 0 && t >= duration - 1500) markPart() else drawChip()
     }
 
     /** Главы внутри видео («Opening», «Intro», «Заставка», «Ending», «Титры») — та же кнопка, без ручной отметки. */
@@ -1412,6 +1438,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun drawSegments() {
         if (!::seek.isInitialized) return
+        drawRec()
         segOverlay?.let { seek.overlay.remove(it) }; segOverlay = null
         val segs = allSegs().filter { segMode(it) != com.kino.app.player.Segments.OFF }
         val ticks = ytChapters.drop(1).map { it.startMs }
@@ -2213,6 +2240,15 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
             }
             bar.addView(epButton, bar.indexOfChild(more), android.widget.LinearLayout.LayoutParams(more.layoutParams as android.widget.LinearLayout.LayoutParams))
         }
+        // запись отметки: рядом с поворотом, в одно нажатие и с пульта
+        findViewById<View>(R.id.rotateBtn).let { rot ->
+            val bar = rot.parent as android.view.ViewGroup
+            recBtn = ImageButton(this, null, 0, R.style.CtrlBtn).apply {
+                id = View.generateViewId(); nextFocusUpId = R.id.seek; imageTintList = null; visibility = View.GONE
+                setOnClickListener { markPart(); scheduleHide() }
+            }
+            bar.addView(recBtn, bar.indexOfChild(rot) + 1, android.widget.LinearLayout.LayoutParams(rot.layoutParams as android.widget.LinearLayout.LayoutParams))
+        }
         findViewById<View>(R.id.downloadBtn).setOnClickListener { download() }
         findViewById<TextView>(R.id.speedBtn).setOnClickListener { speedMenu() }
         findViewById<TextView>(R.id.qualityBtn).setOnClickListener { qualityMenu() }
@@ -2262,7 +2298,7 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         controls.visibility = if (show) View.VISIBLE else View.GONE
         drawChip()
         if (show) {
-            scheduleHide()
+            drawRec(); scheduleHide()
             // ТВ: при появлении панели фокус всегда на строке перемотки — «ОК» не нажмёт случайно «Назад»
             if (isTv()) { if (wasHidden || currentFocus == null || currentFocus === videoLayout) seek.requestFocus() }
             else if (currentFocus == null || currentFocus === videoLayout) playBtn.requestFocus()
@@ -3108,7 +3144,6 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
         val bg = prefs().getBoolean("bg", true)
         val sections = ArrayList<Pair<String, List<MItem>>>()
         sections += "Видео" to buildList {
-            if (soundReq() != null) add(MItem(R.drawable.ic_edit, "Отметить отрезок", if (markFrom >= 0) "с ${fmt(markFrom)}" else "реклама, заставка") { markPart() })
             if (s.referer.startsWith("http")) add(MItem(R.drawable.ic_globe, "Открыть страницу на сайте", Uri.parse(epDriver?.page ?: s.referer).host.orEmpty().removePrefix("www.")) { openSitePage() })
             if (embed != null) add(MItem(R.drawable.ic_layers, "Качество", embedQualityLabel()) { embedQuality() })
             if (embed == null && s.qualities.size > 1) add(MItem(R.drawable.ic_layers, "Качество", s.qualities[s.qualityIdx].label.substringBefore(" ·")) { qualityMenu() })
@@ -3144,7 +3179,6 @@ class PlayerActivity : AppCompatActivity(), PlaybackService.Listener {
                 YtSheet.choice(this@PlayerActivity, "Плейлист", s.items.map { x -> x.name }, s.index) { w -> s.playIndex(w) }
             })
             add(MItem(R.drawable.ic_skip_next, "Заставка, титры, реклама", if (soundSegs.isNotEmpty()) "найдены" else if (soundNote.startsWith("Слушаю")) "слушаю…" else "") { soundMenu() })
-            add(MItem(R.drawable.ic_skip_next, "Отметить конец заставки здесь") { markIntro() })
         }
         sections += "Поделиться и устройства" to buildList {
             // ⭐ избранное (и YouTube тоже): на главной в ряду «Избранное», продолжить с места
@@ -3411,13 +3445,15 @@ private class ChipFill(private val d: Float) : android.graphics.drawable.Drawabl
     private val path = android.graphics.Path(); private val r = android.graphics.RectF()
     private var from = 0L; private var len = 1L; private var a = 255
     var focused = false; set(v) { field = v; invalidateSelf() }
+    /** идёт запись отметки — кнопка красная */
+    var rec = false; set(v) { if (field != v) { field = v; invalidateSelf() } }
     fun run(ms: Long) { from = android.os.SystemClock.uptimeMillis(); len = ms; invalidateSelf() }
     override fun draw(c: android.graphics.Canvas) {
         val q = ((android.os.SystemClock.uptimeMillis() - from).toFloat() / len).coerceIn(0f, 1f)
         r.set(bounds); val k = 24 * d
-        p.style = android.graphics.Paint.Style.FILL; p.color = 0xFFB4B4B4.toInt(); p.alpha = a; c.drawRoundRect(r, k, k, p)
+        p.style = android.graphics.Paint.Style.FILL; p.color = if (rec) 0xFFE53935.toInt() else 0xFFB4B4B4.toInt(); p.alpha = a; c.drawRoundRect(r, k, k, p)
         path.reset(); path.addRoundRect(r, k, k, android.graphics.Path.Direction.CW)
-        val n = c.save(); c.clipPath(path); p.color = android.graphics.Color.WHITE; p.alpha = a; c.drawRect(r.left, r.top, r.left + r.width() * q, r.bottom, p); c.restoreToCount(n)
+        val n = c.save(); c.clipPath(path); p.color = if (rec) 0xFFE53935.toInt() else android.graphics.Color.WHITE; p.alpha = a; c.drawRect(r.left, r.top, r.left + r.width() * q, r.bottom, p); c.restoreToCount(n)
         if (focused) { p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3 * d; p.color = 0xFFFF6D00.toInt(); r.inset(1.5f * d, 1.5f * d); c.drawRoundRect(r, k, k, p) }
         if (q < 1f) invalidateSelf()
     }
